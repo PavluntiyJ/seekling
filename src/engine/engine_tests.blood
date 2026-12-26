@@ -206,7 +206,7 @@ priv fn later_same(batch: Vec<Change>, i: u64) -> bool {
     for k in i + 1..batch.len() { if rec_of(batch[k]) == rec { return true } }
     false
 }
-priv fn rec_of(c: Change) -> u32 { match c { .Gone(rec) => rec, .Set(rows) => rows[0].rec } }
+priv fn rec_of(c: Change) -> u32 { match c { .Gone(rec) => rec, .Taken { rec, .. } => rec, .Set(rows) => rows[0].rec } }
 
 test "random edits, saving and searching agree with a plain list" (seed: u64, mut t: std.Tape) {
     let m = Model { rows: [row(5, 5, "C:", true, 0)] }

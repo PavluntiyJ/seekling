@@ -134,16 +134,46 @@ priv fn churn_run(top: str) needs { std.sys.Fs, K32, std.tasks.Tasks, std.test.A
             for i in 0..150u64 { std.sys.Fs.remove(if round == 0 { "$top\\old$i.txt" } else { "$top\\a${round - 1}\\b\\new$i.txt" })? }
             std.sys.Fs.make_dir_all("$top\\a$round\\b")?
             for i in 0..150u64 { std.sys.Fs.write("$top\\a$round\\b\\new$i.txt", b"y".to_vec())? }
-            assert catch_up(mut ix, h)
-            assert listing(ix) == listing(watch_folder(top, h))
+            settle(mut ix, h, top)
             std.sys.Fs.rename("$top\\a$round\\b", "$top\\moved$round")?
             std.sys.Fs.rename("$top\\moved$round", "$top\\a$round\\b")?
         }
-        assert catch_up(mut ix, h)
-        assert listing(ix) == listing(watch_folder(top, h))
+        settle(mut ix, h, top)
         let _ = K32.close(h)
     }
 }
+
+/// Checks that the index becomes what is on the disk. The journal has a deletion only once every program
+/// has closed the file, and a virus scanner may still be reading it, so this can take a moment.
+priv fn settle(mut ix: engine.Index, h: u64, top: str) needs { K32, std.tasks.Tasks, std.test.Asserts } {
+    for n in 0..100u64 {
+        assert catch_up(mut ix, h)
+        if listing(ix) == listing(watch_folder(top, h)) { return }
+        K32.sleep(50)
+    }
+    assert listing(ix) == listing(watch_folder(top, h))
+}
+
+test "a deleted file goes even when its record belongs to a closed one now" {
+    provide { std.sys.Host, K32 } {
+        let drive = label(std.sys.Env.var("SystemRoot") ?? "C:\\Windows")
+        let .Some(h) = open_journal(drive) else { assert false; return }
+        // A folder on every Windows drive that only the system may open.
+        let ix = list(Dir { path: std.bytes.of_str("$drive\\"), rec: engine.ROOT_REC }, true).rows.finish()
+        let shut = NONE_REC
+        let seq: u16 = 0
+        for i in 0..ix.len() { if std.text.from_utf8_lossy(ix.name(i)) == "System Volume Information" { shut = ix.rec[i]; seq = ix.seq[i] } }
+        let recs: Vec<engine.ntfs.Usn> = [
+            engine.ntfs.Usn { rec: shut, seq: seq - 1, parent: 5, reason: engine.ntfs.R_DELETE },
+            engine.ntfs.Usn { rec: shut, seq, parent: 5, reason: 0x100 },
+        ]
+        let out = look(h, recs, std.sync.Atomic.new(0u64))
+        assert out.len() == 1
+        assert out[0] is .Taken { .. }
+        let _ = K32.close(h)
+    }
+}
+priv const NONE_REC: u32 = 0xFFFF_FFFF
 
 test "a lookup that is told to stop does" {
     provide { std.sys.Host, K32 } {

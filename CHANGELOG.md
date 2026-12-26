@@ -4,7 +4,7 @@
 
 Fixes from an independent audit. Indexes from 0.1.0 are taken over if they pass the stricter checks.
 
-- Live updates: files are no longer shown in a wrong folder, or without one, when Windows reuses record numbers of deleted files. What was in a deleted folder goes with it.
+- Live updates: files are no longer shown in a wrong folder, or without one, when Windows reuses record numbers of deleted files. What was in a deleted folder goes with it. A deleted file goes even if its number now belongs to a file you may not open.
 - `regex:` works inside `<...>` and together with the filter buttons.
 - Names with a dotted capital I, a Kelvin sign or half a surrogate pair are found in large indexes too.
 - `dm:` no longer finds files without a date and follows clock changes; `size:1.5mb` means up to just under 1.6 MB.

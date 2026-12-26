@@ -51,6 +51,9 @@ pub struct Row {
 pub enum Change {
     /// The whole file is gone.
     Gone { rec: u32 }
+    /// Another file has the record now, and nothing more can be learned about it, such as when this user
+    /// may not open it. Whatever had the record before is gone.
+    Taken { rec: u32, seq: u16 }
     /// Everything known about one file now: a row per name. It replaces what was there.
     Set { rows: Vec<Row> }
 }
@@ -388,6 +391,7 @@ pub fn Index.apply(mut ix: Index, changes: Vec<Change>) -> Vec<u32> {
     for i in 0..changes.len() {
         match changes[i] {
             .Gone(rec) => { last.insert(rec, i.to_u32()) }
+            .Taken { rec, .. } => { last.insert(rec, i.to_u32()) }
             .Set(rows) => if rows.len() > 0 { last.insert(rows[0].rec, i.to_u32()) }
         }
     }
@@ -398,6 +402,9 @@ pub fn Index.apply(mut ix: Index, changes: Vec<Change>) -> Vec<u32> {
     for i in 0..changes.len() {
         match changes[i] {
             .Gone(rec) => if last.lookup(rec) == .Some(i.to_u32()) { for k in ix.rows_of(rec) { kill(mut ix, mut hits, k) } }
+            .Taken { rec, seq } => if last.lookup(rec) == .Some(i.to_u32()) {
+                for k in ix.rows_of(rec) { if ix.seq[k.to_u64()] != seq { kill(mut ix, mut hits, k) } }
+            }
             .Set(rows) => if rows.len() > 0 && last.lookup(rows[0].rec) == .Some(i.to_u32()) {
                 for k in ix.rows_of(rows[0].rec) {
                     if ix.seq[k.to_u64()] != rows[0].seq || (ix.flags[k.to_u64()] ^ rows[0].flags) & F_DIR != 0 { kill(mut ix, mut hits, k) }

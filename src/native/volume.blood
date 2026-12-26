@@ -254,6 +254,8 @@ priv fn resolve(h: u64, t: engine.ntfs.Touched) -> Option<engine.Change> needs {
         let io: [u8; 16] = [0; 16]
         if K32.query_file(f, mut io, mut b.view_of_mut(), 65536, 46) != 0 { return .None }
         let n = std.bytes.load_u32_le(b, 4)
+        // Deleted, but still open in some program.
+        if n == 0 { return .Some(.Gone(t.rec)) }
         let at: u64 = 8
         for _ in 0..n {
             if at + 20 > b.len() { break }
@@ -276,7 +278,9 @@ pub fn look(h: u64, recs: Vec<engine.ntfs.Usn>, stop: std.sync.Atomic<u64>) -> V
     let out: Vec<engine.Change> = []
     for t in engine.ntfs.touched(recs) {
         if stop.load(.Relaxed) != 0 { break }
-        if t.gone { out.push(.Gone(t.rec)) } else if resolve(h, t) is .Some(c) { out.push(c.clone()) }
+        if t.gone { out.push(.Gone(t.rec)) } else {
+            out.push(resolve(h, t) ?? engine.Change.Taken { rec: t.rec, seq: t.seq })
+        }
     }
     out
 }

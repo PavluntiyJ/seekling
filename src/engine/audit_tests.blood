@@ -36,6 +36,16 @@ test "a new folder with an old record number starts empty" {
     assert two.live() == 2 && one(two, 43) == "C:\\backup.zip"
 }
 
+test "a record taken over by a file nobody can look at" {
+    let ix = sample()
+    let was = ix.live()
+    // The same file as before, only closed to this user now: it stays.
+    assert ix.apply([.Taken { rec: 43, seq: 1 }]).len() == 0 && ix.live() == was
+    // The deletion and the new owner arrive together, and only the last counts.
+    assert ix.apply([.Gone(43), .Taken { rec: 43, seq: 2 }]).len() == 1
+    assert one(ix, 43) == "none" && ix.live() == was - 1
+}
+
 test "only the last change to a record counts" {
     let ix = sample()
     let _ = ix.apply([.Set([row(41, 5, "a", false, 1)]), .Gone(41), .Gone(43), .Set([row(43, 30, "b", false, 1)]), .Set([])])

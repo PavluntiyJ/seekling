@@ -53,6 +53,8 @@ $all = @(
     , @($s, 'engine', 'the dotted I is missed', "b == 'i' || b == 'k'", "b == 'k'")
     , @($s, 'engine', 'endings compare only ASCII', 'if ix.flags[i] & F_WIDE != 0 { ends(fold_text(ix.name(i)), tail) } else { ends(ix.name(i), tail) }', 'ends(ix.name(i), tail)')
     , @($s, 'engine', 'a changed size is not noticed', '.Size { .. } | .Date { .. } => true,', '.Size { .. } | .Date { .. } => want == false,')
+    , @($ix, 'engine', 'taken records keep the old file', '.Taken { rec, seq } => if last.lookup(rec) == .Some(i.to_u32()) {', '.Taken { rec, seq } => if last.lookup(rec) == .None && seq == 0 {')
+    , @($vol, 'native', 'a lookup that fails is forgotten', 'out.push(resolve(h, t) ?? engine.Change.Taken { rec: t.rec, seq: t.seq })', 'if resolve(h, t) is .Some(c) { out.push(c.clone()) }')
     , @($vol, 'native', 'a lookup never stops', 'if stop.load(.Relaxed) != 0 { break }', 'let _ = stop.load(.Relaxed)')
     , @('src\native\win32.blood', 'native', 'dates are in UTC', 'if lo <= 1 { lo } else { to_utc(lo, offset) }', 'lo')
     , @('src\app\core.blood', 'app', 'any path is opened', 'if path.byte(2) == 92 { .Some(path.clone()) } else { .None }', '.Some(path.clone())')
