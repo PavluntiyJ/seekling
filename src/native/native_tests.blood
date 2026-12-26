@@ -1,0 +1,179 @@
+/// These tests change real files, but only inside a temporary folder of their own.
+namespace native
+
+/// An index of one folder that a volume's journal can keep up to date: the folder keeps its real
+/// record number, under a stand-in for the volume root.
+priv fn watch_folder(path: str, h: u64) -> engine.Index needs { K32, std.tasks.Tasks } {
+    let rec = record_of(path)
+    let j = journal(h) ?? Journal { id: 0, first: 0, next: 0 }
+    let (rows, denied) = scan(path, "T:", true)
+    assert denied == 0
+    for i in 1..rows.len() { if rows.parent[i] == engine.ROOT_REC { rows.parent[i] = rec } }
+    let _ = rows.add(rec, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"top")
+    let ix = rows.finish()
+    ix.journal = j.id
+    ix.next_usn = j.next
+    ix
+}
+
+priv fn record_of(path: str) -> u32 needs { K32 } {
+    let h = K32.create_file(wide_path(std.bytes.of_str(path)), 0x80, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+    assert h != INVALID
+    let info: [u8; 52] = [0; 52]
+    assert K32.file_info(h, mut info) != 0
+    let _ = K32.close(h)
+    std.bytes.load_u32_le(info, 48)
+}
+
+/// Every path under the folder, sorted, with a mark on folders.
+priv fn listing(ix: engine.Index) -> str {
+    let out: Vec<str> = []
+    for i in 0..ix.len() {
+        if ix.is_dead(i) || !ix.rooted(i) { continue }
+        let p = ix.path(i)
+        if p.starts_with("T:\\top\\") { out.push(if ix.is_dir(i) { "$p\\" } else { p }) }
+    }
+    out.sort()
+    std.text.join(out, "\n")
+}
+
+priv fn label(path: str) -> str { path[0..2].clone() }
+
+test "the journal keeps an index equal to a fresh scan" (seed: u64) {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out = try journal_run(tmp.path().clone(), seed)
+        tmp.close()?
+        assert out is .Ok(_)
+    }
+}
+
+priv fn journal_run(top: str, seed: u64) needs { std.sys.Fs, K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    {
+        let .Some(h) = open_journal(label(top)) else { assert false; return }
+        let r = std.hash.mix64(seed + 1)
+        let ix = watch_folder(top, h)
+        let dirs: Vec<str> = [top.clone()]
+        let files: Vec<str> = []
+        for step in 0..60u64 {
+            r = std.hash.mix64(r ^ step)
+            let up = dirs[(r >> 8) % dirs.len()].clone()
+            let pick = (r >> 24)
+            match r % 7 {
+                0 | 1 => {
+                    let p = "$up\\file é$step.txt"
+                    std.sys.Fs.write(p, std.bytes.of_str("$step"))?
+                    files.push(p)
+                }
+                2 => {
+                    let p = "$up\\dir 日本$step"
+                    std.sys.Fs.make_dir_all(p)?
+                    dirs.push(p)
+                }
+                3 => if files.len() > 0 {
+                    let k = pick % files.len()
+                    let p = "$up\\link$step"
+                    std.sys.Fs.link_os(std.path.OsPath.from_str(files[k]), std.path.OsPath.from_str(p))?
+                    files.push(p)
+                }
+                4 => if files.len() > 0 {
+                    let k = pick % files.len()
+                    std.sys.Fs.remove(files[k])?
+                    files[k] = files[files.len() - 1].clone()
+                    files.truncate(files.len() - 1)
+                }
+                5 => if dirs.len() > 1 {
+                    // Move a folder, with everything in it, to a folder outside it.
+                    let was = dirs[1 + pick % (dirs.len() - 1)].clone()
+                    if up != was && !up.starts_with("$was\\") {
+                        let now = "$up\\moved$step"
+                        std.sys.Fs.rename(was, now)?
+                        for i in 0..dirs.len() { if dirs[i] == was || dirs[i].starts_with("$was\\") { dirs[i] = "$now${dirs[i][was.len()..]}" } }
+                        for i in 0..files.len() { if files[i].starts_with("$was\\") { files[i] = "$now${files[i][was.len()..]}" } }
+                    }
+                }
+                _ => if dirs.len() > 3 {
+                    let was = dirs[1 + pick % (dirs.len() - 1)].clone()
+                    std.sys.Fs.remove_tree(was)?
+                    dirs.retain { d => d != was && !d.starts_with("$was\\") }
+                    files.retain { f => !f.starts_with("$was\\") }
+                }
+            }
+            if step % 9 == 8 { assert catch_up(mut ix, h) }
+        }
+        assert catch_up(mut ix, h)
+        let want = listing(watch_folder(top, h))
+        assert listing(ix) == want
+        // The same must hold after a save, and for an index that was closed while files changed.
+        let again = try { engine.load(engine.save(ix))? } catch { engine.BadFile { .. } => engine.Index.new() }
+        std.sys.Fs.write("$top\\while closed.bin", Vec.filled(1234, 7u8))?
+        assert catch_up(mut again, h)
+        assert listing(again) == listing(watch_folder(top, h))
+        let rows = again.rows_of(record_of("$top\\while closed.bin"))
+        assert rows.len() == 1 && again.size[rows[0].to_u64()] == 1234
+        let _ = K32.close(h)
+    }
+}
+
+test "a journal that was reset or has moved on asks for a rebuild" {
+    let j = Journal { id: 7, first: 100, next: 900 }
+    assert continues(j, 7, 100) && continues(j, 7, 900)
+    assert !continues(j, 8, 500) && !continues(j, 7, 99) && !continues(j, 7, 901)
+    provide { std.sys.Host, K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let .Some(h) = open_journal(label(tmp.path())) else { assert false; return }
+        let ix = engine.Index.new()
+        ix.journal = 12345
+        ix.next_usn = 1
+        assert !catch_up(mut ix, h)
+        let _ = K32.close(h)
+        // A drive that is gone.
+        assert open_journal("1:") is .None
+        assert !catch_up(mut ix, INVALID)
+        tmp.close()?
+    }
+}
+
+priv fn cmd(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c: std.sys.Command = std.sys.command("cmd")
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.Process.run(c)?
+}
+
+test "long paths, junctions and folders without a journal" {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try long_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn long_run(top: str) needs { std.sys.Fs, std.sys.Process, K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.sys.Nonzero } {
+    {
+        let deep = top.clone()
+        for i in 0..12 { deep.push("\\a folder with quite a long name number $i") }
+        assert deep.len() > 400
+        // \\?\ lets the test itself make a path this long.
+        std.sys.Fs.make_dir_all("\\\\?\\$deep")?
+        std.sys.Fs.write("\\\\?\\$deep\\bottom.txt", b"x".to_vec())?
+        let _ = cmd(["/c", "mklink", "/J", "$top\\loop", top.clone()])?
+        for real in [true, false] {
+            let (rows, denied) = scan(top, "T:", real)
+            let ix = rows.finish()
+            assert denied == 0
+            // Twelve folders, the file, the junction and the root. The junction is not entered.
+            assert ix.len() == 15
+            let found: u64 = 0
+            for i in 0..ix.len() {
+                assert ix.rooted(i)
+                if ix.path(i).ends_with("number 11\\bottom.txt") { found += 1 }
+            }
+            assert found == 1
+        }
+        let (none, denied) = scan("$top\\not here", "T:", false)
+        assert denied == 1 && none.len() == 1
+        let _ = cmd(["/c", "rmdir", "$top\\loop"])?
+        std.sys.Fs.remove_tree("\\\\?\\$top\\a folder with quite a long name number 0")?
+    }
+}
