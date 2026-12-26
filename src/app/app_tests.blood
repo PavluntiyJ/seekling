@@ -33,3 +33,50 @@ test "names, paths and filters" {
     let now = engine.Now { unix: 0, offset: 0 }
     for i in 0..FILTERS.len() { let _ = engine.parse(combine(i, "a | !b"), now)? }
 }
+
+priv fn volume(label: str, seed: u64, n: u32) -> Vol {
+    let b = engine.Builder.new()
+    let _ = b.add(5, 5, 5, engine.F_DIR, 0, 0, std.bytes.of_str(label))
+    let r = seed
+    for i in 0..n {
+        r = std.hash.mix64(r + i.to_u64())
+        let _ = b.add(100 + i, 1, 5, 0, r % 50, 1000 + (r % 97).to_u32(), std.bytes.of_str("${if r % 2 == 0 { "File" } else { "file" }}${r % 1000}"))
+    }
+    Vol { label: label.clone(), serial: seed, ntfs: true, ix: b.finish() }
+}
+
+test "results of several drives come out in one order" {
+    provide { native.K32, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let db = std.sync.Shared.new_mutex(Db { vols: [volume("C:", 1, 400), volume("D:", 2, 700), volume("E:", 3, 0)], gen: 9, watch: .None })
+        let stamp = std.sync.Atomic.new(4u64)
+        for sort in [engine.SortBy.Name, engine.SortBy.Size, engine.SortBy.Date, engine.SortBy.Path] {
+            let f = search(db, Ask { text: "file", filter: 0, sort, desc: false, mine: 4 }, stamp, false) ?? Found { gen: 0, mine: 0, bases: [], rows: [], ns: 0, error: "gave up", again: false }
+            assert f.error == "" && f.gen == 9 && f.rows.len() == 1100
+            let ok = db.with_mutex { mut d =>
+                let ok = true
+                for i in 1..f.rows.len() {
+                    let (v, r) = locate(f.bases, f.rows[i - 1])
+                    let (w, s) = locate(f.bases, f.rows[i])
+                    let a = d.vols[v].ix
+                    let b = d.vols[w].ix
+                    let fine = match sort {
+                        .Name => !(engine.cmp_fold(a.name(r), b.name(s)) is .Greater),
+                        .Size => a.size[r] <= b.size[s],
+                        .Date => a.mtime[r] <= b.mtime[s],
+                        .Path => v < w || (v == w && !(engine.cmp_fold(a.name(r), b.name(s)) is .Greater)),
+                    }
+                    if !fine { ok = false }
+                }
+                ok
+            }
+            assert ok
+            let back = search(db, Ask { text: "file", filter: 0, sort, desc: true, mine: 4 }, stamp, false)
+            if back is .Some(b) { assert b.rows[0] == f.rows[1099] && b.rows[1099] == f.rows[0] } else { assert false }
+        }
+        // A newer search has started, and a query that is wrong.
+        assert search(db, Ask { text: "file", filter: 0, sort: .Name, desc: false, mine: 3 }, stamp, false) is .None
+        let bad = search(db, Ask { text: "regex:(", filter: 2, sort: .Name, desc: false, mine: 4 }, stamp, false)
+        if bad is .Some(b) { assert b.error.len() > 0 && b.rows.len() == 0 } else { assert false }
+        std.sync.Shared.release_mutex(move db)
+    }
+}

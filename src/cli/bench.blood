@@ -84,6 +84,9 @@ pub fn bench(rows: u64) needs { std.sys.Stdio, std.tasks.Tasks, native.K32 } fai
     t = std.perf.now_ns()
     let _ = engine.order_by(ix, ix.order, .Path).len().black_box()
     put.push_str("sort_path ${us(std.perf.now_ns() - t)} ms\n")
+    // While the index is still in use below.
+    let (working, private) = native.memory()
+    put.push_str("working_set ${working / 1024} KB\nprivate ${private / 1024} KB\n")
     let batch: Vec<engine.Change> = []
     for i in 0..1000u32 {
         batch.push(.Set([engine.Row { rec: 100 + i * 8 + 1, seq: 1, parent: 5, flags: engine.F_DIR, size: 0, mtime: 0, name: std.bytes.of_str("moved$i") }]))

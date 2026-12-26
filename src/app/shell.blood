@@ -238,8 +238,9 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
     else if id == 3 { rescan(l) }
     else if id == 4 {
         let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
-            d.mail.with_mutex { mut m => m.rebuild = true }
-            Win.set_event(d.wires.index)
+            d.mail.with_mutex { mut m => m.rebuilds += 1 }
+            wake(d.wires)
+            0
         }
     }
     else if id == 5 { help(l) }
@@ -263,7 +264,8 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
         let _ = std.hot.try_with_box_mut<Data, i32>(l.data) { mut d =>
             if d.settings.skip.contains(label) { d.settings.skip.retain { x => x != label } } else { d.settings.skip.push(label.clone()) }
             d.mail.with_mutex { mut m => m.skip = d.settings.skip.clone() }
-            Win.set_event(d.wires.index)
+            wake(d.wires)
+            0
         }
     }
     false
@@ -273,8 +275,9 @@ pub fn help(l: Look) needs { Win } { let _ = Win.message_box(l.h, wide(HELP), wi
 
 pub fn rescan(l: Look) needs { Win } {
     let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
-        d.mail.with_mutex { mut m => m.rescan = true }
-        Win.set_event(d.wires.index)
+        d.mail.with_mutex { mut m => m.rescans += 1 }
+        wake(d.wires)
+            0
     }
 }
 

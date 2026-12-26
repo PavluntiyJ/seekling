@@ -9,6 +9,7 @@ Add-Type -Namespace Sf -Name Ui -MemberDefinition @'
 [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
 [DllImport("user32")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint how);
 [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+[DllImport("user32")] public static extern bool UpdateWindow(IntPtr h);
 [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
 public delegate bool Each(IntPtr h, IntPtr l);
 [DllImport("user32")] public static extern bool EnumWindows(Each f, IntPtr l);
@@ -49,6 +50,17 @@ function Wait-Rows($App, [scriptblock]$Test, [int]$Seconds = 10) {
         Start-Sleep -Milliseconds 1
     }
     $c.Elapsed.TotalMilliseconds
+}
+# The longest time the window took to answer an empty message during this many milliseconds.
+function Measure-Stall($App, [int]$Ms) {
+    $total = [Diagnostics.Stopwatch]::StartNew(); $worst = 0.0
+    while ($total.ElapsedMilliseconds -lt $Ms) {
+        $c = [Diagnostics.Stopwatch]::StartNew()
+        [void][Sf.Ui]::SendMessageW($App.Window, 0, 0, 0)
+        $worst = [Math]::Max($worst, $c.Elapsed.TotalMilliseconds)
+        Start-Sleep -Milliseconds 1
+    }
+    $worst
 }
 function Save-Picture($App, [string]$Path) {
     $r = [Sf.Ui+Rect]::new(); [void][Sf.Ui]::GetWindowRect($App.Window, [ref]$r)

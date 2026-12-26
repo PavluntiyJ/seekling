@@ -137,7 +137,7 @@ priv fn release(move d: Data) -> Settings {
     settings
 }
 
-pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     provide { std.Unsafe } { provide { Win, Procs, Com, native.K32, std.tasks.PoolTasks } {
         let args = std.os.args()
         let exe = exe_path()
@@ -148,16 +148,20 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         if other != 0 {
             let _ = Win.allow_foreground(0xFFFF_FFFF)
             let _ = Win.post(other, M_SHOW, 0, 0)
-            return
+            return 0
         }
-        try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => {} }
+        let made = try std.sys.Fs.make_dir_all(dir)
+        if made is .Err(_) {
+            let _ = Win.message_box(0, wide("$NAME can't use its data folder:\n$dir"), wide(NAME), 0x10)
+            return 1
+        }
         let s = Settings.parse(std.sys.Fs.read_text("$dir\\settings.ini") ?? "")
         let _ = Win.co_init(0, 2)
         let _ = Win.init_controls([8, 0, 0, 0, 0xFF, 0, 0, 0])
         let l = build(cls, s, Win.system_dpi().to_i32())
-        let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0) }
+        let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0) }
         let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
-        let mail = std.sync.Shared.new_mutex(Mail { ask: .None, found: .None, status: "", files: 0, busy: false, visible: true, rebuild: false, rescan: false, quit: false, skip: s.skip.clone() })
+        let mail = std.sync.Shared.new_mutex(Mail { ask: .None, found: .None, notes: ["", ""], files: 0, visible: true, rebuilds: 0, rescans: 0, quit: false, skip: s.skip.clone() })
         let stamp = std.sync.Shared.new_atomic<u64>(0)
         let stop = std.sync.Shared.new_atomic<u64>(0)
         let empty = Found { gen: 0, mine: 0, bases: [], rows: [], ns: 0, error: "", again: false }
@@ -173,7 +177,8 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         if s.hotkey.len() > 0 { let _ = set_hotkey(l, s.hotkey) }
         scope {
             let finding = fork { searcher(db, mail, stamp, w) }
-            let indexing = fork { indexer(db, mail, stop, w, dir) }
+            let indexing = fork { indexer(db, mail, stop, w, dir, false) }
+            let scanning = fork { indexer(db, mail, stop, w, dir, true) }
             if s.tray { set_tray(l, true) }
             if !(args.contains("--hidden") && s.tray) {
                 let _ = Win.show(l.h, if s.max { 3 } else { 5 })
@@ -185,9 +190,10 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             let _ = stamp.with { s => s.fetch_add(1, .AcqRel) }
             stop.with { s => s.store(1, .Release) }
             let _ = Win.set_event(w.find)
-            let _ = Win.set_event(w.index)
+            wake(w)
             finding.join_ok()
             indexing.join_ok()
+            scanning.join_ok()
         }
         let settings = release(std.hot.box_into_inner<Data>(l.data))
         std.hot.box_drop<Look>(look_box)
@@ -195,7 +201,8 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         std.sync.Shared.release_mutex(move mail)
         std.sync.Shared.release_atomic(move stamp)
         std.sync.Shared.release_atomic(move stop)
-        try { std.sys.Fs.write_atomic("$dir\\settings.ini", settings.text())? } catch { std.sys.IoError { .. } => {} }
         Win.co_uninit()
+        let kept = try std.sys.Fs.write_atomic("$dir\\settings.ini", settings.text())
+        if kept is .Err(_) { 1 } else { 0 }
     } }
 }

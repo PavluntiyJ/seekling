@@ -255,7 +255,7 @@ priv fn paint(l: Look) needs { Win } {
 /// The two ends of the status bar, and whether the left one is an error.
 priv fn status(l: Look) -> (str, str, bool) {
     std.hot.try_with_box<Data, (str, str, bool)>(l.data) { d =>
-        let (note, files) = d.mail.with_mutex { mut m => (m.status.clone(), m.files) }
+        let (note, files) = d.mail.with_mutex { mut m => ((if m.notes[0].len() > 0 { m.notes[0].clone() } else { m.notes[1].clone() }), m.files) }
         let n = d.found.rows.len()
         let us = d.found.ns / 1000
         let left = if d.found.error.len() > 0 { d.found.error.clone() } else if d.found.mine == 0 { "" }
@@ -525,7 +525,7 @@ priv fn set_visible(l: Look, on: bool) needs { Win } {
         d.mail.with_mutex { mut m => m.visible = on }
         if on {
             // Catch up on what changed while nobody was looking.
-            let _ = Win.set_event(d.wires.index)
+            wake(d.wires)
             let _ = Win.set_event(d.wires.find)
         }
     }
@@ -605,7 +605,10 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
             0
         }
         0x0219 => {
-            let _ = std.hot.try_with_box<Data, i32>(l.data) { d => Win.set_event(d.wires.index) }
+            let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
+                wake(d.wires)
+                0
+            }
             1
         }
         0x0312 => {

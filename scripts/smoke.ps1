@@ -27,6 +27,7 @@ try {
         $r.first_window_ms = $app.WindowMs
         [void](Wait-Rows $app { $args[0] -gt 0 } 120)
         $r.first_results_ms = $app.Clock.Elapsed.TotalMilliseconds
+        $r.stall_while_indexing_ms = Measure-Stall $app 1500
         while (@(Get-ChildItem $data -Filter *.sfidx).Count -lt @(& $sf volumes).Count) {
             if ($app.Clock.Elapsed.TotalSeconds -gt 180) { throw 'indexing did not finish in 3 minutes' }
             Start-Sleep -Milliseconds 100
@@ -43,8 +44,18 @@ try {
         [void](Wait-Rows $app { $args[0] -gt 0 })
         $r.results_ms = $app.Clock.Elapsed.TotalMilliseconds
         Start-Sleep 2
+        # Scrolling through 200 pages, drawing each one.
+        $c = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($i in 1..200) {
+            [void][Sf.Ui]::SendMessageW($app.List, 0x115, 3, 0)
+            [void][Sf.Ui]::UpdateWindow($app.List)
+        }
+        $r.scroll_page_ms = $c.Elapsed.TotalMilliseconds / 200
         Set-Query $app $id
         [void](Wait-Rows $app { $args[0] -eq 0 })
+        # F5 scans drives that have no change journal. That must not hold up the others.
+        [void][Sf.Ui]::PostMessageW($app.Edit, 0x100, 0x74, 0)
+        Start-Sleep -Milliseconds 300
         Set-Content "$live\$id-one.txt" 'x'
         $r.create_seen_ms = Wait-Rows $app { $args[0] -eq 1 }
         Set-Query $app "$id-two"

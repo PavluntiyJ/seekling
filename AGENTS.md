@@ -1,0 +1,27 @@
+# Working on SwiftFind
+
+Rules that must hold:
+
+- Everything stays on this computer: no remotes, no pushing, no cloud CI, no telemetry, no network use in the app.
+- Never commit an index (`*.sfidx`), a real file name, or anything under `build`, `dist`, `reports` or `.toolchain`.
+- Tests touch real files only inside temporary folders they made.
+- Do not install services, ask for elevation or change system settings.
+- Index files, journal records and MFT records are untrusted input. Check every offset and count.
+- Report benchmark numbers only from a run, with the machine they came from.
+
+Layout: `src/engine` (pure: index, query, search, file format, NTFS records), `src/native` (volumes, scan,
+journal), `src/app` (window), `src/cli` (`sf` and the benchmarks). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
+
+Before a commit run `scripts\ci.ps1 -Quick`; before a release `scripts\release.ps1`, which runs everything.
+`scripts\bootstrap.ps1 -Hooks` makes Git run the quick checks for you.
+
+Blood 0.0.23 things worth knowing:
+
+- `blood guide list` and `blood show --sig NAME` are the reference. Don't guess an API.
+- `blood check` misses errors that only show once code is reachable from a `main` or a test. Build too.
+- There is no formatter and no resource linking; `format.ps1` checks whitespace and `resources.ps1` adds the icon, manifest and version.
+- A Win32 `BOOL*` or `DWORD*` parameter is `mut x: u32`. Passing `x: u32` compiles and fails at run time.
+- A window procedure can be entered again while it is running. Never call Windows with the `Data` box open
+  unless the call can't send messages.
+- `Vec` doubles when it grows. Index columns are loaded with a little room so that one new file doesn't double them.
+- Data drops after its last use, not at the end of the block. Measure memory while the data is still needed.

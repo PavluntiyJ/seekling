@@ -1,0 +1,74 @@
+# SwiftFind
+
+Finds files and folders by name on Windows 11, as fast as you can type. It is native, works entirely
+offline, and is written in [Blood](https://github.com/anomalyco/blood). "SwiftFind" is a working name.
+
+- Indexes every local drive. On the development machine a drive with 1.7 million files takes 4 to 8 seconds the first time.
+- Opens with results in about an eighth of a second after that.
+- NTFS drives stay current through their change journal, usually within half a second. Other file
+  systems (FAT, exFAT, Btrfs) are scanned again every 30 minutes, or when you press F5.
+- Needs no administrator rights, installs no service, and sends nothing anywhere.
+
+Measured numbers and how to repeat them are in [PERFORMANCE.md](PERFORMANCE.md). The search syntax is in
+[docs/QUERY.md](docs/QUERY.md).
+
+## Run it
+
+Unpack the release and start `SwiftFind.exe`. For a portable copy that keeps its data beside it, put an
+empty file named `portable.txt` in the same folder. To install it for your user, run `install.ps1`;
+`uninstall.ps1` removes it together with its indexes.
+
+It needs 64-bit Windows 11 and a processor with AVX2. `vcruntime140.dll` comes with it; everything else
+is part of Windows.
+
+| Key | Does |
+|---|---|
+| Ctrl+F | go to the search box |
+| Enter, double-click | open |
+| Ctrl+Enter | open the containing folder |
+| Ctrl+C, Ctrl+Shift+C | copy paths, copy names |
+| Alt+Enter | properties |
+| Ctrl+1 to Ctrl+8 | filter buttons |
+| Down, Up | move between the search box and the results |
+| Escape | back to the search box, then clear it |
+| F5, F1 | check drives for changes, search help |
+
+The gear menu has the theme, a global shortcut, the indexed drives, and running in the notification area.
+`settings.ini` in the data folder holds the same settings; `hotkey=` there takes any combination.
+
+`sf.exe` does the same from a terminal. Run `sf help`.
+
+## Build it
+
+You need PowerShell 7, the MSVC 2022 build tools with a Windows SDK, and Node 22.15 or later (only to
+unpack LLVM). Everything else is downloaded into this folder, pinned and checked by hash.
+
+```powershell
+scripts\bootstrap.ps1
+```
+```powershell
+scripts\build.ps1
+```
+```powershell
+scripts\ci.ps1
+```
+
+| Script | Does |
+|---|---|
+| `dev.ps1` | quick build, then starts the app |
+| `test.ps1`, `lint.ps1`, `format.ps1` | one kind of check |
+| `benchmark.ps1` | synthetic benchmarks up to 10 million files |
+| `smoke.ps1` | drives the real window and times it |
+| `release.ps1` | all checks, then a zip and checksums in `dist` |
+| `clean.ps1` | deletes build output |
+
+Nothing here uses the network except `bootstrap.ps1`. There is no remote, and the checks fail if one is added.
+
+## Known limits
+
+- Folders your account may not read are not indexed.
+- Changes made while the app is closed are found from the journal of the drive. If the journal has been overwritten since,
+  the drive is indexed again while the old index stays searchable.
+- Menus are light even in the dark theme, because Windows has no documented way to change that.
+- "More options" shows Explorer's own menu for the first selected file; submenus such as Send to can be empty.
+- The rest is in [ROADMAP.md](ROADMAP.md).

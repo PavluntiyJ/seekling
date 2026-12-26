@@ -1,0 +1,63 @@
+# Architecture
+
+```
+SwiftFind.exe (src/app)                  sf.exe (src/cli)
+  window thread   search thread   index threads (journal drives, other drives)
+        \              |              /
+          Db: one index per drive, behind a mutex
+                       |
+     src/native: volumes, folder scan, change journal     src/engine: index, query, search, file
+```
+
+`engine` has no host access at all; its package declares no capabilities. `native` and `app` hold the Win32 calls.
+
+## Index
+
+One volume is a set of columns: names in one blob with a zero byte after each, and per row the name offset, parent row,
+record number, sequence number, size, date and flags, plus the row numbers in name order. That is about 60 bytes a file.
+Paths are not stored; they are put together by following parents. A renamed folder therefore changes one row and one pass over the parent column.
+
+Rows found at build time are sorted by NTFS record number, so finding a record is a binary search without another table. Later rows go to the end and a small
+map finds them. Removed rows are marked and dropped the next time the index is saved.
+
+## Search
+
+Rows are tested in chunks of 16,384 on all cores, each chunk filling its part of a bit set. Plain text and `*.ext` scan the name blob 32 bytes at a time with
+AVX2, looking for the first and last letter together. `path:` first answers the question for every folder, so each file only looks at its folder's answer.
+Matches are then read off in name order. Other orders sort only the matches.
+
+Every search has a number. Typing raises a shared counter, and a search that is no longer the newest stops at its next chunk.
+
+## Getting and keeping the data
+
+The first index is a parallel folder scan, level by level. Two findings shaped it:
+
+- `FileIdExtdDirectoryInfo` and not `FileIdBothDirectoryInfo`. The latter also fetches 8.3 names, and that took 27 seconds for the 39,000 files of
+  `WinSxS\Manifests`, out of 32 for the drive.
+- Windows can show one folder at two levels of its own path (seen with packaged apps' data), so a folder record is entered only once.
+
+The journal position is taken before the scan, so changes during it are replayed. The unprivileged journal call returns records with file and parent numbers but
+**no names**. So records are reduced to a list of touched files, and each is opened by number to get its current names, size and date. Only the final state
+counts, which makes replay safe to repeat.
+
+An index is rebuilt when the journal's id changed, when it no longer reaches back to the saved position, or when the file is damaged. Meanwhile the old one stays searchable.
+
+Drives without a journal have their own thread, so that a long scan never holds up journal updates.
+
+## Window
+
+Plain Win32 written in Blood: a native title bar, edit box, owner-drawn buttons and a virtual list view that asks for each visible cell. There is no C shim.
+
+Blood's own UI package was tried first. A trivial window with it used 122 MB of memory and took 675 ms to appear, against goals of 75 MB per million files and 500 ms. It
+also delivered no right-clicks. The Win32 window appears in about 50 ms.
+
+Mica is used for the title bar only. GDI text over Mica loses its opacity, so the rest is drawn in matching solid colours.
+
+Windows can call the window procedure again while it is running. `Look`, a plain copyable struct with handles and colours, is copied out at each entry. `Data` is opened only
+briefly; a nested call finds it taken and falls through to the default.
+
+## Choices
+
+- **No elevated helper.** Reading the MFT needs administrator rights, a UAC prompt and secured IPC. The normal scan takes 2 to 5 seconds per million files, inside the 10 second goal.
+- **A mutex, not copies.** Changes hold it for a few milliseconds. Lookups, file writes and most sorting happen outside it.
+- **Refreshes rest** for thirty times as long as they take, so a busy disk with a large result on screen stays cheap. Typing never waits.

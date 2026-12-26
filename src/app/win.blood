@@ -1,7 +1,7 @@
 /// The Win32 calls the window makes. Handles are plain `u64`s; structs go through byte buffers.
 namespace app
 
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct WndClass {
     pub size: u32
     pub style: u32
