@@ -256,71 +256,104 @@ pub fn pick(bits: Vec<u64>, order: Vec<u32>, count: u64) -> Vec<u32> {
     out
 }
 
-/// All rows sorted by a column; ties and directories' equal sizes fall back to name order.
-pub fn order_by(ix: Index, by: SortBy) -> Vec<u32> {
-    let n = ix.order.len()
-    match by {
-        .Name => ix.order.clone(),
-        .Size => by_key(ix, { r => if ix.is_dir(r) { 0u64 } else { ix.size[r] } }),
-        .Date => by_key(ix, { r => ix.mtime[r].to_u64() }),
-        .Path => {
-            // Rank directories by walking the tree in name order, then sort rows by their parent's rank.
-            let kids: Vec<u32> = Vec.filled(ix.len() + 1, 0u32)
-            let tops: Vec<u32> = []
-            let dirs: Vec<u32> = []
-            for r in ix.order {
-                if !ix.is_dir(r.to_u64()) { continue }
-                dirs.push(r)
-                let p = ix.parent[r.to_u64()]
-                if p == NONE { tops.push(r) } else { kids[p.to_u64()] += 1 }
-            }
-            let start: Vec<u32> = Vec.filled(ix.len() + 1, 0u32)
-            let sum: u32 = 0
-            for i in 0..ix.len() {
-                start[i] = sum
-                sum += kids[i]
-                kids[i] = start[i]
-            }
-            let list: Vec<u32> = Vec.filled(dirs.len() + 1, 0u32)
-            for d in dirs {
-                let p = ix.parent[d.to_u64()]
-                if p != NONE {
-                    list[kids[p.to_u64()].to_u64()] = d
-                    kids[p.to_u64()] += 1
-                }
-            }
-            let rank: Vec<u32> = Vec.filled(ix.len(), 0u32)
-            let next: u32 = 1
-            let stack: Vec<u32> = []
-            for i in 0..tops.len() { stack.push(tops[tops.len() - 1 - i]) }
-            while stack.len() > 0 {
-                let d = stack[stack.len() - 1].to_u64()
-                stack.truncate(stack.len() - 1)
-                rank[d] = next
-                next += 1
-                let k = kids[d]
-                while k > start[d] {
-                    k -= 1
-                    stack.push(list[k.to_u64()])
-                }
-            }
-            let _ = n
-            by_key(ix, { r => if ix.parent[r] == NONE { 0u64 } else { rank[ix.parent[r].to_u64()].to_u64() } })
+@derive(Copy)
+pub struct Ranked { pub key: u64, pub row: u32 }
+
+/// Sort keys for `rows`, which are in name order. Reads the index, so do it under its lock and
+/// call `sorted` after.
+pub fn keys(ix: Index, rows: Vec<u32>, by: SortBy) -> Vec<Ranked> {
+    let ranks: Vec<u32> = if by is .Path { dir_ranks(ix) } else { [] }
+    let out = Vec.with_capacity<Ranked>(rows.len())
+    for r in rows {
+        let i = r.to_u64()
+        let key: u64 = match by {
+            .Name => 0,
+            .Size => if ix.is_dir(i) { 0 } else { ix.size[i] },
+            .Date => ix.mtime[i].to_u64(),
+            .Path => if ix.parent[i] == NONE { 0 } else { ranks[ix.parent[i].to_u64()].to_u64() },
         }
+        out.push(Ranked { key, row: r })
     }
+    out
 }
 
 @derive(Copy)
-priv struct Ranked { key: u64, pos: u32, row: u32 }
+priv struct Placed { key: u64, pos: u32, row: u32 }
 
-priv fn by_key(ix: Index, key: u64 -> u64) -> Vec<u32> {
-    let ks = Vec.with_capacity<Ranked>(ix.order.len())
-    for i in 0..ix.order.len() {
-        let r = ix.order[i]
-        ks.push(Ranked { key: key(r.to_u64()), pos: i.to_u32(), row: r })
-    }
-    ks.sort_unstable_by { a, b => if a.key != b.key { a.key.cmp(b.key) } else { a.pos.cmp(b.pos) } }
-    let out = Vec.with_capacity<u32>(ks.len())
-    for k in ks { out.push(k.row) }
+/// The rows by key; equal keys stay in the order they came in.
+pub fn sorted(ks: Vec<Ranked>) -> Vec<u32> {
+    let ps = Vec.with_capacity<Placed>(ks.len())
+    for i in 0..ks.len() { ps.push(Placed { key: ks[i].key, pos: i.to_u32(), row: ks[i].row }) }
+    ps.sort_unstable_by { a, b => if a.key != b.key { a.key.cmp(b.key) } else { a.pos.cmp(b.pos) } }
+    let out = Vec.with_capacity<u32>(ps.len())
+    for p in ps { out.push(p.row) }
     out
+}
+
+/// `rows`, which are in name order, sorted by a column.
+pub fn order_by(ix: Index, rows: Vec<u32>, by: SortBy) -> Vec<u32> {
+    if by is .Name { rows.clone() } else { sorted(keys(ix, rows, by)) }
+}
+
+/// The place of every folder in a walk of the tree in name order.
+priv fn dir_ranks(ix: Index) -> Vec<u32> {
+    // Rank directories by walking the tree in name order, then sort rows by their parent's rank.
+    let kids: Vec<u32> = Vec.filled(ix.len() + 1, 0u32)
+    let tops: Vec<u32> = []
+    let dirs: Vec<u32> = []
+    for r in ix.order {
+        if !ix.is_dir(r.to_u64()) { continue }
+        dirs.push(r)
+        let p = ix.parent[r.to_u64()]
+        if p == NONE { tops.push(r) } else { kids[p.to_u64()] += 1 }
+    }
+    let start: Vec<u32> = Vec.filled(ix.len() + 1, 0u32)
+    let sum: u32 = 0
+    for i in 0..ix.len() {
+        start[i] = sum
+        sum += kids[i]
+        kids[i] = start[i]
+    }
+    let list: Vec<u32> = Vec.filled(dirs.len() + 1, 0u32)
+    for d in dirs {
+        let p = ix.parent[d.to_u64()]
+        if p != NONE {
+            list[kids[p.to_u64()].to_u64()] = d
+            kids[p.to_u64()] += 1
+        }
+    }
+    let rank: Vec<u32> = Vec.filled(ix.len(), 0u32)
+    let next: u32 = 1
+    let stack: Vec<u32> = []
+    for i in 0..tops.len() { stack.push(tops[tops.len() - 1 - i]) }
+    while stack.len() > 0 {
+        let d = stack[stack.len() - 1].to_u64()
+        stack.truncate(stack.len() - 1)
+        rank[d] = next
+        next += 1
+        let k = kids[d]
+        while k > start[d] {
+            k -= 1
+            stack.push(list[k.to_u64()])
+        }
+    }
+    rank
+}
+
+/// Whether any of `rows` matches, dead or not. Tells whether a change can affect shown results.
+pub fn any_match(ix: Index, q: Query, rows: Vec<u32>) -> bool {
+    if rows.len() > 4096 { return true }
+    // A folder term depends on other rows, so any change might matter.
+    for l in q.leaves { if l is .Path { .. } { return true } }
+    for r in rows { if holds(ix, q, q.root, r.to_u64()) { return true } }
+    false
+}
+
+priv fn holds(ix: Index, q: Query, at: u32, i: u64) -> bool {
+    match q.nodes[at.to_u64()] {
+        .And { a, b } => holds(ix, q, a, i) && holds(ix, q, b, i),
+        .Or { a, b } => holds(ix, q, a, i) || holds(ix, q, b, i),
+        .Not(a) => !holds(ix, q, a, i),
+        .Leaf(k) => test_row(ix, q, q.leaves[k.to_u64()], i, []),
+    }
 }

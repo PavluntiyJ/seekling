@@ -112,39 +112,52 @@ priv fn list(dir: Dir, real: bool) -> Found needs { K32 } {
         return f
     }
     let b: Vec<u8> = Vec.filled(65536, 0u8)
-    // FileIdBothDirectoryRestartInfo, then FileIdBothDirectoryInfo.
-    let class: u32 = 11
-    while K32.dir_info(h, class, mut b.view_of_mut(), 65536) != 0 {
-        class = 10
+    // FileIdExtdDirectoryRestartInfo. The older FileIdBoth classes also fetch short names, which
+    // took 27 seconds for the 39,000 files of WinSxS\Manifests. They are for file systems that
+    // know nothing else.
+    let class: u32 = 20
+    let ok = K32.dir_info(h, class, mut b.view_of_mut(), 65536) != 0
+    if !ok && K32.last_error() != NO_MORE {
+        class = 11
+        ok = K32.dir_info(h, class, mut b.view_of_mut(), 65536) != 0
+    }
+    // Where the reparse tag, file id and name are in a record.
+    let (tag_at, id_at, name_at) = if class == 20 { (68u64, 72u64, 88u64) } else { (64u64, 96u64, 104u64) }
+    class -= 1
+    while ok {
         let at: u64 = 0
         loop {
-            if at + 104 > b.len() { break }
+            if at + name_at > b.len() { break }
             let next = std.bytes.load_u32_le(b, at).to_u64()
             let attrs = std.bytes.load_u32_le(b, at + 56)
             let len = std.bytes.load_u32_le(b, at + 60).to_u64()
-            let id = std.bytes.load_u64_le(b, at + 96)
-            let dots = len <= 4 && len > 0 && b[at + 104] == '.' && b[at + 105] == 0 && (len == 2 || (b[at + 106] == '.' && b[at + 107] == 0))
-            if !dots && (!real || id & 0xFFFF_FFFF_FFFF < 0xFFFF_FFFF) && engine.ntfs.name_utf8(b, at + 104, len) is .Some(name) {
+            let id = std.bytes.load_u64_le(b, at + id_at)
+            let dots = len <= 4 && len > 0 && at + name_at + len <= b.len() && b[at + name_at] == '.' && b[at + name_at + 1] == 0 && (len == 2 || (b[at + name_at + 2] == '.' && b[at + name_at + 3] == 0))
+            if !dots && (!real || id & 0xFFFF_FFFF_FFFF < 0xFFFF_FFFF) && engine.ntfs.name_utf8(b, at + name_at, len) is .Some(name) {
                 let is_dir = attrs & 0x10 != 0
                 let size: u64 = if is_dir { 0 } else { std.bytes.load_u64_le(b, at + 40) }
                 let mtime = engine.ntfs.unix_time(std.bytes.load_u64_le(b, at + 24))
                 let rec: u32 = if real { id.to_u32() } else { 0 }
                 let _ = f.rows.add(rec, (id >> 48).to_u16(), dir.rec, engine.ntfs.flags_of(attrs), size, mtime, name)
                 // Junctions and symbolic links lead elsewhere, maybe in circles. Cloud folders don't.
-                let link = attrs & 0x400 != 0 && std.bytes.load_u32_le(b, at + 64) & 0x2000_0000 != 0
+                let link = attrs & 0x400 != 0 && std.bytes.load_u32_le(b, at + tag_at) & 0x2000_0000 != 0
                 if is_dir && !link { f.dirs.push(f.rows.len() - 1) }
             }
             if next == 0 { break }
             at += next
         }
+        ok = K32.dir_info(h, class, mut b.view_of_mut(), 65536) != 0
     }
+    // Any other end means that part of the folder is missing here.
+    if K32.last_error() != NO_MORE { f.denied = true }
     let _ = K32.close(h)
     f
 }
 
 /// Scans a directory tree on all cores, one level at a time. `real` keeps NTFS record numbers;
 /// otherwise rows are numbered as they come. Returns the rows and how many folders were refused.
-pub fn scan(root: str, label: str, real: bool) -> (engine.Builder, u64) needs { K32, std.tasks.Tasks } {
+/// Once `stop` is not zero it returns early with whatever it has.
+pub fn scan(root: str, label: str, real: bool, stop: std.sync.Atomic<u64>) -> (engine.Builder, u64) needs { K32, std.tasks.Tasks } {
     let all = engine.Builder.new()
     let _ = all.add(engine.ROOT_REC, 5, engine.ROOT_REC, engine.F_DIR, 0, 0, std.bytes.of_str(label))
     let level: Vec<Dir> = [Dir { path: std.bytes.of_str(root), rec: engine.ROOT_REC }]
@@ -153,8 +166,10 @@ pub fn scan(root: str, label: str, real: bool) -> (engine.Builder, u64) needs { 
     // Windows can show one folder at two levels of its own path, so none is entered twice.
     let entered: Set<u32> = Set.new()
     let _ = entered.insert(engine.ROOT_REC)
-    while level.len() > 0 {
-        let found = std.tasks.par_map_dynamic(level, 8) { d => list(d, real) }
+    while level.len() > 0 && stop.load(.Relaxed) == 0 {
+        let found = std.tasks.par_map_dynamic(level, 8) { d =>
+            if stop.load(.Relaxed) == 0 { list(d, real) } else { Found { rows: engine.Builder.new(), dirs: [], denied: false } }
+        }
         let below: Vec<Dir> = []
         for i in 0..found.len() {
             if found[i].denied { denied += 1 }
@@ -180,10 +195,10 @@ pub fn scan(root: str, label: str, real: bool) -> (engine.Builder, u64) needs { 
 }
 
 /// Indexes a volume without elevation. The journal position is taken first, so whatever changes
-/// during the scan is replayed afterwards.
-pub fn build(v: Volume) -> (engine.Index, u64) needs { K32, std.tasks.Tasks } {
+/// during the scan is replayed afterwards. The result is incomplete if `stop` was set.
+pub fn build(v: Volume, stop: std.sync.Atomic<u64>) -> (engine.Index, u64) needs { K32, std.tasks.Tasks } {
     let start: Option<Journal> = if v.ntfs { position(v.label) } else { .None }
-    let (rows, denied) = scan("${v.label}\\", v.label, start is .Some(_))
+    let (rows, denied) = scan("${v.label}\\", v.label, start is .Some(_), stop)
     let ix = rows.finish()
     ix.serial = v.serial
     if start is .Some(j) {
@@ -267,7 +282,7 @@ pub fn catch_up(mut ix: engine.Index, h: u64) -> bool needs { K32 } {
             .None => return true,
             .Lost => return false,
             .Some { recs, next } => {
-                ix.apply(look(h, recs))
+                let _ = ix.apply(look(h, recs))
                 ix.next_usn = next
             }
         }

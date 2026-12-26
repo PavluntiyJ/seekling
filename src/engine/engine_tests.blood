@@ -112,11 +112,11 @@ test "a stale search gives up" {
 
 test "renaming a directory moves its descendants" {
     let ix = sample()
-    ix.apply([.Set([row(30, 5, "Work", true, 0)])])
+    let _ = ix.apply([.Set([row(30, 5, "Work", true, 0)])])
     assert ix.path((ix.find(41) ?? NONE).to_u64()) == "C:\\Work\\src\\main.blood"
     assert ix.live() == 9
     // Twice in one batch, with a new file inside.
-    ix.apply([
+    let _ = ix.apply([
         .Set([row(30, 5, "One", true, 0)]),
         .Set([row(60, 30, "new.txt", false, 1)]),
         .Set([row(30, 31, "Two", true, 0)]),
@@ -129,18 +129,18 @@ test "renaming a directory moves its descendants" {
 
 test "hard links have a row per name" {
     let ix = sample()
-    ix.apply([.Set([row(41, 31, "main.blood", false, 500), row(41, 5, "link.blood", false, 500)])])
+    let _ = ix.apply([.Set([row(41, 31, "main.blood", false, 500), row(41, 5, "link.blood", false, 500)])])
     assert ix.rows_of(41).len() == 2
-    ix.apply([.Set([row(41, 5, "link.blood", false, 500)])])
+    let _ = ix.apply([.Set([row(41, 5, "link.blood", false, 500)])])
     assert ix.rows_of(41).len() == 1
     assert ix.path((ix.find(41) ?? NONE).to_u64()) == "C:\\link.blood"
-    ix.apply([.Gone(41)])
+    let _ = ix.apply([.Gone(41)])
     assert ix.find(41) is .None
 }
 
 test "a file waits for the folder it was moved into" {
     let ix = sample()
-    ix.apply([
+    let _ = ix.apply([
         .Set([row(41, 71, "main.blood", false, 500)]),
         .Set([row(71, 70, "inner", true, 0)]),
         .Set([row(70, 5, "outer", true, 0)]),
@@ -154,7 +154,7 @@ test "a reused record is a new file" {
     let ix = sample()
     let r = row(40, 5, "Report.PDF", false, 1)
     r.seq = 2
-    ix.apply([.Set([r])])
+    let _ = ix.apply([.Set([r])])
     assert ix.rows_of(40).len() == 1
     assert ix.path((ix.find(40) ?? NONE).to_u64()) == "C:\\Report.PDF"
 }
@@ -163,7 +163,7 @@ test "cyclic parents do not hang" {
     let ix = build([row(5, 5, "C:", true, 0), row(10, 11, "a", true, 0), row(11, 10, "b", true, 0)])
     assert ix.path(1).len() > 0
     assert !ix.rooted(1)
-    assert order_by(ix, .Path).len() == 3
+    assert order_by(ix, ix.order, .Path).len() == 3
 }
 
 priv const PARTS: [str; 10] = ["a", "B", "report", "Ä", ".txt", "x1", "_", "ab", "Zz", "é"]
@@ -202,7 +202,7 @@ test "random edits, saving and searching agree with a plain list" (seed: u64, mu
                 batch.push(.Set([r]))
             }
         }
-        ix.apply(batch)
+        let _ = ix.apply(batch)
         if t.pick(3) == 0 { ix = load(save(ix))? }
     }
     assert ix.live() == m.rows.len()
@@ -270,9 +270,9 @@ test "the fast scan agrees with a slow one across chunk and vector edges" {
 
 test "size and path orders" {
     let ix = sample()
-    let by = order_by(ix, .Size)
+    let by = order_by(ix, ix.order, .Size)
     assert ix.path(by[by.len() - 1].to_u64()) == "C:\\backup.zip"
-    let at = order_by(ix, .Path)
+    let at = order_by(ix, ix.order, .Path)
     let last = ""
     for r in at {
         let p = ix.path(r.to_u64())

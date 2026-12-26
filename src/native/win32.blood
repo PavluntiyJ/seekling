@@ -23,6 +23,8 @@ pub shareable extern service K32 {
 
 pub const INVALID: u64 = 0xFFFF_FFFF_FFFF_FFFF
 pub const SHARE_ALL: u32 = 7
+/// ERROR_NO_MORE_FILES, the normal end of a listing.
+pub const NO_MORE: u32 = 18
 pub const OPEN_EXISTING: u32 = 3
 pub const BACKUP: u32 = 0x0200_0000
 

@@ -79,17 +79,17 @@ pub fn bench(rows: u64) needs { std.sys.Stdio, std.tasks.Tasks, native.K32 } fai
     all.sort()
     put.push_str("search_p50 ${us(all[all.len() / 2])} ms\nsearch_p95 ${us(all[all.len() * 95 / 100])} ms\n")
     t = std.perf.now_ns()
-    let _ = engine.order_by(ix, .Size).len().black_box()
+    let _ = engine.order_by(ix, ix.order, .Size).len().black_box()
     put.push_str("sort_size ${us(std.perf.now_ns() - t)} ms\n")
     t = std.perf.now_ns()
-    let _ = engine.order_by(ix, .Path).len().black_box()
+    let _ = engine.order_by(ix, ix.order, .Path).len().black_box()
     put.push_str("sort_path ${us(std.perf.now_ns() - t)} ms\n")
     let batch: Vec<engine.Change> = []
     for i in 0..1000u32 {
         batch.push(.Set([engine.Row { rec: 100 + i * 8 + 1, seq: 1, parent: 5, flags: engine.F_DIR, size: 0, mtime: 0, name: std.bytes.of_str("moved$i") }]))
     }
     t = std.perf.now_ns()
-    ix.apply(batch)
+    let _ = ix.apply(batch)
     put.push_str("update_1000_dirs ${us(std.perf.now_ns() - t)} ms\n")
     std.sys.Stdio.write_out(put)?
 }

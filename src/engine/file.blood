@@ -39,8 +39,11 @@ priv fn save_flat(ix: Index) -> Vec<u8> {
     out
 }
 
+/// Room for `n` rows and some new ones. Without it the first new row would double every column.
+priv fn room(n: u64) -> u64 { n + n / 32 + 4096 }
+
 priv fn get_u32s(d: [u8], mut at: u64, n: u64) -> Vec<u32> {
-    let out = Vec.with_capacity<u32>(n)
+    let out = Vec.with_capacity<u32>(room(n))
     for i in 0..n { out.push(std.bytes.load_u32_le(d, at + i * 4)) }
     at += n * 4
     out
@@ -60,19 +63,19 @@ pub fn load(d: [u8]) -> Index fails { BadFile } {
     need(d.len() == HEAD + text + n * (ROW + 4) + 4, "the file is cut short")?
     need(std.hash.wyhash(d[HEAD..], std.hash.wyhash(d[0..56], 0)) == word[6], "the checksum is wrong")?
     let at = HEAD + text
-    let names = Vec.with_capacity<u8>(text)
+    let names = Vec.with_capacity<u8>(room(text))
     names.push_bytes(d[HEAD..at])
     let off = get_u32s(d, mut at, n + 1)
     let parent = get_u32s(d, mut at, n)
     let rec = get_u32s(d, mut at, n)
-    let seq = Vec.with_capacity<u16>(n)
+    let seq = Vec.with_capacity<u16>(room(n))
     for i in 0..n { seq.push(std.bytes.load_u16_le(d, at + i * 2)) }
     at += n * 2
-    let size = Vec.with_capacity<u64>(n)
+    let size = Vec.with_capacity<u64>(room(n))
     for i in 0..n { size.push(std.bytes.load_u64_le(d, at + i * 8)) }
     at += n * 8
     let mtime = get_u32s(d, mut at, n)
-    let flags = Vec.with_capacity<u8>(n)
+    let flags = Vec.with_capacity<u8>(room(n))
     flags.push_bytes(d[at..at + n])
     at += n
     let order = get_u32s(d, mut at, n)

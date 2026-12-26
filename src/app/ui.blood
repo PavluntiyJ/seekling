@@ -1,0 +1,689 @@
+/// The window: layout, painting and the procedures Windows calls.
+///
+/// Windows calls back into a procedure while another call is still running, so no box stays open
+/// across a call that can do that. `Look` is copied out; `Data` is opened only for short work.
+namespace app
+
+pub const M_MENU: u32 = 0x8003
+pub const M_GEAR: u32 = 0x8004
+pub const M_TRAY: u32 = 0x8005
+pub const M_SHOW: u32 = 0x8006
+pub const M_TRAY_MENU: u32 = 0x8007
+
+pub const ID_EDIT: u64 = 1
+pub const ID_LIST: u64 = 2
+pub const ID_GEAR: u64 = 3
+pub const ID_PILL: u64 = 10
+
+/// Handles, sizes and colours. Plain values, so every procedure works on its own copy.
+@derive(Copy)
+pub struct Look {
+    pub h: u64 = 0
+    pub edit: u64 = 0
+    pub list: u64 = 0
+    pub header: u64 = 0
+    pub gear: u64 = 0
+    pub pills: [u64; 8] = [0; 8]
+    pub widths: [i32; 8] = [0; 8]
+    pub data: u64 = 0
+    pub dpi: i32 = 96
+    pub dark: bool = false
+    pub accent: u32 = 0
+    pub back: u32 = 0
+    pub panel: u32 = 0
+    pub field: u32 = 0
+    pub border: u32 = 0
+    pub hover: u32 = 0
+    pub text: u32 = 0
+    pub dim: u32 = 0
+    pub font: u64 = 0
+    pub font_big: u64 = 0
+    pub font_icon: u64 = 0
+    pub b_field: u64 = 0
+    pub images: u64 = 0
+    pub filter: u64 = 0
+    pub sort: u64 = 0
+    pub desc: bool = false
+    pub tray: bool = false
+}
+
+/// One row as text.
+pub struct Cell { pub id: u64, pub name: str, pub folder: str, pub size: str, pub kind: str, pub date: str, pub icon: i32 }
+
+pub linear struct Data {
+    pub db: std.sync.Shared<std.sync.Mutex<Db>>
+    pub mail: std.sync.Shared<std.sync.Mutex<Mail>>
+    pub stamp: std.sync.Shared<std.sync.Atomic<u64>>
+    pub wires: Wires
+    pub found: Found
+    pub cell: Cell
+    /// Icon and type name by extension; folders are under `/`.
+    pub kinds: Map<str, (i32, str)>
+    pub settings: Settings
+}
+
+pub fn px(l: Look, n: i32) -> i32 { n * l.dpi / 96 }
+
+pub fn look(h: u64) -> Option<Look> needs { Win } {
+    let id = Win.get_long(h, 0)
+    if id == 0 { return .None }
+    std.hot.try_with_box<Look, Look>(id) { l => l }
+}
+
+pub fn set_look(l: Look) needs { Win } {
+    let id = Win.get_long(l.h, 0)
+    if id != 0 { let _ = std.hot.try_with_box_mut<Look, ()>(id) { mut x => x = l } }
+}
+
+/// Colours for the current theme. COLORREFs are BGR.
+pub fn colors(mut l: Look, theme: Theme) needs { Win } {
+    l.dark = match theme {
+        .Dark => true,
+        .Light => false,
+        .System => reg("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme") == .Some(0u32),
+    }
+    l.accent = (reg("Software\\Microsoft\\Windows\\DWM", "AccentColor") ?? 0xFFD4_7800) & 0xFF_FFFF
+    let c: [u32; 7] = if l.dark { [0x202020, 0x191919, 0x2D2D2D, 0x454545, 0x383838, 0xFFFFFF, 0xA6A6A6] }
+        else { [0xF3F3F3, 0xFFFFFF, 0xFFFFFF, 0xD6D6D6, 0xE6E6E6, 0x1B1B1B, 0x616161] }
+    l.back = c[0]
+    l.panel = c[1]
+    l.field = c[2]
+    l.border = c[3]
+    l.hover = c[4]
+    l.text = c[5]
+    l.dim = c[6]
+}
+
+/// Gives the native parts the theme's colours.
+pub fn dress(mut l: Look, theme: Theme) needs { Win } {
+    colors(mut l, theme)
+    if l.b_field != 0 { let _ = Win.drop_object(l.b_field) }
+    l.b_field = Win.brush(l.field)
+    set_look(l)
+    let on: u32 = if l.dark { 1 } else { 0 }
+    let _ = Win.dwm(l.h, 20, mut on, 4)
+    // The title bar uses Mica where Windows offers it; the call fails harmlessly elsewhere.
+    let mica: u32 = 2
+    let _ = Win.dwm(l.h, 38, mut mica, 4)
+    let _ = Win.theme(l.list, wide(if l.dark { "DarkMode_Explorer" } else { "Explorer" }), 0)
+    let _ = Win.theme(l.header, wide(if l.dark { "DarkMode_ItemsView" } else { "ItemsView" }), 0)
+    let _ = Win.send(l.list, 0x1001, 0, l.panel.to_i64())
+    let _ = Win.send(l.list, 0x1026, 0, l.panel.to_i64())
+    let _ = Win.send(l.list, 0x1024, 0, l.text.to_i64())
+    let _ = Win.invalidate(l.h, 0, 1)
+    let _ = Win.invalidate(l.list, 0, 1)
+    let _ = Win.invalidate(l.edit, 0, 1)
+    for p in l.pills { let _ = Win.invalidate(p, 0, 1) }
+    let _ = Win.invalidate(l.gear, 0, 1)
+}
+
+/// Fonts for the current dpi, and the widths that depend on them.
+pub fn fonts(mut l: Look) needs { Win } {
+    for f in [l.font, l.font_big, l.font_icon] { if f != 0 { let _ = Win.drop_object(f) } }
+    let ui = wide("Segoe UI")
+    l.font = Win.font(-px(l, 12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui)
+    l.font_big = Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui)
+    l.font_icon = Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe Fluent Icons"))
+    let dc = Win.mem_dc(0)
+    let old = Win.select(dc, l.font)
+    for i in 0..FILTERS.len() {
+        let r = Rect { l: 0, t: 0, r: 0, b: 0 }
+        let _ = Win.draw_text(dc, wide(FILTERS[i].0), -1, mut r, 0x420)
+        l.widths[i] = r.r + px(l, 22)
+    }
+    let _ = Win.select(dc, old)
+    let _ = Win.drop_dc(dc)
+    let _ = Win.send(l.edit, 0x30, l.font_big, 1)
+    let _ = Win.send(l.list, 0x30, l.font, 1)
+    // An empty image list for item states is what makes rows taller than their icons.
+    let _ = Win.send(l.list, 0x1003, 2, Win.images(1, px(l, 24), 0, 1, 1).to_i64())
+    set_look(l)
+}
+
+/// The search box, in window coordinates.
+priv fn field(l: Look, w: i32) -> Rect { Rect { l: px(l, 12), t: px(l, 8), r: w - px(l, 54), b: px(l, 44) } }
+priv fn top(l: Look) -> i32 { px(l, 88) }
+priv fn foot(l: Look) -> i32 { px(l, 26) }
+
+pub fn layout(l: Look) needs { Win } {
+    let r = Rect { l: 0, t: 0, r: 0, b: 0 }
+    let _ = Win.client(l.h, mut r)
+    let f = field(l, r.r)
+    let flags: u32 = 0x14
+    let _ = Win.place(l.edit, 0, f.l + px(l, 38), f.t + px(l, 8), std.num.max(f.r - f.l - px(l, 50), 10), px(l, 21), flags)
+    let _ = Win.place(l.gear, 0, r.r - px(l, 46), f.t + px(l, 1), px(l, 34), px(l, 34), flags)
+    let x = f.l
+    for i in 0..l.pills.len() {
+        let fits = x + l.widths[i] <= r.r - px(l, 12)
+        let _ = Win.place(l.pills[i], 0, x, px(l, 52), l.widths[i], px(l, 28), flags | if fits { 0x40 } else { 0x80 })
+        x += l.widths[i] + px(l, 6)
+    }
+    let _ = Win.place(l.list, 0, 0, top(l), r.r, std.num.max(r.b - top(l) - foot(l), 0), flags)
+    let _ = Win.invalidate(l.h, 0, 0)
+}
+
+priv fn mix(a: u32, b: u32, t: u32) -> u32 {
+    let out: u32 = 0
+    for s in [0u32, 8, 16] {
+        let x = (a >> s) & 255
+        let y = (b >> s) & 255
+        out |= ((x * (256 - t) + y * t) >> 8) << s
+    }
+    out
+}
+
+/// A filled rounded rectangle with smooth edges and a one-pixel border over a flat background.
+priv fn round(dc: u64, r: Rect, radius: i32, fill: u32, border: u32, under: u32) needs { Win } {
+    let w = r.r - r.l
+    let h = r.b - r.t
+    if w <= 0 || h <= 0 || w > 16384 || h > 1024 { return }
+    let out = Vec.with_capacity<u8>((w * h * 4).to_u64())
+    let hw = w.to_f64() / 2.0
+    let hh = h.to_f64() / 2.0
+    let rad = radius.to_f64()
+    for y in 0..h {
+        for x in 0..w {
+            let dx = std.f64.abs(x.to_f64() + 0.5 - hw) - (hw - rad)
+            let dy = std.f64.abs(y.to_f64() + 0.5 - hh) - (hh - rad)
+            let ax = if dx > 0.0 { dx } else { 0.0 }
+            let ay = if dy > 0.0 { dy } else { 0.0 }
+            let d = std.f64.sqrt(ax * ax + ay * ay) + (if dx > dy { if dx < 0.0 { dx } else { 0.0 } } else { if dy < 0.0 { dy } else { 0.0 } }) - rad
+            let c = mix(mix(under, border, cover(d)), fill, cover(d + 1.0))
+            out.push((c >> 16).to_u8())
+            out.push((c >> 8).to_u8())
+            out.push(c.to_u8())
+            out.push(0)
+        }
+    }
+    let info: Vec<u8> = []
+    info.push_u32_le(40)
+    info.push_u32_le(w.to_u32())
+    info.push_u32_le((-h).to_u32())
+    info.push_u16_le(1)
+    info.push_u16_le(32)
+    for _ in 0..6 { info.push_u32_le(0) }
+    let _ = Win.bits(dc, r.l, r.t, w.to_u32(), h.to_u32(), 0, 0, 0, h.to_u32(), out, info, 0)
+}
+
+/// How much of a pixel lies inside an edge `d` pixels away, from 0 to 256.
+priv fn cover(d: f64) -> u32 { if d <= -0.5 { 256 } else if d >= 0.5 { 0 } else { ((0.5 - d) * 256.0).to_u32() } }
+
+priv fn flat(dc: u64, r: Rect, color: u32) needs { Win } {
+    let b = Win.brush(color)
+    let _ = Win.fill(dc, r, b)
+    let _ = Win.drop_object(b)
+}
+
+priv fn write_text(dc: u64, font: u64, color: u32, text: str, move r: Rect, how: u32) needs { Win } {
+    let old = Win.select(dc, font)
+    let _ = Win.text_color(dc, color)
+    let _ = Win.back_mode(dc, 1)
+    let _ = Win.draw_text(dc, wide(text), -1, mut r, how | 0x824)
+    let _ = Win.select(dc, old)
+}
+
+priv fn paint(l: Look) needs { Win } {
+    let ps: [u8; 72] = [0; 72]
+    let dc = Win.begin_paint(l.h, mut ps)
+    let r = Rect { l: 0, t: 0, r: 0, b: 0 }
+    let _ = Win.client(l.h, mut r)
+    let mem = Win.mem_dc(dc)
+    // One bitmap serves both bands, since the list covers everything between them.
+    let bmp = Win.bitmap(dc, std.num.max(r.r, 1), top(l))
+    let old = Win.select(mem, bmp)
+    flat(mem, Rect { l: 0, t: 0, r: r.r, b: top(l) }, l.back)
+    let f = field(l, r.r)
+    let active = Win.get_focus() == l.edit
+    round(mem, f, px(l, 5), l.field, l.border, l.back)
+    if active { flat(mem, Rect { l: f.l + px(l, 3), t: f.b - px(l, 2), r: f.r - px(l, 3), b: f.b }, l.accent) }
+    write_text(mem, l.font_icon, l.dim, "\u{E721}", Rect { l: f.l + px(l, 12), t: f.t, r: f.l + px(l, 36), b: f.b }, 0)
+    let _ = Win.blit(dc, 0, 0, r.r, top(l), mem, 0, 0, 0xCC0020)
+    let (left, right, bad) = status(l)
+    let bar = Rect { l: 0, t: 0, r: r.r, b: foot(l) }
+    flat(mem, bar, l.back)
+    let pad = px(l, 12)
+    let red: u32 = if l.dark { 0xA4A4FF } else { 0x1C2BC4 }
+    write_text(mem, l.font, if bad { red } else { l.dim }, left, Rect { l: pad, t: 0, r: r.r - pad, b: bar.b }, 0x8000)
+    write_text(mem, l.font, l.dim, right, Rect { l: pad, t: 0, r: r.r - pad, b: bar.b }, 2)
+    let _ = Win.blit(dc, 0, r.b - foot(l), r.r, foot(l), mem, 0, 0, 0xCC0020)
+    let _ = Win.select(mem, old)
+    let _ = Win.drop_object(bmp)
+    let _ = Win.drop_dc(mem)
+    let _ = Win.end_paint(l.h, ps)
+}
+
+/// The two ends of the status bar, and whether the left one is an error.
+priv fn status(l: Look) -> (str, str, bool) {
+    std.hot.try_with_box<Data, (str, str, bool)>(l.data) { d =>
+        let (note, files) = d.mail.with_mutex { mut m => (m.status.clone(), m.files) }
+        let n = d.found.rows.len()
+        let us = d.found.ns / 1000
+        let left = if d.found.error.len() > 0 { d.found.error.clone() } else if d.found.mine == 0 { "" }
+            else { "${grouped(n)} ${if n == 1 { "result" } else { "results" }}   ·   ${us / 1000}.${us / 100 % 10} ms" }
+        let right = if note.len() > 0 { note } else if files == 0 { "" } else { "${grouped(files)} files indexed" }
+        (left, right, d.found.error.len() > 0)
+    } ?? ("", "", false)
+}
+
+/// Draws a filter button or the settings button.
+priv fn draw_button(l: Look, lp: i64) needs { Win } {
+    let b: [u8; 64] = [0; 64]
+    Win.copy_in(mut b, lp, 64)
+    let id = std.bytes.load_u32_le(b, 4).to_u64()
+    let state = std.bytes.load_u32_le(b, 16)
+    let dc = std.bytes.load_u64_le(b, 32)
+    let r = Rect { l: i32_at(b, 40), t: i32_at(b, 44), r: i32_at(b, 48), b: i32_at(b, 52) }
+    let on = id == ID_PILL + l.filter
+    let down = state & 1 != 0
+    let focus = state & 0x10 != 0 && state & 0x200 == 0
+    if id == ID_GEAR {
+        round(dc, r, px(l, 5), if down { l.hover } else { l.back }, if focus { l.text } else if down { l.hover } else { l.back }, l.back)
+        write_text(dc, l.font_icon, l.text, "\u{E713}", r, 1)
+    } else if id >= ID_PILL && id < ID_PILL + FILTERS.len() {
+        let fill = if on { l.accent } else if down { l.hover } else { l.field }
+        round(dc, r, (r.b - r.t) / 2, fill, if focus { l.text } else if on { l.accent } else { l.border }, l.back)
+        write_text(dc, l.font, if on { on_accent(l.accent) } else { l.text }, FILTERS[id - ID_PILL].0, r, 1)
+    }
+}
+
+/// Black or white, whichever reads better on the accent colour.
+priv fn on_accent(c: u32) -> u32 {
+    let light = (c & 255) * 299 + ((c >> 8) & 255) * 587 + ((c >> 16) & 255) * 114
+    if light > 140_000 { 0 } else { 0xFFFFFF }
+}
+
+/// Sends the current query to the search thread.
+pub fn ask(l: Look) needs { Win } {
+    let b: Vec<u16> = Vec.filled(1024, 0u16)
+    let n = Win.get_text(l.edit, mut b.view_of_mut(), 1024)
+    let text = std.utf16.utf16_to_utf8_lossy(b.view_of()[0..std.num.max(n, 0).to_u64()])
+    // Type sorts like name: rows with one extension are a filter away.
+    let sort: engine.SortBy = match l.sort { 1 => .Path, 2 => .Size, 4 => .Date, _ => .Name }
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        let mine = d.stamp.with { s => s.fetch_add(1, .AcqRel) } + 1
+        d.mail.with_mutex { mut m => m.ask = .Some(Ask { text: text.clone(), filter: l.filter, sort, desc: l.desc, mine }) }
+        let _ = Win.set_event(d.wires.find)
+    }
+}
+
+/// Selected list positions, at most `most` of them.
+pub fn selected(l: Look, most: u64) -> Vec<u64> needs { Win } {
+    let out: Vec<u64> = []
+    let at: i64 = -1
+    while out.len() < most {
+        at = Win.send(l.list, 0x100C, at.to_u64(), 2)
+        if at < 0 { break }
+        out.push(at.to_u64())
+    }
+    out
+}
+
+priv fn select_item(l: Look, i: i64, state: u32) needs { Win } {
+    let b: Vec<u8> = Vec.filled(88, 0u8)
+    b.put_u32_le(12, state)
+    b.put_u32_le(16, 3)
+    let _ = Win.send_bytes(l.list, 0x102B, i.to_u64(), mut b.view_of_mut())
+}
+
+pub fn focus_item(l: Look, i: i64) needs { Win } {
+    select_item(l, -1, 0)
+    select_item(l, i, 3)
+    let _ = Win.send(l.list, 0x1013, i.to_u64(), 0)
+}
+
+/// Takes the search thread's answer. A refresh keeps the selection and scroll position.
+priv fn show_found(l: Look) needs { Win } {
+    let picked = selected(l, 500)
+    let plan = std.hot.try_with_box_mut<Data, Option<(u64, bool, Vec<u64>)>>(l.data) { mut d =>
+        let f = d.mail.with_mutex { mut m => std.mem.replace(mut m.found, .None) }
+        let got: Option<(u64, bool, Vec<u64>)> = .None
+        if move f is .Some(f) {
+            let again = f.again && f.gen == d.found.gen
+            let keep: Vec<u64> = []
+            if again && picked.len() > 0 {
+                let ids: Set<u64> = Set.new()
+                for i in picked {
+                    if i < d.found.rows.len() {
+                        let (v, r) = locate(d.found.bases, d.found.rows[i])
+                        if v < f.bases.len() { let _ = ids.insert(f.bases[v] + r) }
+                    }
+                }
+                for i in 0..f.rows.len() {
+                    if ids.contains(f.rows[i].to_u64()) {
+                        keep.push(i)
+                        if keep.len() == ids.len() { break }
+                    }
+                }
+            }
+            got = .Some((f.rows.len(), again, move keep))
+            d.found = move f
+            d.cell.id = std.u64.MAX
+        }
+        got
+    }
+    let .Some(p) = plan else { return }
+    let .Some((n, again, keep)) = p else { return }
+    // The control takes at most 100 million rows.
+    let _ = Win.send(l.list, 0x102F, std.num.min(n, 100_000_000), if again { 3 } else { 0 })
+    select_item(l, -1, 0)
+    if again { for i in keep { select_item(l, i.to_i64(), 2) } } else { let _ = Win.send(l.list, 0x1013, 0, 0) }
+    let _ = Win.invalidate(l.list, 0, 0)
+    repaint_foot(l)
+}
+
+priv fn repaint_foot(l: Look) needs { Win } {
+    let r = Rect { l: 0, t: 0, r: 0, b: 0 }
+    let _ = Win.client(l.h, mut r)
+    r.t = r.b - foot(l)
+    let _ = Win.invalidate_rect(l.h, r, 0)
+}
+
+/// The full path at a list position.
+pub fn path_at(d: Data, i: u64) -> str {
+    if i >= d.found.rows.len() { return "" }
+    let (v, r) = locate(d.found.bases, d.found.rows[i])
+    d.db.with_mutex { mut x => if x.gen == d.found.gen && v < x.vols.len() { x.vols[v].ix.path(r) } else { "" } }
+}
+
+priv fn fill_cell(mut d: Data, i: u64) needs { Win } {
+    if d.cell.id == i { return }
+    d.cell = Cell { id: i, name: "", folder: "", size: "", kind: "", date: "", icon: 0 }
+    if i >= d.found.rows.len() { return }
+    let (v, r) = locate(d.found.bases, d.found.rows[i])
+    let (path, dir, size, mtime) = d.db.with_mutex { mut x =>
+        if x.gen != d.found.gen || v >= x.vols.len() { ("", false, 0u64, 0u32) } else {
+            (x.vols[v].ix.path(r), x.vols[v].ix.is_dir(r), x.vols[v].ix.size[r], x.vols[v].ix.mtime[r])
+        }
+    }
+    if path.len() == 0 { return }
+    let (folder, name) = split_path(path)
+    let key = if dir { "/" } else { ext_of(name) }
+    d.cell.folder = folder
+    d.cell.name = name
+    if !dir { d.cell.size = size_text(size) }
+    if mtime != 0 {
+        let t: [u16; 8] = [0; 8]
+        if Win.local_time(0, utc_fields(mtime), mut t) != 0 { d.cell.date = date_text(t) }
+    }
+    if d.kinds.lookup(key) is .None {
+        // Asks by extension only, so the file itself is never opened.
+        let b: [u8; 696] = [0; 696]
+        let _ = Win.file_info(wide(if dir { "folder" } else { "x.$key" }), if dir { 0x10 } else { 0x80 }, mut b, 696, 0x4411)
+        let u: Vec<u16> = []
+        for k in 0..80u64 {
+            let c = std.bytes.load_u16_le(b, 536 + k * 2)
+            if c == 0 { break }
+            u.push(c)
+        }
+        d.kinds.insert(key.clone(), (i32_at(b, 8), std.utf16.utf16_to_utf8_lossy(u)))
+    }
+    if d.kinds.lookup(key) is .Some((icon, kind)) {
+        d.cell.icon = icon
+        d.cell.kind = kind
+    }
+}
+
+/// Fills in what the list asks for about one cell.
+priv fn display(l: Look, lp: i64) needs { Win } {
+    let b: [u8; 112] = [0; 112]
+    Win.copy_in(mut b, lp, 112)
+    let mask = std.bytes.load_u32_le(b, 24)
+    let item = std.bytes.load_u32_le(b, 28).to_u64()
+    let col = i32_at(b, 32)
+    let to = std.bytes.load_u64_le(b, 48)
+    let room = i32_at(b, 56)
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        fill_cell(mut d, item)
+        if mask & 1 != 0 && to != 0 && room > 1 {
+            let w = match col {
+                0 => wide(d.cell.name),
+                1 => wide(d.cell.folder),
+                2 => wide(d.cell.size),
+                3 => wide(d.cell.kind),
+                _ => wide(d.cell.date),
+            }
+            if w.len() > room.to_u64() {
+                w.truncate(room.to_u64() - 1)
+                w.push(0)
+            }
+            Win.copy_wide(to, w, w.len() * 2)
+        }
+        if mask & 2 != 0 {
+            let v: Vec<u8> = []
+            // I_IMAGENONE: `draw_icon` draws it, since the list would not centre it in the row.
+            v.push_u32_le(0xFFFF_FFFE)
+            Win.copy_out(lp.to_u64() + 60, v, 4)
+        }
+    }
+}
+
+/// Draws a row's icon in the space the list keeps for it, centred.
+priv fn draw_icon(l: Look, dc: u64, item: u64) needs { Win } {
+    let icon: i32 = std.hot.try_with_box_mut<Data, i32>(l.data) { mut d =>
+        fill_cell(mut d, item)
+        if d.cell.name.len() > 0 { d.cell.icon } else { -1 }
+    } ?? -1
+    if icon < 0 { return }
+    // LVM_GETITEMRECT, for the icon's part of the row.
+    let r: Vec<u8> = Vec.filled(16, 0u8)
+    r.put_u32_le(0, 1)
+    if Win.send_bytes(l.list, 0x100E, item, mut r.view_of_mut()) == 0 { return }
+    let w: i32 = 0
+    let h: i32 = 0
+    let _ = Win.image_size(l.images, mut w, mut h)
+    let at = i32_at(r, 0) + (i32_at(r, 8) - i32_at(r, 0) - w) / 2
+    let _ = Win.image_draw(l.images, icon, dc, at, i32_at(r, 4) + (i32_at(r, 12) - i32_at(r, 4) - h) / 2, 1)
+}
+
+priv fn notify(l: Look, lp: i64) -> i64 needs { Win } {
+    let b: [u8; 96] = [0; 96]
+    Win.copy_in(mut b, lp, 24)
+    if std.bytes.load_u64_le(b, 0) != l.list { return 0 }
+    let code = i32_at(b, 16)
+    if code == -177 {
+        display(l, lp)
+    } else if code == -12 {
+        Win.copy_in(mut b, lp, 96)
+        let stage = std.bytes.load_u32_le(b, 24)
+        if stage == 1 { return 0x20 }
+        if stage == 0x10001 { return 0x30 }
+        if stage == 0x10002 { draw_icon(l, std.bytes.load_u64_le(b, 32), std.bytes.load_u64_le(b, 56)) }
+        if stage == 0x30001 {
+            let v: Vec<u8> = []
+            v.push_u32_le(if i32_at(b, 88) == 0 { l.text } else { l.dim })
+            Win.copy_out(lp.to_u64() + 80, v, 4)
+            return 2
+        }
+    } else if code == -108 {
+        Win.copy_in(mut b, lp, 32)
+        let col = i32_at(b, 28).to_u64()
+        let n = l
+        if col == n.sort { n.desc = !n.desc } else {
+            n.sort = col
+            // The largest and the newest are what people look for first.
+            n.desc = col == 2 || col == 4
+        }
+        set_look(n)
+        let _ = Win.invalidate(l.header, 0, 0)
+        ask(n)
+    } else if code == -114 {
+        let _ = Win.post(l.h, M_MENU, 1, 0)
+    }
+    0
+}
+
+/// Shows and focuses the window.
+pub fn bring_up(l: Look) needs { Win } {
+    let _ = Win.show(l.h, if Win.iconic(l.h) != 0 { 9 } else { 5 })
+    let _ = Win.foreground(l.h)
+    let _ = Win.focus(l.edit)
+    let _ = Win.send(l.edit, 0xB1, 0, -1)
+}
+
+priv fn set_visible(l: Look, on: bool) needs { Win } {
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        d.mail.with_mutex { mut m => m.visible = on }
+        if on {
+            // Catch up on what changed while nobody was looking.
+            let _ = Win.set_event(d.wires.index)
+            let _ = Win.set_event(d.wires.find)
+        }
+    }
+}
+
+/// Notes the window's place and columns for next time.
+priv fn remember(l: Look) needs { Win } {
+    let b: Vec<u8> = Vec.filled(44, 0u8)
+    b.put_u32_le(0, 44)
+    let known = Win.placement(l.h, mut b.view_of_mut()) != 0
+    let cols: [i64; 5] = [0; 5]
+    for i in 0..5u64 { cols[i] = Win.send(l.list, 0x101D, i, 0) * 96 / l.dpi.to_i64() }
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        if known {
+            d.settings.x = i32_at(b, 28).to_i64()
+            d.settings.y = i32_at(b, 32).to_i64()
+            d.settings.w = (i32_at(b, 36) - i32_at(b, 28)).to_i64()
+            d.settings.h = (i32_at(b, 40) - i32_at(b, 32)).to_i64()
+            d.settings.max = std.bytes.load_u32_le(b, 8) == 3
+        }
+        d.settings.cols = cols
+        d.settings.sort = l.sort
+        d.settings.desc = l.desc
+    }
+}
+
+priv fn theme_of(l: Look) -> Theme { std.hot.try_with_box<Data, Theme>(l.data) { d => d.settings.theme } ?? .System }
+
+@c_fn("swiftfind_window")
+pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
+    let .Some(l) = look(h) else { return Win.def_proc(h, m, w, lp) }
+    match m {
+        0x000F => { paint(l); 0 }
+        0x0014 => 1,
+        0x0005 => {
+            if w != 1 { layout(l) }
+            set_visible(l, w != 1)
+            0
+        }
+        0x0018 => {
+            set_visible(l, w != 0)
+            Win.def_proc(h, m, w, lp)
+        }
+        0x0007 => { let _ = Win.focus(l.edit); 0 }
+        0x0024 => {
+            let v: Vec<u8> = []
+            v.push_u32_le(px(l, 460).to_u32())
+            v.push_u32_le(px(l, 300).to_u32())
+            Win.copy_out(lp.to_u64() + 24, v, 8)
+            0
+        }
+        0x004E => notify(l, lp),
+        0x002B => { draw_button(l, lp); 1 }
+        0x0111 => { command(l, w); 0 }
+        0x0133 => {
+            let _ = Win.text_color(w, l.text)
+            let _ = Win.back_color(w, l.field)
+            l.b_field.to_i64()
+        }
+        0x007B => {
+            if w == l.list { let _ = Win.post(h, M_MENU, 0, lp) }
+            0
+        }
+        0x001A | 0x031A | 0x0320 => {
+            let n = l
+            dress(mut n, theme_of(l))
+            0
+        }
+        0x02E0 => {
+            let b: [u8; 16] = [0; 16]
+            Win.copy_in(mut b, lp, 16)
+            let n = l
+            n.dpi = (w & 0xFFFF).to_i32()
+            fonts(mut n)
+            let _ = Win.place(h, 0, i32_at(b, 0), i32_at(b, 4), i32_at(b, 8) - i32_at(b, 0), i32_at(b, 12) - i32_at(b, 4), 0x14)
+            layout(n)
+            0
+        }
+        0x0219 => {
+            let _ = std.hot.try_with_box<Data, i32>(l.data) { d => Win.set_event(d.wires.index) }
+            1
+        }
+        0x0312 => {
+            if Win.get_foreground() == h && Win.iconic(h) == 0 { let _ = Win.show(h, if l.tray { 0 } else { 6 }) } else { bring_up(l) }
+            0
+        }
+        0x0010 => {
+            if l.tray { let _ = Win.show(h, 0) } else { let _ = Win.destroy(h) }
+            0
+        }
+        0x0002 => {
+            remember(l)
+            Win.quit(0)
+            0
+        }
+        0x8001 => { show_found(l); 0 }
+        0x8002 => { repaint_foot(l); 0 }
+        0x8005 => {
+            let what = lp & 0xFFFF
+            if what == 0x202 { bring_up(l) } else if what == 0x205 { let _ = Win.post(h, M_TRAY_MENU, 0, 0) }
+            0
+        }
+        0x8006 => { bring_up(l); 0 }
+        _ => Win.def_proc(h, m, w, lp),
+    }
+}
+
+priv fn command(l: Look, w: u64) needs { Win } {
+    let id = w & 0xFFFF
+    let code = (w >> 16) & 0xFFFF
+    if id == ID_EDIT && code == 0x300 { ask(l) }
+    else if id == ID_EDIT && (code == 0x100 || code == 0x200) {
+        let r = Rect { l: 0, t: 0, r: 32000, b: px(l, 48) }
+        let _ = Win.invalidate_rect(l.h, r, 0)
+    } else if id == ID_GEAR && code == 0 { let _ = Win.post(l.h, M_GEAR, 0, 0) }
+    else if id >= ID_PILL && id < ID_PILL + FILTERS.len() && code == 0 { set_filter(l, id - ID_PILL) }
+}
+
+pub fn set_filter(l: Look, k: u64) needs { Win } {
+    let n = l
+    n.filter = k
+    set_look(n)
+    for p in l.pills { let _ = Win.invalidate(p, 0, 0) }
+    ask(n)
+}
+
+pub const HEADS: [str; 5] = ["Name", "Path", "Size", "Type", "Modified"]
+
+/// Draws the column headers, which have no dark theme of their own.
+@c_fn("swiftfind_list")
+pub fn list_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, main: u64) -> i64 needs { Win } {
+    let _ = id
+    if m == 0x004E {
+        let b: [u8; 80] = [0; 80]
+        Win.copy_in(mut b, lp, 24)
+        if i32_at(b, 16) == -12 && look(main) is .Some(l) && std.bytes.load_u64_le(b, 0) == l.header {
+            Win.copy_in(mut b, lp, 80)
+            let stage = std.bytes.load_u32_le(b, 24)
+            let dc = std.bytes.load_u64_le(b, 32)
+            let r = Rect { l: i32_at(b, 40), t: i32_at(b, 44), r: i32_at(b, 48), b: i32_at(b, 52) }
+            if stage == 1 {
+                let _ = Win.client(l.header, mut r)
+                flat(dc, r, l.panel)
+                return 0x20
+            }
+            if stage == 0x10001 {
+                let col = std.bytes.load_u64_le(b, 56)
+                let hot = std.bytes.load_u32_le(b, 64) & 0x41 != 0
+                flat(dc, r, if hot { l.hover } else { l.panel })
+                flat(dc, Rect { l: r.r - 1, t: r.t + px(l, 5), r: r.r, b: r.b - px(l, 5) }, l.border)
+                if col < 5 {
+                    let text = HEADS[col].clone()
+                    if col == l.sort { text.push(if l.desc { "  ↓" } else { "  ↑" }) }
+                    write_text(dc, l.font, if col == l.sort { l.text } else { l.dim }, text, Rect { l: r.l + px(l, 8), t: r.t, r: r.r - px(l, 8), b: r.b }, if col == 2 { 0x8002 } else { 0x8000 })
+                }
+                return 4
+            }
+        }
+    }
+    Win.def_subclass(h, m, w, lp)
+}

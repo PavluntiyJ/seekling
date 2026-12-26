@@ -6,7 +6,7 @@ namespace native
 priv fn watch_folder(path: str, h: u64) -> engine.Index needs { K32, std.tasks.Tasks } {
     let rec = record_of(path)
     let j = journal(h) ?? Journal { id: 0, first: 0, next: 0 }
-    let (rows, denied) = scan(path, "T:", true)
+    let (rows, denied) = scan(path, "T:", true, std.sync.Atomic.new(0u64))
     assert denied == 0
     for i in 1..rows.len() { if rows.parent[i] == engine.ROOT_REC { rows.parent[i] = rec } }
     let _ = rows.add(rec, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"top")
@@ -159,7 +159,7 @@ priv fn long_run(top: str) needs { std.sys.Fs, std.sys.Process, K32, std.tasks.T
         std.sys.Fs.write("\\\\?\\$deep\\bottom.txt", b"x".to_vec())?
         let _ = cmd(["/c", "mklink", "/J", "$top\\loop", top.clone()])?
         for real in [true, false] {
-            let (rows, denied) = scan(top, "T:", real)
+            let (rows, denied) = scan(top, "T:", real, std.sync.Atomic.new(0u64))
             let ix = rows.finish()
             assert denied == 0
             // Twelve folders, the file, the junction and the root. The junction is not entered.
@@ -171,7 +171,9 @@ priv fn long_run(top: str) needs { std.sys.Fs, std.sys.Process, K32, std.tasks.T
             }
             assert found == 1
         }
-        let (none, denied) = scan("$top\\not here", "T:", false)
+        let (cut, _) = scan(top, "T:", false, std.sync.Atomic.new(1u64))
+        assert cut.len() == 1
+        let (none, denied) = scan("$top\\not here", "T:", false, std.sync.Atomic.new(0u64))
         assert denied == 1 && none.len() == 1
         let _ = cmd(["/c", "rmdir", "$top\\loop"])?
         std.sys.Fs.remove_tree("\\\\?\\$top\\a folder with quite a long name number 0")?

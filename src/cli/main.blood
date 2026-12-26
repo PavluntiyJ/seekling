@@ -48,7 +48,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
             .Ok(ix) => ix,
             .Err(_) => {
                 how = "a folder scan"
-                let (ix, n) = native.build(v)
+                let (ix, n) = native.build(v, std.sync.Atomic.new(0u64))
                 denied = n
                 ix
             }

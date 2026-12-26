@@ -1,0 +1,304 @@
+/// What can be done with results: open, show, copy, and the menus.
+namespace app
+
+priv fn paths(l: Look, most: u64) -> Vec<str> needs { Win } {
+    let at = selected(l, most)
+    // With nothing selected, Enter in the search box means the first result.
+    if at.len() == 0 { at.push(0) }
+    let out = std.hot.try_with_box<Data, Vec<str>>(l.data) { d =>
+        let out: Vec<str> = []
+        for i in at {
+            let p = path_at(d, i)
+            if p.len() > 0 { out.push(p) }
+        }
+        out
+    } ?? []
+    out
+}
+
+/// Runs a shell verb on a file. `invoke` sends it through the file's own menu, as Properties needs.
+priv fn run(l: Look, path: str, verb: str, invoke: bool) -> bool needs { Win } {
+    let (folder, _) = split_path(path)
+    let ptrs: Vec<u64> = [if verb.len() > 0 { wide_static(verb) } else { 0 }, wide_static(path), wide_static(folder)]
+    let b: Vec<u8> = Vec.filled(112, 0u8)
+    b.put_u32_le(0, 112)
+    b.put_u32_le(4, if invoke { 0x10C } else { 0x100 })
+    b.put_u64_le(8, l.h)
+    b.put_u64_le(16, ptrs[0])
+    b.put_u64_le(24, ptrs[1])
+    b.put_u64_le(40, ptrs[2])
+    b.put_u32_le(48, 1)
+    let ok = Win.execute(mut b.view_of_mut()) != 0
+    for p in ptrs { if p != 0 { let _ = Win.free(p) } }
+    ok
+}
+
+pub fn open_selected(l: Look) needs { Win } {
+    let all = paths(l, 1000)
+    if all.len() > 10 && Win.message_box(l.h, wide("Open ${all.len()} files?"), wide(NAME), 0x34) != 6 { return }
+    for p in all { let _ = run(l, p, "", false) }
+}
+
+/// Opens each file's folder with the file selected.
+pub fn reveal_selected(l: Look) needs { Win } {
+    for p in paths(l, 10) {
+        let id = Win.pidl(wide(p))
+        if id == 0 { continue }
+        let _ = Win.reveal(id, 0, 0, 0)
+        Win.drop_pidl(id)
+    }
+}
+
+pub fn properties(l: Look) needs { Win } {
+    let all = paths(l, 1)
+    if all.len() > 0 { let _ = run(l, all[0], "properties", true) }
+}
+
+/// Copies the selected paths, or only their names, one to a line.
+pub fn copy_selected(l: Look, names: bool) needs { Win } {
+    let lines: Vec<str> = []
+    for p in paths(l, std.u64.MAX) { lines.push(if names { split_path(p).1.clone() } else { p.clone() }) }
+    if lines.len() == 0 { return }
+    let w = wide(std.text.join(lines, "\r\n"))
+    if Win.open_clipboard(l.h) == 0 { return }
+    let _ = Win.empty_clipboard()
+    let m = Win.alloc(2, w.len() * 2)
+    if m != 0 {
+        Win.copy_wide(Win.lock(m), w, w.len() * 2)
+        let _ = Win.unlock(m)
+        // The clipboard owns the memory from here on, unless it refuses it.
+        if Win.set_clipboard(13, m) == 0 { let _ = Win.free(m) }
+    }
+    let _ = Win.close_clipboard()
+}
+
+priv fn item(m: u64, id: u64, text: str, checked: bool) needs { Win } {
+    let _ = Win.menu_add(m, if checked { 8 } else { 0 }, id, wide(text))
+}
+priv fn line(m: u64) needs { Win } { let _ = Win.menu_add(m, 0x800, 0, [0u16]) }
+priv fn sub(m: u64, child: u64, text: str) needs { Win } { let _ = Win.menu_add(m, 0x10, child, wide(text)) }
+
+/// Shows a menu and returns the chosen id, or 0.
+priv fn choose(l: Look, m: u64, x: i32, y: i32, flags: u32) -> u64 needs { Win } {
+    let id = Win.menu_track(m, 0x100 | flags, x, y, 0, l.h, 0)
+    let _ = Win.menu_drop(m)
+    std.num.max(id, 0).to_u64()
+}
+
+/// Where a menu asked for by key goes: under the window's search box.
+priv fn menu_point(l: Look, lp: i64) -> Point needs { Win } {
+    if lp != -1 { return Point { x: (lp & 0xFFFF).to_i16().to_i32(), y: ((lp >> 16) & 0xFFFF).to_i16().to_i32() } }
+    let p = Point { x: px(l, 40), y: px(l, 130) }
+    let _ = Win.to_screen(l.h, mut p)
+    p
+}
+
+pub fn result_menu(l: Look, lp: i64) needs { Win, Com } {
+    if selected(l, 1).len() == 0 { return }
+    let p = menu_point(l, lp)
+    let m = Win.menu()
+    item(m, 1, "Open\tEnter", false)
+    item(m, 2, "Open containing folder\tCtrl+Enter", false)
+    line(m)
+    item(m, 3, "Copy path\tCtrl+C", false)
+    item(m, 4, "Copy name\tCtrl+Shift+C", false)
+    line(m)
+    item(m, 5, "Properties\tAlt+Enter", false)
+    item(m, 6, "More options…", false)
+    let _ = Win.menu_default(m, 1, 0)
+    match choose(l, m, p.x, p.y, 0) {
+        1 => open_selected(l),
+        2 => reveal_selected(l),
+        3 => copy_selected(l, false),
+        4 => copy_selected(l, true),
+        5 => properties(l),
+        6 => explorer_menu(l, p),
+        _ => {}
+    }
+}
+
+/// The function at `slot` of a COM object's method table.
+priv fn method(this: u64, slot: u64) -> u64 needs { Win } {
+    let b: [u8; 8] = [0; 8]
+    Win.copy_in(mut b, this.to_i64(), 8)
+    let at = (std.bytes.load_u64_le(b, 0) + slot * 8).to_i64()
+    Win.copy_in(mut b, at, 8)
+    std.bytes.load_u64_le(b, 0)
+}
+
+/// Explorer's own menu for the first selected file. Submenus that Explorer fills in late stay empty.
+priv fn explorer_menu(l: Look, p: Point) needs { Win, Com } {
+    let all = paths(l, 1)
+    if all.len() == 0 { return }
+    let id = Win.pidl(wide(all[0]))
+    if id == 0 { return }
+    defer Win.drop_pidl(id)
+    let folder: u64 = 0
+    let child: u64 = 0
+    if Win.bind_parent(id, SHELL_FOLDER, mut folder, mut child) < 0 || folder == 0 { return }
+    let menu: u64 = 0
+    let got = Com.ui_object(method(folder, 10), folder, l.h, 1, mut child, CONTEXT_MENU, 0, mut menu)
+    let _ = Com.call1(method(folder, 2), folder)
+    if got < 0 || menu == 0 { return }
+    let m = Win.menu()
+    if Com.query_menu(method(menu, 3), menu, m, 0, 1, 0x7FFF, 0) >= 0 {
+        let pick = choose(l, m, p.x, p.y, 0)
+        if pick > 0 {
+            // CMINVOKECOMMANDINFO, with the verb given as an offset.
+            let b: Vec<u8> = Vec.filled(56, 0u8)
+            b.put_u32_le(0, 56)
+            b.put_u64_le(8, l.h)
+            b.put_u64_le(16, pick - 1)
+            b.put_u32_le(40, 1)
+            let _ = Com.invoke(method(menu, 4), menu, b)
+        }
+    } else { let _ = Win.menu_drop(m) }
+    let _ = Com.call1(method(menu, 2), menu)
+}
+
+// IID_IShellFolder and IID_IContextMenu.
+priv const SHELL_FOLDER: [u8; 16] = [0xE6, 0x14, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]
+priv const CONTEXT_MENU: [u8; 16] = [0xE4, 0x14, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]
+
+pub const HOTKEYS: [str; 4] = ["ctrl+alt+space", "ctrl+shift+space", "win+shift+f12", "ctrl+alt+f"]
+
+pub const HELP: str = """
+    word word          both, anywhere in the name
+    "two words"        exactly this text
+    a | b     !tmp     either one; not this one
+    <a | b> c          grouping
+    *.zip   img??.png  wildcards for the whole name
+    ext:png;jpg        extensions
+    file:  folder:src  only files, only folders
+    path:downloads     anywhere in the full path
+    size:>1gb   size:10kb..2mb
+    dm:today   dm:2026-01..2026-03
+    regex:^a.*z$$
+
+    Ctrl+F  search box        Enter  open
+    Ctrl+Enter  open folder   Ctrl+C  copy path
+    Ctrl+1 to 8  filters      F5  rescan
+    """
+
+/// Applies a changed setting to the running app.
+pub fn change(l: Look, f: (mut Settings) -> ()) needs { Win } {
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d => f(mut d.settings) }
+}
+
+/// The settings menu. Returns true to quit.
+pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
+    let s = std.hot.try_with_box<Data, Settings>(l.data) { d => d.settings.clone() } ?? Settings {}
+    let m = Win.menu()
+    let theme = Win.menu()
+    item(theme, 10, "Same as Windows", s.theme == .System)
+    item(theme, 11, "Light", s.theme == .Light)
+    item(theme, 12, "Dark", s.theme == .Dark)
+    let keys = Win.menu()
+    item(keys, 20, "None", s.hotkey.len() == 0)
+    let listed = s.hotkey.len() == 0
+    for i in 0..HOTKEYS.len() {
+        item(keys, 21 + i, HOTKEYS[i], s.hotkey == HOTKEYS[i])
+        if s.hotkey == HOTKEYS[i] { listed = true }
+    }
+    if !listed { item(keys, 19, s.hotkey, true) }
+    let drives = Win.menu()
+    let vols = native.volumes()
+    for i in 0..vols.len() { item(drives, 40 + i, "${vols[i].label}  ${vols[i].fs}${if vols[i].ntfs { "" } else { " (scanned every 30 minutes)" }}", !s.skip.contains(vols[i].label)) }
+    if from_tray { item(m, 1, "Show $NAME", false); line(m) }
+    sub(m, theme, "Theme")
+    sub(m, keys, "Global shortcut")
+    sub(m, drives, "Indexed drives")
+    item(m, 2, "Keep running when closed", s.tray)
+    line(m)
+    item(m, 3, "Check for changes\tF5", false)
+    item(m, 4, "Rebuild the index", false)
+    line(m)
+    item(m, 5, "Search help\tF1", false)
+    item(m, 6, "About $NAME", false)
+    line(m)
+    item(m, 7, "Quit", false)
+    let p = Point { x: 0, y: 0 }
+    if from_tray {
+        let _ = Win.cursor_pos(mut p)
+        // Without this the menu stays open when the user clicks elsewhere.
+        let _ = Win.foreground(l.h)
+    } else {
+        let r = Rect { l: 0, t: 0, r: 0, b: 0 }
+        let _ = Win.client(l.h, mut r)
+        p = Point { x: r.r - px(l, 12), y: px(l, 46) }
+        let _ = Win.to_screen(l.h, mut p)
+    }
+    let id = choose(l, m, p.x, p.y, if from_tray { 0 } else { 8 })
+    if id == 1 { bring_up(l) }
+    else if id == 2 {
+        let on = !s.tray
+        change(l) { mut s => s.tray = on }
+        set_tray(l, on)
+    }
+    else if id == 3 { rescan(l) }
+    else if id == 4 {
+        let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
+            d.mail.with_mutex { mut m => m.rebuild = true }
+            Win.set_event(d.wires.index)
+        }
+    }
+    else if id == 5 { help(l) }
+    else if id == 6 { let _ = Win.message_box(l.h, wide("$NAME $VERSION\n\nFast, offline file name search.\nWritten in Blood. Nothing leaves this computer."), wide(NAME), 0x40) }
+    else if id == 7 { return true }
+    else if id >= 10 && id <= 12 {
+        let t: Theme = if id == 10 { .System } else if id == 11 { .Light } else { .Dark }
+        change(l) { mut s => s.theme = t }
+        let n = l
+        dress(mut n, t)
+    }
+    else if id >= 20 && id < 21 + HOTKEYS.len() {
+        let key = if id == 20 { "" } else { HOTKEYS[id - 21] }
+        if set_hotkey(l, key) { change(l) { mut s => s.hotkey = key.clone() } } else {
+            let _ = Win.message_box(l.h, wide("Another program already uses $key."), wide(NAME), 0x30)
+            let _ = set_hotkey(l, s.hotkey)
+        }
+    }
+    else if id >= 40 && id < 40 + vols.len() {
+        let label = vols[id - 40].label.clone()
+        let _ = std.hot.try_with_box_mut<Data, i32>(l.data) { mut d =>
+            if d.settings.skip.contains(label) { d.settings.skip.retain { x => x != label } } else { d.settings.skip.push(label.clone()) }
+            d.mail.with_mutex { mut m => m.skip = d.settings.skip.clone() }
+            Win.set_event(d.wires.index)
+        }
+    }
+    false
+}
+
+pub fn help(l: Look) needs { Win } { let _ = Win.message_box(l.h, wide(HELP), wide("Searching with $NAME"), 0) }
+
+pub fn rescan(l: Look) needs { Win } {
+    let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
+        d.mail.with_mutex { mut m => m.rescan = true }
+        Win.set_event(d.wires.index)
+    }
+}
+
+/// Registers the global shortcut; an empty one only removes the old.
+pub fn set_hotkey(l: Look, text: str) -> bool needs { Win } {
+    let _ = Win.drop_hotkey(l.h, 1)
+    if text.len() == 0 { return true }
+    let .Some((mods, key)) = hotkey(text) else { return false }
+    Win.hotkey(l.h, 1, mods | 0x4000, key) != 0
+}
+
+/// Adds or removes the notification area icon.
+pub fn set_tray(l: Look, on: bool) needs { Win } {
+    let b: Vec<u8> = Vec.filled(976, 0u8)
+    b.put_u32_le(0, 976)
+    b.put_u64_le(8, l.h)
+    b.put_u32_le(16, 1)
+    b.put_u32_le(20, 7)
+    b.put_u32_le(24, M_TRAY)
+    b.put_u64_le(32, Win.icon(Win.module(0), 1, 1, px(l, 16), px(l, 16), 0x8000))
+    let tip = wide(NAME)
+    for i in 0..tip.len() { b.put_u16_le(40 + i * 2, tip[i]) }
+    let _ = Win.tray(if on { 0 } else { 2 }, b)
+    let n = l
+    n.tray = on
+    set_look(n)
+}

@@ -1,0 +1,62 @@
+# Helpers that drive SwiftFind's window with messages, never with the real mouse or keyboard.
+Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace Sf -Name Ui -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+[DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendText(IntPtr h, uint m, IntPtr w, string l);
+[DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+[DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+[DllImport("user32")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint how);
+[DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+[DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+public delegate bool Each(IntPtr h, IntPtr l);
+[DllImport("user32")] public static extern bool EnumWindows(Each f, IntPtr l);
+[DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+public static IntPtr Find(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+        uint p; GetWindowThreadProcessId(h, out p);
+        var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64);
+        if (p == pid && s.ToString().StartsWith("SwiftFind-") && IsWindowVisible(h)) { found = h; return false; }
+        return true;
+    }, IntPtr.Zero);
+    return found;
+}
+'@
+
+# Starts the app on a data folder and waits for its window. Returns the process, window and controls.
+function Start-App([string]$Exe, [string]$Data) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process $Exe -ArgumentList '--data', "`"$Data`"" -PassThru
+    do {
+        if ($p.HasExited) { throw "the app exited with code $($p.ExitCode)" }
+        if ($clock.Elapsed.TotalSeconds -gt 10) { $p.Kill(); throw 'no window after 10 seconds' }
+        Start-Sleep -Milliseconds 2
+        $h = [Sf.Ui]::Find($p.Id)
+    } while ($h -eq [IntPtr]::Zero)
+    [pscustomobject]@{ Process = $p; Window = $h; Edit = [Sf.Ui]::GetDlgItem($h, 1); List = [Sf.Ui]::GetDlgItem($h, 2); WindowMs = $clock.Elapsed.TotalMilliseconds; Clock = $clock }
+}
+function Get-Rows($App) { [long][Sf.Ui]::SendMessageW($App.List, 0x1004, 0, 0) }
+function Set-Query($App, [string]$Text) { [void][Sf.Ui]::SendText($App.Edit, 0x0C, 0, $Text) }
+# Waits until the list holds a number of rows the test accepts, and returns the milliseconds it took.
+function Wait-Rows($App, [scriptblock]$Test, [int]$Seconds = 10) {
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (& $Test (Get-Rows $App))) {
+        if ($App.Process.HasExited) { throw 'the app exited' }
+        if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw "timed out with $(Get-Rows $App) rows" }
+        Start-Sleep -Milliseconds 1
+    }
+    $c.Elapsed.TotalMilliseconds
+}
+function Save-Picture($App, [string]$Path) {
+    $r = [Sf.Ui+Rect]::new(); [void][Sf.Ui]::GetWindowRect($App.Window, [ref]$r)
+    $b = [Drawing.Bitmap]::new($r.R - $r.L, $r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
+    $dc = $g.GetHdc(); [void][Sf.Ui]::PrintWindow($App.Window, $dc, 2); $g.ReleaseHdc($dc); $b.Save($Path)
+}
+function Stop-App($App) {
+    [void][Sf.Ui]::PostMessageW($App.Window, 0x10, 0, 0)
+    if (-not $App.Process.WaitForExit(15000)) { $App.Process.Kill(); throw 'the app did not close' }
+    if ($App.Process.ExitCode -ne 0) { throw "the app closed with code $($App.Process.ExitCode)" }
+}

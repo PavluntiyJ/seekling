@@ -1,0 +1,35 @@
+namespace app
+
+test "settings survive a round trip, and nonsense is passed over" {
+    let s = Settings { theme: .Dark, tray: true, hotkey: "ctrl+alt+space", x: -8, y: 40, w: 900, h: 600, sort: 2, desc: true, skip: ["D:", "F:"] }
+    s.cols[1] = 333
+    let t = Settings.parse(s.text())
+    assert t.text() == s.text()
+    assert Settings.parse("").text() == Settings {}.text()
+    let bad = Settings.parse("theme=pink\nw=99999999999999999999\ncols=1,2\nsort=9\nhotkey=space\n=\n==\nskip=nonsense,,\n\u{fffd}")
+    assert bad.text() == Settings {}.text()
+}
+
+test "shortcuts" {
+    assert hotkey("ctrl+alt+space") == .Some((3u32, 0x20u32))
+    assert hotkey("Win+Shift+F12") == .Some((12u32, 0x7Bu32))
+    for bad in ["", "f", "ctrl", "ctrl+", "ctrl+a+b", "ctrl+f25", "ctrl+é"] { assert hotkey(bad) is .None }
+}
+
+test "numbers people read" {
+    assert grouped(0) == "0" && grouped(999) == "999" && grouped(1000) == "1,000" && grouped(2384483) == "2,384,483"
+    assert size_text(0) == "0 B" && size_text(1023) == "1023 B" && size_text(1024) == "1.0 KB"
+    assert size_text(1536) == "1.5 KB" && size_text(1_048_575) == "0.9 MB" && size_text(123 * 1024 * 1024) == "123 MB"
+    assert size_text(std.u64.MAX) == "15.9 EB"
+    assert date_text(utc_fields(0)) == "1970-01-01 00:00" && date_text(utc_fields(951_782_399)) == "2000-02-28 23:59"
+    assert date_text(utc_fields(951_782_400)) == "2000-02-29 00:00" && date_text(utc_fields(1_798_318_680)) == "2026-12-26 20:58"
+    assert date_text([2026, 1, 4, 9, 7, 5, 3, 0]) == "2026-01-09 07:05"
+}
+
+test "names, paths and filters" {
+    assert ext_of("a.TXT") == "txt" && ext_of("a") == "" && ext_of(".gitignore") == "" && ext_of("a.b.gz") == "gz"
+    assert split_path("C:\\a\\b.txt") == ("C:\\a", "b.txt") && split_path("C:\\b.txt") == ("C:\\", "b.txt") && split_path("C:") == ("", "C:")
+    assert combine(0, "x y") == "x y" && combine(1, " ") == "folder:" && combine(1, "a | b") == "folder: <a | b>"
+    let now = engine.Now { unix: 0, offset: 0 }
+    for i in 0..FILTERS.len() { let _ = engine.parse(combine(i, "a | !b"), now)? }
+}
