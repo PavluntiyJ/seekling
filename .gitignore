@@ -1,0 +1,12 @@
+/.toolchain/
+/build/
+/dist/
+/reports/
+/.blood/
+*.sfidx
+*.sfidx.tmp
+*.pdb
+*.obj
+*.log
+
+experiments/**/.blood/

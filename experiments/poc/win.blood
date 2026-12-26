@@ -1,0 +1,84 @@
+/// Proves a Blood-hosted window procedure that owns non-Copy app state through `std.hot`.
+namespace poc.win
+
+@repr(C) @derive(Copy)
+struct WndClass {
+    size: u32
+    style: u32
+    proc: std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+    cls_extra: i32
+    wnd_extra: i32
+    inst: u64
+    icon: u64
+    cursor: u64
+    brush: u64
+    menu: u64
+    name: u64
+    icon_sm: u64
+}
+@repr(C) @derive(Copy)
+struct Msg { hwnd: u64, message: u32, pad: u32, wp: u64, lp: i64, time: u32, x: i32, y: i32, priv_: u32 }
+
+extern service U32 {
+    fn register(c: WndClass) -> u16 = "RegisterClassExW"
+    fn create(ex: u32, @ptr cls: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn def_proc(h: u64, m: u32, w: u64, l: i64) -> i64 = "DefWindowProcW"
+    fn get_message(mut m: Msg, h: u64, lo: u32, hi: u32) -> i32 = "GetMessageW"
+    fn dispatch(m: Msg) -> i64 = "DispatchMessageW"
+    fn quit(code: i32) = "PostQuitMessage"
+    fn set_long(h: u64, ix: i32, v: u64) -> u64 = "SetWindowLongPtrW"
+    fn get_long(h: u64, ix: i32) -> u64 = "GetWindowLongPtrW"
+    fn set_timer(h: u64, id: u64, ms: u32, f: u64) -> u64 = "SetTimer"
+    fn destroy(h: u64) -> i32 = "DestroyWindow"
+}
+extern service Procs {
+    @c_symbol("sf_poc_wndproc") fn wndproc() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+}
+
+pub struct App { log: Vec<str>, msgs: u64 }
+
+@c_fn("sf_poc_wndproc")
+pub fn wndproc(h: u64, m: u32, w: u64, l: i64) -> i64 needs { U32 } {
+    let id = U32.get_long(h, -21)
+    if id != 0 {
+        if std.hot.try_box_take<App>(id) is .Some(app) {
+            let owned = move app
+            owned.msgs += 1
+            if m == 0x0113 { owned.log.push("timer after ${owned.msgs} messages") }
+            let _ = std.hot.try_box_put<App>(id, move owned)
+        }
+    }
+    if m == 0x0113 { let _ = U32.destroy(h) }
+    if m == 2 { U32.quit(0) }
+    U32.def_proc(h, m, w, l)
+}
+
+extern service Heap {
+    fn process() -> u64 = "GetProcessHeap"
+    fn alloc(h: u64, flags: u32, n: u64) -> u64 = "HeapAlloc"
+}
+
+/// A process-lifetime wide string for structs that hold raw pointers.
+priv fn wide_static(s: str) -> u64 needs { Heap, std.Unsafe } {
+    let w = std.sys.utf8_to_utf16_nul(s)
+    let p = Heap.alloc(Heap.process(), 8, w.len() * 2)
+    for i in 0..w.len() { std.ffi.MutPtr.from_raw<u16>(p).write_at(i, w[i]) }
+    p
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let cls = std.sys.utf8_to_utf16_nul("SfPoc")
+    let title = std.sys.utf8_to_utf16_nul("Blood WndProc")
+    provide { U32, Procs, Heap, std.Unsafe } {
+        let wc = WndClass { size: 80, style: 3, proc: Procs.wndproc(), cls_extra: 0, wnd_extra: 0, inst: 0, icon: 0, cursor: 0, brush: 6, menu: 0, name: wide_static("SfPoc"), icon_sm: 0 }
+        let a = U32.register(wc)
+        let h = U32.create(0, cls, title, 0x10CF0000, 100, 100, 400, 200, 0, 0, 0, 0)
+        let id = std.hot.box_new<App>(App { log: [], msgs: 0 })
+        let _ = U32.set_long(h, -21, id)
+        let _ = U32.set_timer(h, 1, 300, 0)
+        let m = Msg { hwnd: 0, message: 0, pad: 0, wp: 0, lp: 0, time: 0, x: 0, y: 0, priv_: 0 }
+        while U32.get_message(mut m, 0, 0, 0) > 0 { let _ = U32.dispatch(m) }
+        let app = std.hot.box_take<App>(id)
+        std.sys.Stdio.write_out("atom=$a hwnd=$h msgs=${app.msgs} log=${app.log[0]}\n")?
+    }
+}
