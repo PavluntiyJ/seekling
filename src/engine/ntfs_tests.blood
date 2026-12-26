@@ -187,3 +187,33 @@ test "cluster runs, including backward ones" {
     assert runs([0x21, 0x18]) is .None
     assert runs([0x11, 0x01, 0x80]) is .None
 }
+
+test "cluster runs that add up to nonsense are refused" {
+    // Each run moves on by the largest step there is.
+    let d: Vec<u8> = []
+    for _ in 0..260u64 { d.push_bytes([0x71, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]) }
+    assert runs(d) is .None
+    assert runs([0x16, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]) is .None
+}
+
+test "no byte string can crash the run decoder" (seed: u64, mut t: std.Tape) {
+    let d: Vec<u8> = []
+    for _ in 0..t.pick(200) { d.push(t.pick(256).to_u8()) }
+    let ok = true
+    if runs(d) is .Some(rs) { for r in rs { if r.0 > MAX_CLUSTERS || r.1 > MAX_CLUSTERS { ok = false } } }
+    assert ok
+}
+
+test "names that are only in extension records, and what hangs from system folders" {
+    let m = Mft.new()
+    feed(mut m, 5, record(3, 0, [std_attr(6), name_attr(5, 3, ".")]))
+    feed(mut m, 51, record(1, 50, [name_attr(5, 3, "ext only.txt"), big_data(77)]))
+    feed(mut m, 50, record(1, 0, [std_attr(2)]))
+    feed(mut m, 52, record(1, 0, [std_attr(0)]))
+    feed(mut m, 27, record(3, 0, [std_attr(6), name_attr(11, 3, "$$RmMetadata")]))
+    feed(mut m, 28, record(3, 0, [std_attr(6), name_attr(27, 3, "$$TxfLog")]))
+    let ix = m.finish().finish()
+    assert ix.live() == 2
+    let i = (ix.find(50) ?? 0).to_u64()
+    assert ix.path(i) == "C:\\ext only.txt" && ix.size[i] == 77 && ix.mtime[i] == 1000 && ix.seq[i] == 7 && ix.flags[i] & engine.F_HIDDEN != 0
+}

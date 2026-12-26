@@ -15,7 +15,8 @@ priv fn Rng.next(mut r: Rng) -> u64 {
     std.hash.mix64(r.s)
 }
 
-/// One folder for every eight rows, nested at random; names average about 20 bytes.
+/// One folder for every eight rows, nested at random; names average about 20 bytes, and one in 16 has
+/// letters outside ASCII.
 pub fn synthetic(rows: u64) -> engine.Index {
     let r = Rng { s: 42 }
     let b = engine.Builder.new()
@@ -28,6 +29,7 @@ pub fn synthetic(rows: u64) -> engine.Index {
         name.clear()
         name.push_str(WORDS[x % 24])
         if x >> 60 > 3 { name.push_byte('_'); name.push_str(WORDS[(x >> 8) % 24]) }
+        if (x >> 56) & 15 == 0 { name.push_str("Übersicht_ДАННЫЕ") }
         name.push_byte('-')
         name.push_u64((x >> 20) % 1_000_000)
         if !dir { name.push_str(EXTS[(x >> 40) % 16]) }
@@ -39,9 +41,10 @@ pub fn synthetic(rows: u64) -> engine.Index {
 
 priv fn us(ns: u64) -> str { "${ns / 1_000_000}.${(ns / 100_000) % 10}${(ns / 10_000) % 10}" }
 
-priv const QUERIES: [str; 16] = [
+priv const QUERIES: [str; 20] = [
     "e", "re", "report", "report_backup", "kernel-9999", "zzzzqq", "ext:exe", "ext:png;jpg;pdf", "*.zip", "report !ext:tmp",
     "folder:project", "size:>1gb", "path:shader", "regex:^main.*7\\.md", "dm:2020", "invoice | photo ext:pdf",
+    "path:project\\report", "exact:main-7.md", "данные", "<image | texture> !<ext:png | size:<1kb>",
 ]
 
 /// Prints one `name value unit` line per result, which `scripts/benchmark.ps1` reads.

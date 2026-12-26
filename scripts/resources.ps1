@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-Puts the icon, manifest and version into a built program. Blood 0.0.23 can't link resources itself.
+Puts the icon, manifest and version into a built program, and has Windows load its DLLs from System32
+only. Blood 0.0.23 can't link resources itself and refuses the linker flag for the other.
 #>
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Description, [switch]$Window)
 . "$PSScriptRoot\common.ps1"
@@ -49,4 +50,21 @@ Put 14 1 $group.ToArray()
 Put 16 1 $info
 if ($Window) { Put 24 1 ([IO.File]::ReadAllBytes((Join-Path $Root 'res\app.manifest'))) }
 if (-not [Sf.Res]::EndUpdateResourceW($h, $false)) { throw 'writing the resources failed' }
-"$name $Version has its icon and version"
+
+# DependentLoadFlags, a field of the load configuration: LOAD_LIBRARY_SEARCH_SYSTEM32 for every DLL the
+# program imports. Otherwise a DLL dropped beside it, say in Downloads, would run instead of Windows' own.
+$path = (Resolve-Path $Exe).Path
+$b = [IO.File]::ReadAllBytes($path)
+$pe = [BitConverter]::ToInt32($b, 0x3C); $opt = $pe + 24
+if ([BitConverter]::ToUInt32($b, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($b, $opt) -ne 0x20B) { throw "$name is not a 64-bit program" }
+$rva = [BitConverter]::ToUInt32($b, $opt + 112 + 10 * 8)
+$at = 0
+for ($i = 0; $i -lt [BitConverter]::ToUInt16($b, $pe + 6); $i++) {
+    $s = $opt + [BitConverter]::ToUInt16($b, $pe + 20) + 40 * $i
+    $from = [BitConverter]::ToUInt32($b, $s + 12)
+    if ($rva -ge $from -and $rva -lt $from + [BitConverter]::ToUInt32($b, $s + 16)) { $at = $rva - $from + [BitConverter]::ToUInt32($b, $s + 20) }
+}
+if (-not $rva -or -not $at -or [BitConverter]::ToUInt32($b, $at) -lt 0x50) { throw "$name has no load configuration" }
+[BitConverter]::GetBytes([uint16]0x800).CopyTo($b, $at + 0x4E)
+[IO.File]::WriteAllBytes($path, $b)
+"$name $Version has its icon and version, and loads DLLs from System32 only"

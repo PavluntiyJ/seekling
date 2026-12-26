@@ -6,7 +6,8 @@ Package {
     ffi: Ffi {
         symbols: ["*", "@indirect"]
         windows: Link {
-            libs: ["kernel32", "user32", "gdi32", "comctl32", "dwmapi", "uxtheme", "shell32", "ole32", "advapi32"]
+            // The C runtime's compiler part goes into the program, so no DLL has to sit beside it.
+            libs: ["libvcruntime", "kernel32", "user32", "gdi32", "comctl32", "dwmapi", "uxtheme", "shell32", "ole32", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

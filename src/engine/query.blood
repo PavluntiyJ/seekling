@@ -53,22 +53,33 @@ pub struct Now { pub unix: i64, pub offset: i64 }
 priv const MAX_NODES: u64 = 256
 priv const MAX_NEST: u64 = 32
 
-priv struct Parser { src: Vec<u8>, at: u64, depth: u64, q: Query, now: Now }
+/// `groups` counts the open '<'.
+priv struct Parser { src: Vec<u8>, at: u64, depth: u64, groups: u64, q: Query, now: Now }
 
-pub fn parse(text: str, now: Now) -> Query fails { BadQuery } {
+pub fn parse(text: str, now: Now) -> Query fails { BadQuery } { parse_both("", text, now)? }
+
+/// The rows that pass both queries. Errors are about `text`; `filter` is the program's own.
+pub fn parse_both(filter: str, text: str, now: Now) -> Query fails { BadQuery } {
     let p = Parser {
-        src: std.bytes.of_str(text), at: 0, depth: 0, now,
+        src: std.bytes.of_str(filter), at: 0, depth: 0, groups: 0, now,
         q: Query { leaves: [], nodes: [], regexes: [], root: 0 },
     }
+    let a: Option<u32> = if filter.len() > 0 { .Some(parse_all(mut p)?) } else { .None }
+    p.src = std.bytes.of_str(text)
+    p.at = 0
+    // Zero bytes separate the names of an index, so a search for one would run across two names.
+    for i in 0..p.src.len() { if p.src[i] == 0 { fail BadQuery { at: i, why: "a search can't contain a zero character" } } }
+    let b = parse_all(mut p)?
+    p.q.root = if a is .Some(a) { node(mut p, .And { a, b })? } else { b }
+    p.q
+}
+
+priv fn parse_all(mut p: Parser) -> u32 fails { BadQuery } {
     skip(mut p)
-    if p.at == p.src.len() {
-        p.q.root = leaf(mut p, .All)?
-        return p.q
-    }
+    if p.at == p.src.len() { return leaf(mut p, .All)? }
     let root = parse_or(mut p)?
     if p.at < p.src.len() { fail BadQuery { at: p.at, why: "'>' has no matching '<'" } }
-    p.q.root = root
-    p.q
+    root
 }
 
 priv fn skip(mut p: Parser) {
@@ -115,7 +126,8 @@ priv fn parse_and(mut p: Parser) -> u32 fails { BadQuery } {
 }
 
 priv fn parse_unary(mut p: Parser) -> u32 fails { BadQuery } {
-    if p.depth >= MAX_NEST { fail BadQuery { at: p.at, why: "too many nested groups" } }
+    // The term inside the deepest group counts as one more.
+    if p.depth > MAX_NEST { fail BadQuery { at: p.at, why: "too many nested groups" } }
     p.depth += 1
     let at = p.at
     let out: u32 = if peek(p) == '!' {
@@ -126,9 +138,11 @@ priv fn parse_unary(mut p: Parser) -> u32 fails { BadQuery } {
         node(mut p, .Not(a))?
     } else if peek(p) == '<' {
         p.at += 1
+        p.groups += 1
         let a = parse_or(mut p)?
         if peek(p) != '>' { fail BadQuery { at, why: "'<' is never closed" } }
         p.at += 1
+        p.groups -= 1
         a
     } else {
         parse_term(mut p)?
@@ -137,8 +151,9 @@ priv fn parse_unary(mut p: Parser) -> u32 fails { BadQuery } {
     out
 }
 
-/// Reads a word up to a space, `|` or `>`. Quotes keep all three. `quoted` tells if any were used.
-priv fn word(mut p: Parser, stop_ops: bool) -> (Vec<u8>, bool) fails { BadQuery } {
+/// Reads a word up to a space, to '|' if `bar`, and to '>' if `close`. Quotes keep all three. The second
+/// result tells if any were used.
+priv fn word(mut p: Parser, bar: bool, close: bool) -> (Vec<u8>, bool) fails { BadQuery } {
     let out: Vec<u8> = []
     let quoted = false
     while p.at < p.src.len() {
@@ -155,7 +170,7 @@ priv fn word(mut p: Parser, stop_ops: bool) -> (Vec<u8>, bool) fails { BadQuery 
             p.at += 1
             continue
         }
-        if c == ' ' || c == '\t' || (stop_ops && (c == '|' || c == '>')) { break }
+        if c == ' ' || c == '\t' || (bar && c == '|') || (close && c == '>') { break }
         out.push(c)
         p.at += 1
     }
@@ -176,7 +191,8 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
     for k in PREFIXES { if starts_fold(p.src, p.at, k) { key = k.clone() } }
     p.at += key.len()
     if key == "regex:" {
-        let (w, _) = word(mut p, false)?
+        // '|' belongs to the pattern. '>' does too, unless it can close a group.
+        let (w, _) = word(mut p, false, p.groups > 0)?
         if w.len() == 0 { fail BadQuery { at, why: "regex: needs a pattern" } }
         let text = std.text.from_utf8(w) catch { _ => fail BadQuery { at, why: "the pattern is not text" } }
         let m = regex.Matcher.compile("(?i)$text", regex.CompileOptions { budget: .Runtime }) catch {
@@ -193,7 +209,7 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
             lead.push(peek(p))
             p.at += 1
         }
-        let (w, _) = word(mut p, true)?
+        let (w, _) = word(mut p, true, true)?
         let text = std.text.from_utf8_lossy(w).trim()
         let op = std.text.from_utf8_lossy(lead)
         if text == "" { fail BadQuery { at, why: "$key needs a value" } }
@@ -205,7 +221,7 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
             leaf(mut p, .Date { lo, hi })?
         }
     }
-    let (w, quoted) = word(mut p, true)?
+    let (w, quoted) = word(mut p, true, true)?
     if key == "ext:" {
         let list: Vec<Vec<u8>> = []
         let cur: Vec<u8> = []
@@ -267,18 +283,36 @@ priv fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
     .Name { text: t, ascii }
 }
 
-/// Lower-cases ASCII and, when there is any, other text by simple case mapping.
+/// Lower-cases ASCII and, when there is any, other text by simple case mapping. Unpaired surrogates, which
+/// Windows allows in names, stay as they are.
 pub fn fold_text(t: [u8]) -> Vec<u8> {
     let out = Vec.with_capacity<u8>(t.len())
-    if !has_wide(t) || !t.is_valid_utf8() {
+    if !has_wide(t) {
         for b in t { out.push(fold(b)) }
         return out
     }
-    std.bytes.of_str(std.text.from_utf8_lossy(t).lower())
+    if t.is_valid_utf8() { return std.bytes.of_str(std.text.from_utf8_lossy(t).lower()) }
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < t.len() {
+        if at + 3 <= t.len() && t[at] == 0xED && t[at + 1] >= 0xA0 {
+            fold_part(t[from..at], mut out)
+            out.push_bytes(t[at..at + 3])
+            at += 3
+            from = at
+        } else { at += 1 }
+    }
+    fold_part(t[from..], mut out)
+    out
+}
+
+priv fn fold_part(t: [u8], mut out: Vec<u8>) {
+    if t.is_valid_utf8() { out.push_bytes(std.bytes.of_str(std.text.from_utf8_lossy(t).lower())) } else { for b in t { out.push(fold(b)) } }
 }
 
 priv const KB: u64 = 1024
 
+/// A size and how much the last digit given stands for: 1 MB for `1mb`, a tenth of that for `1.5mb`.
 priv fn parse_size(s: str) -> (u64, u64) fails { std.Malformed } {
     let t = s.lower()
     let n = t.len()
@@ -288,10 +322,14 @@ priv fn parse_size(s: str) -> (u64, u64) fails { std.Malformed } {
     let mul: u64 = if unit == "" || unit == "b" { 1 } else if unit == "k" || unit == "kb" { KB } else if unit == "m" || unit == "mb" { KB * KB } else if unit == "g" || unit == "gb" { KB * KB * KB } else if unit == "t" || unit == "tb" { KB * KB * KB * KB } else { fail std.Malformed { at: end } }
     let v = std.num.parse_f64(t[0..end])?
     if v * mul.to_f64() > 9.0e18 { fail std.Malformed { at: 0 } }
-    ((v * mul.to_f64()).to_u64(), mul)
+    let digits = end - std.num.min((t[0..end].find(".") ?? end) + 1, end)
+    let step = mul
+    for _ in 0..digits { step = std.num.max(step / 10, 1) }
+    ((v * mul.to_f64()).to_u64(), step)
 }
 
-/// The inclusive range of sizes a comparison accepts. `size:1mb` means 1 MB up to just under 2 MB.
+/// The inclusive range of sizes a comparison accepts. `size:1mb` means 1 MB up to just under
+/// 2 MB, and `size:1.5mb` up to just under 1.6 MB.
 pub fn size_range(op: str, text: str) -> (u64, u64) fails { std.Malformed } {
     let dots = text.find("..") ?? text.len()
     if dots < text.len() {
@@ -331,6 +369,22 @@ priv fn digits(s: str) -> i64 fails { std.Malformed } {
     v
 }
 
+/// The fields of a SYSTEMTIME, in UTC: year, month, weekday (left zero), day, hour, minute, second.
+pub fn utc_fields(unix: u32) -> [u16; 8] {
+    let day = unix.to_u64() / 86400
+    let sec = unix.to_u64() % 86400
+    // Days since 1 March of year 0, in 400-year cycles.
+    let z = day + 719_468
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m: u64 = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 }
+    [y.to_u16(), m.to_u16(), 0, (doy - (153 * mp + 2) / 5 + 1).to_u16(), (sec / 3600).to_u16(), (sec / 60 % 60).to_u16(), (sec % 60).to_u16(), 0]
+}
+
 /// First second and first second after a date word, in local time.
 priv fn date_span(text: str, now: Now) -> (i64, i64) fails { std.Malformed } {
     let t = text.lower()
@@ -355,7 +409,13 @@ priv fn clamp_time(v: i64, now: Now) -> u32 {
     if u <= 0 { 0 } else if u >= 0xFFFF_FFFF { 0xFFFF_FFFF } else { u.to_u32() }
 }
 
+/// The inclusive range of times a comparison accepts. Time zero means unknown, and is in no range.
 pub fn date_range(op: str, text: str, now: Now) -> (u32, u32) fails { std.Malformed } {
+    let (lo, hi) = date_bounds(op, text, now)?
+    (std.num.max(lo, 1), hi)
+}
+
+priv fn date_bounds(op: str, text: str, now: Now) -> (u32, u32) fails { std.Malformed } {
     let dots = text.find("..") ?? text.len()
     if dots < text.len() {
         if op != "" { fail std.Malformed { at: 0 } }
@@ -366,8 +426,8 @@ pub fn date_range(op: str, text: str, now: Now) -> (u32, u32) fails { std.Malfor
     let (from, to) = date_span(text, now)?
     if op == ">" { return (clamp_time(to, now), 0xFFFF_FFFF) }
     if op == ">=" { return (clamp_time(from, now), 0xFFFF_FFFF) }
-    if op == "<" { return (1, clamp_time(from - 1, now)) }
-    if op == "<=" { return (1, clamp_time(to - 1, now)) }
+    if op == "<" { return (0, clamp_time(from - 1, now)) }
+    if op == "<=" { return (0, clamp_time(to - 1, now)) }
     if op != "" && op != "=" { fail std.Malformed { at: 0 } }
     (clamp_time(from, now), clamp_time(to - 1, now))
 }

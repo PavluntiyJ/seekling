@@ -8,7 +8,8 @@ Leaves the Start menu alone.
 #>
 param([string]$To = "$env:LOCALAPPDATA\Programs\SwiftFind", [switch]$NoShortcut)
 $ErrorActionPreference = 'Stop'
-$files = 'SwiftFind.exe', 'sf.exe', 'vcruntime140.dll', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1'
+$files = 'SwiftFind.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1'
+$To = [IO.Path]::GetFullPath($To, (Get-Location).Path).TrimEnd('\')
 foreach ($f in $files) { if (-not (Test-Path "$PSScriptRoot\$f")) { throw "$f is missing. Run this from the unpacked release." } }
 New-Item -ItemType Directory -Force $To | Out-Null
 foreach ($f in $files) { Copy-Item "$PSScriptRoot\$f" $To -Force }

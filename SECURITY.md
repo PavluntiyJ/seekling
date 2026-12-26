@@ -19,12 +19,20 @@ anyone who can read that folder can read your file names.
 
 ## Untrusted input
 
-- Index files: magic, exact length, a checksum, then every offset, parent, order entry and flag is checked. Anything
-  wrong means a rebuild. The checksum finds damage; it does not prove who wrote the file.
+- Index files: magic, exact length and a checksum, then every offset, name, flag and record number, the name order, and that every
+  file hangs from the root through folders only. Anything wrong means a rebuild. The checksum finds damage; it does not prove who
+  wrote the file, so a program running as you can still plant a well-formed index with false names.
+- Opening a result hands Windows a full path on a drive letter and nothing else, whatever the index says.
 - Journal and MFT records: every length and offset is checked, and bad ones are skipped. Random bytes are part of the tests.
-- Parent chains stop after 512 steps, so a cycle can't hang it.
+- Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed.
 - Queries: limits on length and nesting, and a regular expression engine with a run-time budget.
 - Files are written to a temporary name and then renamed, so an interrupted write leaves the old index.
+
+## DLLs beside the program
+
+Every DLL is loaded from System32 only, so one placed beside `SwiftFind.exe`, say in Downloads, is not picked up. The build sets this
+in the program's header for the DLLs Windows loads at the start, and the program asks for the same rule for later ones. `scripts\ui.ps1` checks
+it with planted copies. Version 0.1.0 lacked this. It does not help against someone who can replace `SwiftFind.exe` itself.
 
 ## Residual risks
 

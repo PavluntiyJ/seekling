@@ -42,6 +42,8 @@ pub struct Mail {
     /// How often each was asked for, so that both threads see every request.
     pub rebuilds: u64
     pub rescans: u64
+    /// Goes up when a drive lost its journal and the slow thread has to take it over.
+    pub handed: u64
     pub quit: bool
     pub skip: Vec<str>
 }
@@ -91,17 +93,10 @@ pub fn searcher(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<s
 /// Runs one search over every volume; `.None` when a newer one has started.
 pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.Atomic<u64>, again: bool) -> Option<Found> needs { native.K32, std.sys.Clock, std.tasks.Tasks } {
     let t = std.perf.now_ns()
-    let now = engine.Now { unix: std.sys.Clock.wall().ns / 1_000_000_000, offset: native.utc_offset() }
     let out = Found { gen: 0, mine: a.mine, bases: [], rows: [], ns: 0, error: "", again }
-    // Errors are reported against what the user typed, not the text the filter wraps it in.
-    let bad = try { let _ = engine.parse(a.text, now)?; "" } catch { engine.BadQuery { why, .. } => why }
-    if bad.len() > 0 {
-        out.error = bad
-        return .Some(out)
-    }
-    let q = try { engine.parse(combine(a.filter, a.text), now)? } catch { engine.BadQuery { why, .. } => { out.error = why; return .Some(out) } }
+    let q = try { native.parse(FILTERS[a.filter].1, a.text, std.sys.Clock.wall().ns / 1_000_000_000)? } catch { engine.BadQuery { why, .. } => { out.error = why; return .Some(out) } }
     let lists: Vec<Vec<u32>> = []
-    let keyed: Vec<Vec<engine.Ranked>> = []
+    let keyed: Vec<engine.Sortable> = []
     let stale = false
     db.with_mutex { mut d =>
         out.gen = d.gen
@@ -119,13 +114,14 @@ pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.A
         d.watch = .Some(q.clone())
     }
     if stale { return .None }
+    for k in mut keyed { k.settle() }
     if a.sort is .Name {
         if lists.len() == 1 { out.rows = std.mem.take(mut lists[0]) }
     } else if a.sort is .Path || keyed.len() == 1 {
-        for i in 0..keyed.len() { for r in engine.sorted(keyed[i]) { out.rows.push(out.bases[i].to_u32() + r) } }
+        for i in 0..keyed.len() { for r in engine.sorted(keyed[i].ks) { out.rows.push(out.bases[i].to_u32() + r) } }
     } else {
         let all: Vec<engine.Ranked> = []
-        for i in 0..keyed.len() { for k in keyed[i] { all.push(engine.Ranked { key: k.key, row: out.bases[i].to_u32() + k.row }) } }
+        for i in 0..keyed.len() { for k in keyed[i].ks { all.push(engine.Ranked { key: k.key, row: out.bases[i].to_u32() + k.row }) } }
         out.rows = engine.sorted(all)
     }
     if a.desc { out.rows.reverse() }
@@ -178,7 +174,8 @@ priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>) -> Vec<u32> {
 }
 
 /// What the index thread remembers about a drive.
-priv struct Watch { label: str, serial: u64, ntfs: bool, touched: u64, due_ns: u64, need: bool }
+/// `live` drives have a change journal.
+priv struct Watch { label: str, serial: u64, live: bool, touched: u64, due_ns: u64, need: bool }
 
 /// How long a drive without a change journal goes between scans.
 priv const RESCAN_NS: u64 = 1_800_000_000_000
@@ -199,25 +196,26 @@ priv fn count(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std
     mail.with_mutex { mut m => m.files = n }
 }
 
-priv fn file_of(dir: str, serial: u64) -> str { "$dir\\${std.text.fmt_hex_u64(serial, 8)}.sfidx" }
+/// Copies of a drive share its serial number, so the letter is part of the name.
+priv fn file_of(dir: str, label: str, serial: u64) -> str { "$dir\\${label[0..1]}-${std.text.fmt_hex_u64(serial, 8)}.sfidx" }
 
-/// Loads, builds and updates indexes until told to quit: those of NTFS drives, or with `slow` those
-/// of all others.
+/// Loads, builds and updates indexes until told to quit: those of drives with a change
+/// journal, or with `slow` those of all others.
 pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, halt: std.sync.Shared<std.sync.Atomic<u64>>, w: Wires, dir: str, slow: bool) needs { Win, native.K32, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let drives: Vec<Watch> = []
     let mask: u32 = 0
     let skip: Vec<str> = []
     let first = true
-    let seen = (0u64, 0u64)
+    let seen = (0u64, 0u64, 0u64)
     loop {
-        let (quit, visible, rebuild, rescan, want) = mail.with_mutex { mut m =>
-            let r = (m.quit, m.visible, m.rebuilds != seen.0, m.rescans != seen.1, m.skip.clone())
-            seen = (m.rebuilds, m.rescans)
+        let (quit, visible, rebuild, rescan, handed, want) = mail.with_mutex { mut m =>
+            let r = (m.quit, m.visible, m.rebuilds != seen.0, m.rescans != seen.1, slow && m.handed != seen.2, m.skip.clone())
+            seen = (m.rebuilds, m.rescans, m.handed)
             r
         }
         if quit { break }
         let now_mask = native.K32.drives()
-        if first || now_mask != mask || !same_list(skip, want) {
+        if first || handed || now_mask != mask || !same_list(skip, want) {
             mask = now_mask
             skip = want.clone()
             sync_drives(db, mail, w, dir, skip, slow, mut drives)
@@ -226,9 +224,10 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
         first = false
         for i in 0..drives.len() {
             if rebuild { drives[i].need = true }
-            if !drives[i].ntfs && (rescan || std.perf.now_ns() > drives[i].due_ns) { drives[i].need = true }
-            if !drives[i].need && drives[i].ntfs { poll(db, mail, w, visible, mut drives[i]) }
+            if !drives[i].live && (rescan || std.perf.now_ns() > drives[i].due_ns) { drives[i].need = true }
+            if !drives[i].need && drives[i].live { halt.with { s => poll(db, mail, w, visible, s, mut drives[i]) } }
         }
+        if !slow { hand_over(db, mail, w, mut drives) }
         for i in 0..drives.len() {
             let stop = mail.with_mutex { mut m => m.quit }
             if stop || !drives[i].need { continue }
@@ -239,37 +238,37 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
         }
         let _ = Win.wait(if slow { w.slow } else { w.index }, if slow { 5000 } else if visible { 400 } else { 2000 })
     }
-    for d in drives { if d.touched > SAVE_AFTER { store(db, dir, d.serial) } }
+    for d in drives { if d.touched > SAVE_AFTER { store(db, dir, d.label, d.serial) } }
 }
 
 priv fn same_list(a: Vec<str>, b: Vec<str>) -> bool { std.text.join(a, ",") == std.text.join(b, ",") }
 
-priv fn store(db: std.sync.Shared<std.sync.Mutex<Db>>, dir: str, serial: u64) needs { std.sys.Fs } {
+priv fn store(db: std.sync.Shared<std.sync.Mutex<Db>>, dir: str, label: str, serial: u64) needs { std.sys.Fs } {
     let bytes = db.with_mutex { mut d =>
         let out: Vec<u8> = []
-        for v in d.vols { if v.serial == serial { out = engine.save(v.ix) } }
+        for v in d.vols { if v.serial == serial && v.label == label { out = engine.save(v.ix) } }
         out
     }
     // At exit there is nobody left to tell; the old file and the journal still make a good start.
-    if bytes.len() > 0 { let _ = write(dir, serial, bytes) }
+    if bytes.len() > 0 { let _ = write(dir, label, serial, bytes) }
 }
 
 /// Saves an index file. Without it everything works, but the next start has to index again.
-priv fn write(dir: str, serial: u64, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
-    try { std.sys.Fs.write_atomic(file_of(dir, serial), bytes)?; true } catch { std.sys.IoError { .. } => false }
+priv fn write(dir: str, label: str, serial: u64, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write_atomic(file_of(dir, label, serial), bytes)?; true } catch { std.sys.IoError { .. } => false }
 }
 
 /// How long ago an index was saved.
-priv fn age_ns(dir: str, serial: u64) -> u64 needs { std.sys.Fs, std.sys.Clock } {
-    let st = try { std.sys.Fs.stat(file_of(dir, serial))? } catch { std.sys.IoError { .. } => { return RESCAN_NS } }
+priv fn age_ns(dir: str, label: str, serial: u64) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let st = try { std.sys.Fs.stat(file_of(dir, label, serial))? } catch { std.sys.IoError { .. } => { return RESCAN_NS } }
     let age = std.sys.Clock.wall().ns - st.modified.ns
     // A clock that was set back says nothing about age.
     if age < 0 { RESCAN_NS } else { age.to_u64() }
 }
 
 /// Loads a saved index through a file mapping, so the file's bytes never sit in our own memory.
-priv fn read(dir: str, serial: u64) -> Option<engine.Index> needs { std.sys.Fs } {
-    let map = try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(file_of(dir, serial)))? } catch { std.sys.IoError { .. } => { return .None } }
+priv fn read(dir: str, label: str, serial: u64) -> Option<engine.Index> needs { std.sys.Fs, std.tasks.Tasks } {
+    let map = try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(file_of(dir, label, serial)))? } catch { std.sys.IoError { .. } => { return .None } }
     let ix: Option<engine.Index> = try engine.load(map.view_of())
     let closed = try map.close()
     if closed is .Err(_) { return .None }
@@ -277,30 +276,34 @@ priv fn read(dir: str, serial: u64) -> Option<engine.Index> needs { std.sys.Fs }
 }
 
 /// Adds drives that appeared and drops those that went. Known drives load from their files.
-priv fn sync_drives(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, dir: str, skip: Vec<str>, slow: bool, mut drives: Vec<Watch>) needs { Win, native.K32, std.sys.Fs, std.sys.Clock } {
-    let now = native.volumes().filter { v => !skip.contains(v.label) && v.ntfs != slow }
-    let gone: Vec<u64> = []
-    for d in drives { if !(now.any({ v => v.serial == d.serial && v.label == d.label })) { gone.push(d.serial) } }
+priv fn sync_drives(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, dir: str, skip: Vec<str>, slow: bool, mut drives: Vec<Watch>) needs { Win, native.K32, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let now = native.volumes().filter { v => !skip.contains(v.label) && v.live != slow }
+    let gone: Vec<str> = []
+    for d in drives { if !(now.any({ v => v.serial == d.serial && v.label == d.label })) { gone.push(d.label.clone()) } }
     if gone.len() > 0 {
-        drives.retain { d => !gone.contains(d.serial) }
+        drives.retain { d => !gone.contains(d.label) }
         db.with_mutex { mut d =>
-            d.vols.retain { v => !gone.contains(v.serial) }
+            d.vols.retain { v => !gone.contains(v.label) }
             d.gen += 1
         }
         let _ = Win.set_event(w.find)
     }
     for v in now {
-        if drives.any({ d => d.serial == v.serial }) { continue }
+        if drives.any({ d => d.label == v.label }) { continue }
         say(mail, w, slow, "Loading ${v.label}…")
-        let d = Watch { label: v.label.clone(), serial: v.serial, ntfs: v.ntfs, touched: 0, due_ns: 0, need: true }
-        let loaded = read(dir, v.serial)
+        let d = Watch { label: v.label.clone(), serial: v.serial, live: v.live, touched: 0, due_ns: 0, need: true }
+        // Version 0.1.0 left the letter out of the name.
+        let old = "$dir\\${std.text.fmt_hex_u64(v.serial, 8)}.sfidx"
+        let took: Option<()> = if std.sys.Fs.exists(old) ?? false { try std.sys.Fs.rename(old, file_of(dir, v.label, v.serial)) } else { .Some(()) }
+        // An old index that can't be taken over is made anew.
+        let loaded: Option<engine.Index> = if took is .Some(_) { read(dir, v.label, v.serial) } else { .None }
         if move loaded is .Some(ix) {
             let root = ix.root()
             // The file must be this drive's, under the same letter.
             if ix.serial == v.serial && root != engine.NONE && std.text.from_utf8_lossy(ix.name(root.to_u64())) == v.label {
                 // Without a journal, a scan is good for a while, even one from before a restart.
-                let age = age_ns(dir, v.serial)
-                d.need = ix.journal == 0 && age >= RESCAN_NS
+                let age = age_ns(dir, v.label, v.serial)
+                d.need = if v.live { ix.journal == 0 } else { ix.journal != 0 || age >= RESCAN_NS }
                 if !d.need { d.due_ns = std.perf.now_ns() + RESCAN_NS - std.num.min(age, RESCAN_NS) }
                 publish(db, w, v, move ix)
             }
@@ -315,13 +318,30 @@ priv fn publish(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, v: native.Vol
     let fresh = Vol { label: v.label.clone(), serial: v.serial, ntfs: v.ntfs, ix: move ix }
     let slot: Option<Vol> = .Some(move fresh)
     db.with_mutex { mut d =>
-        d.vols.retain { x => x.serial != v.serial }
+        d.vols.retain { x => x.label != v.label }
         let taken = std.mem.replace(mut slot, .None)
         if move taken is .Some(x) { d.vols.push(move x) }
         d.vols.sort_by { a, b => a.label.cmp(b.label) }
         d.gen += 1
     }
     let _ = Win.set_event(w.find)
+}
+
+/// Gives drives whose journal is gone to the slow thread, since they need a full scan every time.
+priv fn hand_over(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, mut drives: Vec<Watch>) needs { Win, native.K32 } {
+    let gone: Vec<str> = []
+    for d in drives {
+        if !d.need && d.live { continue }
+        if native.volume(d.label) is .Some(v) { if !v.live { gone.push(d.label.clone()) } }
+    }
+    if gone.len() == 0 { return }
+    drives.retain { d => !gone.contains(d.label) }
+    db.with_mutex { mut d =>
+        d.vols.retain { v => !gone.contains(v.label) }
+        d.gen += 1
+    }
+    mail.with_mutex { mut m => m.handed += 1 }
+    let _ = Win.set_event(w.slow)
 }
 
 /// Indexes a drive from scratch, saves the result, then shows it. False when it could not be saved.
@@ -333,24 +353,24 @@ priv fn make(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, dir: str, stop: 
     if v.serial != d.serial { return true }
     let (ix, _) = native.build(v, stop)
     if stop.load(.Relaxed) != 0 { return true }
-    if ix.journal == 0 { d.ntfs = false }
-    let saved = write(dir, v.serial, engine.save(ix))
+    if ix.journal == 0 { d.live = false }
+    let saved = write(dir, v.label, v.serial, engine.save(ix))
     // What the file gives back has no spare memory left over from building.
-    let back = read(dir, v.serial)
-    if move back is .Some(b) { if b.serial == v.serial && b.len() == ix.len() { ix = move b } }
+    let back = read(dir, v.label, v.serial)
+    if move back is .Some(b) { if b.serial == v.serial && b.len() == ix.live() { ix = move b } }
     publish(db, w, v, move ix)
     saved
 }
 
 /// Applies what the drive's change journal has, looking files up without holding the lock.
-priv fn poll(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, visible: bool, mut d: Watch) needs { Win, native.K32 } {
-    let .Some(h) = native.open_journal(d.label) else { return }
+priv fn poll(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, visible: bool, stop: std.sync.Atomic<u64>, mut d: Watch) needs { Win, native.K32 } {
+    let .Some(h) = native.open_journal(d.label) else { d.need = true; return }
     defer { let _ = native.K32.close(h) }
     let any = false
     loop {
         let (id, from) = db.with_mutex { mut x =>
             let r = (0u64, 0u64)
-            for v in x.vols { if v.serial == d.serial { r = (v.ix.journal, v.ix.next_usn) } }
+            for v in x.vols { if v.label == d.label { r = (v.ix.journal, v.ix.next_usn) } }
             r
         }
         match native.changes(h, id, from) {
@@ -360,11 +380,13 @@ priv fn poll(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.
                 break
             }
             .Some { recs, next } => {
-                let news = native.look(h, recs)
+                let news = native.look(h, recs, stop)
+                // What was looked up so far is not all, so it can't be used.
+                if stop.load(.Relaxed) != 0 { return }
                 let hit = db.with_mutex { mut x =>
                     let hit = false
                     for i in 0..x.vols.len() {
-                        if x.vols[i].serial != d.serial { continue }
+                        if x.vols[i].label != d.label { continue }
                         let rows = x.vols[i].ix.apply(news)
                         x.vols[i].ix.next_usn = next
                         d.touched += rows.len()

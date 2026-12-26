@@ -1,0 +1,208 @@
+/// One test for each rule that a review found broken or untested.
+namespace engine
+
+priv fn one(ix: Index, rec: u32) -> str { if ix.find(rec) is .Some(i) { ix.path(i.to_u64()) } else { "none" } }
+
+priv fn as_new(move r: Row, seq: u16) -> Row {
+    r.seq = seq
+    r
+}
+
+test "record numbers reused within one batch" {
+    // Two files are deleted; a new folder and a file in it get their numbers, the file the first one.
+    let ix = build([row(5, 5, "C:", true, 0), row(500, 5, "old one.txt", false, 1), row(600, 5, "old two.txt", false, 1)])
+    let _ = ix.apply([.Set([as_new(row(600, 500, "leaf.txt", false, 1), 2)]), .Set([as_new(row(500, 5, "d", true, 0), 2)])])
+    assert one(ix, 600) == "C:\\d\\leaf.txt" && one(ix, 500) == "C:\\d" && ix.live() == 3
+    let _ = ix.apply([.Set([as_new(row(500, 5, "e", true, 0), 2)])])
+    assert one(ix, 600) == "C:\\e\\leaf.txt"
+}
+
+test "a file is never a parent" {
+    let ix = build([row(5, 5, "C:", true, 0), row(20, 5, "file", false, 1), row(21, 20, "lost", false, 1)])
+    assert ix.live() == 2 && one(ix, 21) == "none"
+    let _ = ix.apply([.Set([row(22, 20, "lost too", false, 1)])])
+    assert one(ix, 22) == "none"
+}
+
+test "a new folder with an old record number starts empty" {
+    let ix = build([row(5, 5, "C:", true, 0), row(30, 5, "old", true, 0), row(31, 30, "in", true, 0), row(40, 31, "orphan.txt", false, 1)])
+    let hits = ix.apply([.Set([as_new(row(30, 5, "new", true, 0), 2)])])
+    assert one(ix, 30) == "C:\\new" && one(ix, 31) == "none" && one(ix, 40) == "none"
+    assert hits.len() == 4 && ix.live() == 2
+    assert ix.compact().len() == 2
+    // The same through a deletion that the journal reports without the contents.
+    let two = sample()
+    let _ = two.apply([.Gone(30)])
+    assert two.live() == 2 && one(two, 43) == "C:\\backup.zip"
+}
+
+test "only the last change to a record counts" {
+    let ix = sample()
+    let _ = ix.apply([.Set([row(41, 5, "a", false, 1)]), .Gone(41), .Gone(43), .Set([row(43, 30, "b", false, 1)]), .Set([])])
+    assert one(ix, 41) == "none" && one(ix, 43) == "C:\\Projects\\b"
+    // An old deletion must not take along what is in a folder that is there now.
+    let _ = ix.apply([.Gone(30), .Set([row(30, 5, "Projects", true, 0)])])
+    assert one(ix, 43) == "C:\\Projects\\b" && one(ix, 31) != "none"
+    // Moved to a place nobody knows.
+    let _ = ix.apply([.Set([row(43, 999, "b", false, 1)])])
+    assert one(ix, 43) == "none"
+}
+
+priv fn refused(ix: Index) -> str needs { std.tasks.Tasks } {
+    try { let _ = load(save_flat(ix))?; "accepted" } catch { BadFile { why } => why }
+}
+
+priv fn refused_bytes(d: [u8]) -> bool needs { std.tasks.Tasks } { try { let _ = load(d)?; false } catch { BadFile { .. } => true } }
+
+/// The row of `rec` in `sample()`.
+priv fn at(ix: Index, rec: u32) -> u64 { (ix.find(rec) ?? NONE).to_u64() }
+
+test "an index file with a good checksum but bad contents is refused" { provide { std.tasks.Tasks.Deterministic } {
+    assert refused(sample()) == "accepted"
+    let ix = sample()
+    let n = at(ix, 30)
+    ix.parent[n] = n.to_u32()
+    assert refused(ix) == "bad parent"
+    ix = sample()
+    ix.parent[at(ix, 30)] = 99
+    assert refused(ix) == "bad parent"
+    ix = sample()
+    ix.parent[at(ix, 40)] = at(ix, 41).to_u32()
+    assert refused(ix) == "a file as a parent"
+    // Projects and src hold each other.
+    ix = sample()
+    ix.parent[at(ix, 30)] = at(ix, 31).to_u32()
+    assert refused(ix) == "a file outside the root folder"
+    ix = sample()
+    ix.parent[at(ix, 43)] = NONE
+    assert refused(ix) == "a file outside the root folder"
+    ix = sample()
+    ix.rec[0] = 4
+    assert refused(ix) == "no root folder"
+    ix = sample()
+    ix.flags[at(ix, 40)] |= F_DEAD
+    assert refused(ix) == "dead row"
+    ix = sample()
+    ix.rec[3] = 1000
+    assert refused(ix) == "records out of order"
+    ix = sample()
+    ix.order[1] = ix.order[2]
+    assert refused(ix) == "bad order"
+    ix = sample()
+    let was = ix.order[1]
+    ix.order[1] = ix.order[2]
+    ix.order[2] = was
+    assert refused(ix) == "bad names"
+    ix = sample()
+    ix.flags[at(ix, 42)] &= ~F_WIDE
+    assert refused(ix) == "bad names"
+    ix = sample()
+    ix.flags[at(ix, 40)] |= F_WIDE
+    assert refused(ix) == "bad names"
+    ix = sample()
+    let mid = ix.off[at(ix, 43)].to_u64() + 3
+    ix.names[mid] = 0
+    assert refused(ix) == "bad names"
+    ix = sample()
+    ix.off[2] = ix.off[1]
+    assert refused(ix) == "bad name table"
+} }
+
+test "no contents behind a good checksum can crash the loader or a search" (seed: u64, mut t: std.Tape) { provide { std.tasks.Tasks.Deterministic } {
+    let bytes = save(sample())
+    for _ in 0..1 + t.pick(3) { bytes[24 + t.pick(bytes.len() - 24)] = t.pick(256).to_u8() }
+    bytes.put_u64_le(56, std.hash.wyhash(bytes.view_of()[64..], std.hash.wyhash(bytes.view_of()[0..56], 0)))
+    let ix: Option<Index> = try load(bytes)
+    // Whatever happens to it, a file cut short is refused.
+    assert refused_bytes(bytes.view_of()[0..bytes.len() - 1])
+    if move ix is .Some(ix) {
+        for i in 0..ix.len() { assert ix.path(i).starts_with(ix.path(ix.root().to_u64())) }
+        let _ = names(ix, "path:projects a")?
+        let _ = order_by(ix, ix.order, .Path)
+        let _ = ix.apply([.Set([row(30, 5, "Work", true, 0)]), .Gone(31)])
+        assert load(save(ix))?.len() == ix.live()
+    }
+} }
+
+test "sizes, dates and quotes at their edges" { provide { std.tasks.Tasks.Deterministic } {
+    assert size_range("", "1kb")? == (1024u64, 2047u64) && size_range("", "1mb")? == (1_048_576u64, 2_097_151u64)
+    assert size_range("", "1.5mb")? == (1_572_864u64, 1_677_720u64)
+    assert size_range(">", "10")? == (11u64, std.u64.MAX) && size_range(">=", "10")? == (10u64, std.u64.MAX)
+    assert size_range("<", "10")? == (0u64, 9u64) && size_range("<=", "10")? == (0u64, 10u64) && size_range("=", "1kb")? == (1024u64, 1024u64)
+    assert size_range("", "1kb..2kb")? == (1024u64, 2048u64)
+    let day = 1_766_707_200u32
+    assert date_range("", "today", T0)? == (day, day + 86_399) && date_range("", "yesterday", T0)? == (day - 86_400, day - 1)
+    // Files without a known date are in no range, however it is written.
+    assert date_range("<", "2026", T0)? == date_range("", "..2025", T0)?
+    assert date_range("<", "2026", T0)?.0 == 1 && date_range(">=", "1970", T0)?.0 == 1
+    let ix = build([row(5, 5, "C:", true, 0), row(20, 5, "a.zip", true, 0), row(21, 5, "b.zip", false, 0), row(22, 5, "a*b", false, 10), row(23, 5, "axb", false, 11)])
+    ix.size[at(ix, 20)] = 10
+    assert names(ix, "ext:zip")? == "b.zip" && names(ix, "size:10")? == "a*b" && names(ix, "size:>10")? == "axb"
+    // Windows has no names with a star, but the quotes must still mean plain text.
+    assert names(ix, "\"a*b\"")? == "a*b" && names(ix, "a*b")? == "a*b,axb"
+    assert why("a\0b") == "a search can't contain a zero character"
+} }
+
+test "patterns in groups, and filters of the program's own" { provide { std.tasks.Tasks.Deterministic } {
+    let ix = sample()
+    assert names(ix, "<regex:^main>")? == "main.blood" && names(ix, "<zip | regex:^(main|x)> !tmp")? == "backup.zip,main.blood"
+    assert names(ix, "regex:(?<x>main)")? == "main.blood" && names(ix, "<regex:\"(?<x>main)\">")? == "main.blood"
+    let stamp = std.sync.Atomic.new(1u64)
+    for (filter, text, want) in [("folder:", "regex:^s", 1u64), ("ext:pdf", "regex:(?<x>r)", 2u64), ("ext:pdf;zip", "a | b", 1u64), ("folder:", " ", 3u64), ("", "", 9u64)] {
+        assert count_bits(find_bits(ix, parse_both(filter, text, T0)?, stamp, 1)) == want
+    }
+    let bad = try { let _ = parse_both("folder:", "<a", T0)?; "" } catch { BadQuery { at, why } => "$at $why" }
+    assert bad == "0 '<' is never closed"
+    // As many as the guide says.
+    let many = "a"
+    for _ in 1..128u64 { many.push(" a") }
+    let deep = "${"<".repeat(32)}a${">".repeat(32)}"
+    assert why(many) == "accepted" && why("$many a") == "the query is too long"
+    assert why(deep) == "accepted" && why("<$deep>") == "too many nested groups"
+} }
+
+test "letters outside ASCII match in large indexes as in small ones" { provide { std.tasks.PoolTasks } {
+    // U+0130 and U+212A are the only ones whose lower case is ASCII. The last name has half a surrogate pair.
+    let rows: Vec<Row> = [row(5, 5, "C:", true, 0), row(10, 5, "\u{130}stanbul.txt", false, 0), row(11, 5, "\u{212A}elvin.txt", false, 0), row(12, 5, "ΟΔΟΣ", false, 0)]
+    let half = row(13, 5, "Ü", false, 0)
+    half.name.push_bytes([0xED, 0xA0, 0x80])
+    half.name.push_bytes(std.bytes.of_str("Ä.txt"))
+    rows.push(half)
+    for size in [0u32, 3000] {
+        let all = rows.clone()
+        for i in 0..size { all.push(row(100 + i, 5, "x$i.dat", false, 0)) }
+        let ix = build(all)
+        let stamp = std.sync.Atomic.new(1u64)
+        for text in ["istanbul", "kelvin", "kel", "stan", "*kelvin.txt", "*istanbul.txt", "\u{130}STANBUL", "οδοσ", "ü", "ä.txt", "exact:kelvin.txt", "path:kelvin"] {
+            assert count_bits(find_bits(ix, parse(text, T0)?, stamp, 1)) == 1
+        }
+    }
+} }
+
+test "a change refreshes the results it can affect, and no others" {
+    let ix = sample()
+    let hit: fn(Index, str, Vec<u32>) -> bool = { ix, text, rows => (try { any_match(ix, parse(text, T0)?, rows) } catch { BadQuery { .. } => false }) }
+    let main: Vec<u32> = [at(ix, 41).to_u32()]
+    assert hit(ix, "main", main) && hit(ix, "ext:blood main", main) && hit(ix, "!zip", main) && hit(ix, "path:x", main) && hit(ix, "", main)
+    assert !hit(ix, "zip", main) && !hit(ix, "!main", main) && !hit(ix, "folder:", main)
+    // Its size and date may have been anything before the change.
+    assert hit(ix, "size:>1gb", main) && hit(ix, "!size:<1gb", main) && hit(ix, "dm:2026 main", main) && !hit(ix, "zip size:>1gb", main)
+    // A renamed folder changes every path below it; a folder that only got a new date does not.
+    let same = ix.apply([.Set([row(30, 5, "Projects", true, 0)])])
+    assert !hit(ix, "zip", same)
+    let moved = ix.apply([.Set([row(30, 5, "Work", true, 0)])])
+    assert hit(ix, "zip", moved)
+}
+
+/// Any change that alters the results of a query must be noticed.
+test "no change to the results goes unnoticed" (seed: u64, mut t: std.Tape) { provide { std.tasks.Tasks.Deterministic } {
+    let ix = sample()
+    let text = ["report", "!report", "size:>100", "!size:>100 a", "ext:pdf | main", "folder:", "dm:1970", "regex:^b", "*.pdf"][t.pick(9)]
+    let q = parse(text, T0)?
+    let stamp = std.sync.Atomic.new(1u64)
+    let before = names(ix, text)?
+    let rec = 40 + t.pick(6).to_u32()
+    let hits = ix.apply([if t.pick(4) == 0 { Change.Gone(rec) } else { Change.Set([row(rec, 5, random_name(mut t), t.pick(3) == 0, t.pick(200))]) }])
+    if names(ix, text)? != before { assert any_match(ix, q, hits) }
+    let _ = stamp
+} }

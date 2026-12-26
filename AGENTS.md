@@ -12,7 +12,7 @@ Rules that must hold:
 Layout: `src/engine` (pure: index, query, search, file format, NTFS records), `src/native` (volumes, scan,
 journal), `src/app` (window), `src/cli` (`sf` and the benchmarks). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
 
-Before a commit run `scripts\ci.ps1 -Quick`; before a release `scripts\release.ps1`, which runs everything.
+After changing tests or the code they cover, run `scripts\mutants.ps1`. Before a commit run `scripts\ci.ps1 -Quick`; before a release `scripts\release.ps1`, which runs everything.
 `scripts\bootstrap.ps1 -Hooks` makes Git run the quick checks for you.
 
 Blood 0.0.23 things worth knowing:

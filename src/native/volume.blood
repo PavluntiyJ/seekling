@@ -11,6 +11,8 @@ pub struct Volume {
     pub fs: str
     pub serial: u64
     pub ntfs: bool
+    /// It has a change journal this user can read.
+    pub live: bool
 }
 
 pub fn volumes() -> Vec<Volume> needs { K32 } {
@@ -38,7 +40,7 @@ pub fn volume(label: str) -> Option<Volume> needs { K32 } {
     while n < 32 && fs[n] != 0 { n += 1 }
     let name = std.utf16.utf16_to_utf8_lossy(fs[0..n])
     let ntfs = name == "NTFS"
-    .Some(Volume { label: label.clone(), fs: name, serial: serial.to_u64(), ntfs })
+    .Some(Volume { label: label.clone(), fs: name, serial: serial.to_u64(), ntfs, live: ntfs && position(label) is .Some(_) })
 }
 
 @derive(Copy)
@@ -93,11 +95,13 @@ pub fn changes(h: u64, id: u64, from: u64) -> Changes needs { K32 } {
         let next = std.bytes.load_u64_le(out, 0)
         let (more, _) = engine.ntfs.usn_records(out.view_of()[0..got.to_u64()])
         recs.append_move(move more)
-        if next <= at { break }
+        // Without progress the same call would be made forever.
+        if next < at { return .Lost }
+        if next == at { break }
         at = next
         if at >= j.next { break }
     }
-    .Some { recs, next: at }
+    if at == from { .None } else { .Some { recs, next: at } }
 }
 
 priv struct Dir { path: Vec<u8>, rec: u32 }
@@ -266,10 +270,12 @@ priv fn resolve(h: u64, t: engine.ntfs.Touched) -> Option<engine.Change> needs {
     if rows.len() == 0 { .None } else { .Some(.Set(rows)) }
 }
 
-/// Looks up what changed. This is the slow part, and it needs no index.
-pub fn look(h: u64, recs: Vec<engine.ntfs.Usn>) -> Vec<engine.Change> needs { K32 } {
+/// Looks up what changed. This is the slow part, and it needs no index. Once `stop` is not zero the
+/// result is incomplete and must not be used.
+pub fn look(h: u64, recs: Vec<engine.ntfs.Usn>, stop: std.sync.Atomic<u64>) -> Vec<engine.Change> needs { K32 } {
     let out: Vec<engine.Change> = []
     for t in engine.ntfs.touched(recs) {
+        if stop.load(.Relaxed) != 0 { break }
         if t.gone { out.push(.Gone(t.rec)) } else if resolve(h, t) is .Some(c) { out.push(c.clone()) }
     }
     out
@@ -282,7 +288,7 @@ pub fn catch_up(mut ix: engine.Index, h: u64) -> bool needs { K32 } {
             .None => return true,
             .Lost => return false,
             .Some { recs, next } => {
-                let _ = ix.apply(look(h, recs))
+                let _ = ix.apply(look(h, recs, std.sync.Atomic.new(0u64)))
                 ix.next_usn = next
             }
         }
@@ -327,12 +333,15 @@ priv fn read_mft(h: u64, label: str) -> Result<engine.Builder, MftError> needs {
     let rec = std.bytes.load_u32_le(info, 48).to_u64()
     let valid = std.bytes.load_u64_le(info, 56)
     let start = std.bytes.load_u64_le(info, 64)
-    if rec < 512 || rec > 65536 || rec % 512 != 0 || cluster < 512 || cluster > 2_097_152 || cluster % 512 != 0 { return .Err(.NotNtfs) }
+    if rec < 512 || rec > 65536 || rec & (rec - 1) != 0 || start > engine.ntfs.MAX_CLUSTERS || cluster < 512 || cluster > 2_097_152 || cluster % 512 != 0 { return .Err(.NotNtfs) }
     let first: Vec<u8> = Vec.filled(if cluster > rec { cluster } else { rec }, 0u8)
     if !read_at(h, start * cluster, mut first.view_of_mut()) { return .Err(.Io) }
     let .Some(runs) = engine.ntfs.mft_runs(mut first.slice_mut(0, rec)) else { return .Err(.NotNtfs) }
     let total: u64 = 0
-    for r in runs { total += r.1 * cluster }
+    for r in runs {
+        total += r.1 * cluster
+        if total > 0x4000_0000_0000_0000 { return .Err(.NotNtfs) }
+    }
     // A badly fragmented MFT keeps the rest of its map in other records. Scan instead.
     if total < valid || cluster < rec && cluster * (rec / cluster) != rec { return .Err(.Fragmented) }
     let m = engine.ntfs.Mft.new()

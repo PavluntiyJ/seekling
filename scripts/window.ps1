@@ -3,6 +3,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace Sf -Name Ui -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
 [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr ReadText(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);
 [DllImport("user32", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendText(IntPtr h, uint m, IntPtr w, string l);
 [DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
@@ -40,6 +41,22 @@ function Start-App([string]$Exe, [string]$Data) {
     [pscustomobject]@{ Process = $p; Window = $h; Edit = [Sf.Ui]::GetDlgItem($h, 1); List = [Sf.Ui]::GetDlgItem($h, 2); WindowMs = $clock.Elapsed.TotalMilliseconds; Clock = $clock }
 }
 function Get-Rows($App) { [long][Sf.Ui]::SendMessageW($App.List, 0x1004, 0, 0) }
+# The status bar: 4 is its left end, 5 its right one.
+function Get-Status($App, [int]$End) {
+    $s = [Text.StringBuilder]::new(512)
+    [void][Sf.Ui]::ReadText([Sf.Ui]::GetDlgItem($App.Window, $End), 0x0D, 512, $s)
+    "$s"
+}
+# Waits until no drive is being indexed.
+function Wait-Idle($App, [int]$Seconds = 120) {
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while ((Get-Status $App 5) -notmatch 'files indexed$') {
+        if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw "still busy: $(Get-Status $App 5)" }
+        Start-Sleep -Milliseconds 50
+    }
+}
+# Presses a filter button; 0 is All.
+function Set-Filter($App, [int]$Index) { [void][Sf.Ui]::SendMessageW([Sf.Ui]::GetDlgItem($App.Window, 10 + $Index), 0xF5, 0, 0) }
 function Set-Query($App, [string]$Text) { [void][Sf.Ui]::SendText($App.Edit, 0x0C, 0, $Text) }
 # Waits until the list holds a number of rows the test accepts, and returns the milliseconds it took.
 function Wait-Rows($App, [scriptblock]$Test, [int]$Seconds = 10) {

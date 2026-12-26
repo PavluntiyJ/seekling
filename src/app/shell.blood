@@ -5,21 +5,14 @@ priv fn paths(l: Look, most: u64) -> Vec<str> needs { Win } {
     let at = selected(l, most)
     // With nothing selected, Enter in the search box means the first result.
     if at.len() == 0 { at.push(0) }
-    let out = std.hot.try_with_box<Data, Vec<str>>(l.data) { d =>
-        let out: Vec<str> = []
-        for i in at {
-            let p = path_at(d, i)
-            if p.len() > 0 { out.push(p) }
-        }
-        out
-    } ?? []
-    out
+    std.hot.try_with_box<Data, Vec<str>>(l.data) { d => paths_at(d, at) } ?? []
 }
 
 /// Runs a shell verb on a file. `invoke` sends it through the file's own menu, as Properties needs.
 priv fn run(l: Look, path: str, verb: str, invoke: bool) -> bool needs { Win } {
-    let (folder, _) = split_path(path)
-    let ptrs: Vec<u64> = [if verb.len() > 0 { wide_static(verb) } else { 0 }, wide_static(path), wide_static(folder)]
+    let .Some(full) = openable(path) else { return false }
+    let (folder, _) = split_path(full)
+    let ptrs: Vec<u64> = [if verb.len() > 0 { wide_static(verb) } else { 0 }, wide_static(full), wide_static(folder)]
     let b: Vec<u8> = Vec.filled(112, 0u8)
     b.put_u32_le(0, 112)
     b.put_u32_le(4, if invoke { 0x10C } else { 0x100 })
@@ -56,6 +49,8 @@ pub fn properties(l: Look) needs { Win } {
 
 /// Copies the selected paths, or only their names, one to a line.
 pub fn copy_selected(l: Look, names: bool) needs { Win } {
+    let n = Win.send(l.list, 0x1032, 0, 0)
+    if n > 100_000 && Win.message_box(l.h, wide("Copy ${grouped(n.to_u64())} ${if names { "names" } else { "paths" }}? This can take a while."), wide(NAME), 0x34) != 6 { return }
     let lines: Vec<str> = []
     for p in paths(l, std.u64.MAX) { lines.push(if names { split_path(p).1.clone() } else { p.clone() }) }
     if lines.len() == 0 { return }
@@ -203,7 +198,7 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
     if !listed { item(keys, 19, s.hotkey, true) }
     let drives = Win.menu()
     let vols = native.volumes()
-    for i in 0..vols.len() { item(drives, 40 + i, "${vols[i].label}  ${vols[i].fs}${if vols[i].ntfs { "" } else { " (scanned every 30 minutes)" }}", !s.skip.contains(vols[i].label)) }
+    for i in 0..vols.len() { item(drives, 40 + i, "${vols[i].label}  ${vols[i].fs}${if vols[i].live { "" } else { " (scanned every 30 minutes)" }}", !s.skip.contains(vols[i].label)) }
     if from_tray { item(m, 1, "Show $NAME", false); line(m) }
     sub(m, theme, "Theme")
     sub(m, keys, "Global shortcut")
@@ -277,7 +272,7 @@ pub fn rescan(l: Look) needs { Win } {
     let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
         d.mail.with_mutex { mut m => m.rescans += 1 }
         wake(d.wires)
-            0
+        0
     }
 }
 

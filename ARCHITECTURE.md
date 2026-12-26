@@ -20,10 +20,15 @@ Paths are not stored; they are put together by following parents. A renamed fold
 Rows found at build time are sorted by NTFS record number, so finding a record is a binary search without another table. Later rows go to the end and a small
 map finds them. Removed rows are marked and dropped the next time the index is saved.
 
+Every row that isn't marked hangs from the root through folders. Building, loading and updating all keep to this: files whose folder is unknown are left out, and
+what is in a deleted folder goes with it. In a batch of changes deletions come first and only the last change to a record counts, because NTFS
+gives the numbers of deleted files to new ones at once. The sequence number tells the two apart.
+
 ## Search
 
 Rows are tested in chunks of 16,384 on all cores, each chunk filling its part of a bit set. Plain text and `*.ext` scan the name blob 32 bytes at a time with
-AVX2, looking for the first and last letter together. `path:` first answers the question for every folder, so each file only looks at its folder's answer.
+AVX2, looking for the first and last letter together. That scan knows only ASCII capitals, so names with one of the two
+other letters whose lower case is ASCII (U+0130 and U+212A) are looked at again. `path:` first answers the question for every folder, so each file only looks at its folder's answer.
 Matches are then read off in name order. Other orders sort only the matches.
 
 Every search has a number. Typing raises a shared counter, and a search that is no longer the newest stops at its next chunk.
@@ -42,7 +47,7 @@ counts, which makes replay safe to repeat.
 
 An index is rebuilt when the journal's id changed, when it no longer reaches back to the saved position, or when the file is damaged. Meanwhile the old one stays searchable.
 
-Drives without a journal have their own thread, so that a long scan never holds up journal updates.
+Drives without a journal have their own thread, so that a long scan never holds up journal updates. A drive that loses its journal is handed over to it.
 
 ## Window
 
@@ -54,10 +59,12 @@ also delivered no right-clicks. The Win32 window appears in about 50 ms.
 Mica is used for the title bar only. GDI text over Mica loses its opacity, so the rest is drawn in matching solid colours.
 
 Windows can call the window procedure again while it is running. `Look`, a plain copyable struct with handles and colours, is copied out at each entry. `Data` is opened only
-briefly; a nested call finds it taken and falls through to the default.
+briefly; a nested call finds it taken and falls through to the default, or for new results, asks to be called again.
+
+The status bar is two standard text controls, so that screen readers can read it.
 
 ## Choices
 
 - **No elevated helper.** Reading the MFT needs administrator rights, a UAC prompt and secured IPC. The normal scan takes 2 to 5 seconds per million files, inside the 10 second goal.
-- **A mutex, not copies.** Changes hold it for a few milliseconds. Lookups, file writes and most sorting happen outside it.
+- **A mutex, not copies.** Changes hold it for a few milliseconds. Lookups, file writes and sorting happen outside it; a search itself holds it.
 - **Refreshes rest** for thirty times as long as they take, so a busy disk with a large result on screen stays cheap. Typing never waits.

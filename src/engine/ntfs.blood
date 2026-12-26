@@ -101,16 +101,21 @@ pub fn touched(recs: Vec<Usn>) -> Vec<Touched> {
     out
 }
 
+@derive(Copy)
+priv struct Base { seq: u16, flags: u8, size: u64, mtime: u32 }
+
 /// Collects rows from raw MFT records.
 pub struct Mft {
     pub rows: engine.Builder
     /// Names and sizes found in extension records, waiting for their base record.
     priv late_names: Vec<engine.Row>
     priv late_size: Map<u32, u64>
+    /// Base records whose names are all in extension records.
+    priv nameless: Map<u32, Base>
     pub bad: u64
 }
 
-pub fn Mft.new() -> Mft { Mft { rows: engine.Builder.new(), late_names: [], late_size: Map.new(), bad: 0 } }
+pub fn Mft.new() -> Mft { Mft { rows: engine.Builder.new(), late_names: [], late_size: Map.new(), nameless: Map.new(), bad: 0 } }
 
 /// Undoes the sector check NTFS writes over the last two bytes of each 512-byte sector.
 priv fn unfix(mut r: [u8]) -> bool {
@@ -180,6 +185,7 @@ pub fn Mft.add(mut m: Mft, rec: u32, mut r: [u8], label: str) {
         return
     }
     if base != 0 && sized { m.late_size.insert(owner, size) }
+    if base == 0 && names.len() == 0 { m.nameless.insert(rec, Base { seq, flags, size, mtime }) }
     for (up, name) in names {
         if up < FIRST_USER && up != engine.ROOT_REC { continue }
         if base == 0 {
@@ -190,10 +196,9 @@ pub fn Mft.add(mut m: Mft, rec: u32, mut r: [u8], label: str) {
     }
 }
 
-/// Fills in what extension records said and returns every row. `heads` maps a base record that has
-/// no name of its own to nothing: such a file is dropped, as it can't be opened by name either.
+/// Fills in what extension records said and returns every row.
 pub fn Mft.finish(move m: Mft) -> engine.Builder {
-    let Mft { rows, late_names, late_size, .. } = move m
+    let Mft { rows, late_names, late_size, nameless, .. } = move m
     if late_names.len() == 0 && late_size.len() == 0 { return rows }
     let want: Map<u32, u64> = Map.new()
     for r in late_names { want.insert(r.rec, std.u64.MAX) }
@@ -203,11 +208,18 @@ pub fn Mft.finish(move m: Mft) -> engine.Builder {
     }
     for r in late_names {
         let i = want.lookup(r.rec) ?? std.u64.MAX
-        if i == std.u64.MAX { continue }
-        let _ = rows.add(r.rec, rows.seq[i], r.parent, rows.flags[i], rows.size[i], rows.mtime[i], r.name)
+        let b = if i != std.u64.MAX { Base { seq: rows.seq[i], flags: rows.flags[i], size: rows.size[i], mtime: rows.mtime[i] } } else {
+            let .Some(b) = nameless.lookup(r.rec) else { continue }
+            let size = if b.size == 0 { late_size.lookup(r.rec) ?? 0 } else { b.size }
+            Base { seq: b.seq, flags: b.flags, size, mtime: b.mtime }
+        }
+        let _ = rows.add(r.rec, b.seq, r.parent, b.flags, b.size, b.mtime, r.name)
     }
     rows
 }
+
+/// More clusters than any NTFS volume has, and few enough that sums and byte counts fit in 64 bits.
+pub const MAX_CLUSTERS: u64 = 0x100_0000_0000
 
 /// Decodes the cluster runs of a non-resident attribute into (first cluster, clusters) pairs.
 pub fn runs(d: [u8]) -> Option<Vec<(u64, u64)>> {
@@ -227,7 +239,7 @@ pub fn runs(d: [u8]) -> Option<Vec<(u64, u64)>> {
         at += no
         let sh = 64 - no * 8
         lcn += (off << sh).to_i64() >> sh.to_i64()
-        if lcn < 0 || len == 0 { return .None }
+        if lcn < 0 || lcn.to_u64() > MAX_CLUSTERS || len == 0 || len > MAX_CLUSTERS { return .None }
         out.push((lcn.to_u64(), len))
     }
     .Some(out)

@@ -65,24 +65,40 @@ try {
         Remove-Item "$live\$id-two.txt"
         $r.delete_seen_ms = Wait-Rows $app { $args[0] -eq 0 }
         Set-Query $app 'regex:('
-        Start-Sleep -Milliseconds 200
+        [void](Wait-Rows $app { $args[0] -eq 0 })
+        if ((Get-Status $app 4) -ne 'the regular expression is not valid') { throw "a bad pattern shows: $(Get-Status $app 4)" }
+        # Every filter has to work with every kind of query.
+        Set-Query $app 'regex:^[a-z]'
+        [void](Wait-Rows $app { $args[0] -gt 0 })
+        foreach ($i in 1, 2, 7) { Set-Filter $app $i; Start-Sleep -Milliseconds 150; [void](Wait-Rows $app { $args[0] -gt 0 }) }
+        if ((Get-Status $app 4) -notmatch ' results ') { throw "a filter with a pattern shows: $(Get-Status $app 4)" }
+        Set-Filter $app 0
+        # The rescan has to be over, or it would count as idle work.
+        Wait-Idle $app
         # Typing fast: every change is a new search, and only the last one counts.
         $c = [Diagnostics.Stopwatch]::StartNew()
         foreach ($q in 'e', 'ex', 'ext', 'ext:', 'ext:d', 'ext:dl', 'ext:dll') { Set-Query $app $q }
         $r.typing_7_changes_ms = $c.Elapsed.TotalMilliseconds
         [void](Wait-Rows $app { $args[0] -gt 100 })
-        Set-Query $app 'e'
-        Start-Sleep 3
-        $app.Process.Refresh()
-        $cpu = $app.Process.TotalProcessorTime
-        Start-Sleep 5
-        $app.Process.Refresh()
-        $r.idle_cpu_percent_of_one_core = ($app.Process.TotalProcessorTime - $cpu).TotalMilliseconds / 50
+        # At rest, and with millions of results on screen that any program's files can change.
+        foreach ($k in @('idle_cpu_percent_of_one_core', $id), @('huge_list_cpu_percent_of_one_core', 'e')) {
+            Set-Query $app $k[1]
+            Start-Sleep 3
+            $app.Process.Refresh()
+            $cpu = $app.Process.TotalProcessorTime
+            Start-Sleep 5
+            $app.Process.Refresh()
+            $r[$k[0]] = ($app.Process.TotalProcessorTime - $cpu).TotalMilliseconds / 50
+        }
         $r.working_set_mb = $app.Process.WorkingSet64 / 1MB
         $r.private_mb = $app.Process.PrivateMemorySize64 / 1MB
     } finally { Stop-App $app }
     foreach ($k in @($r.Keys)) { $r[$k] = [Math]::Round($r[$k], 1); "$k $($r[$k])" }
     New-Item -ItemType Directory -Force $Reports | Out-Null
     $r | ConvertTo-Json | Set-Content (Join-Path $Reports 'app.json')
-    foreach ($k in 'create_seen_ms', 'rename_seen_ms', 'delete_seen_ms') { if ($r[$k] -gt 1500) { throw "$k took $($r[$k]) ms" } }
+    # The goals. Memory and starting depend on how many files there are.
+    $million = $r.rows / 1e6
+    $most = @{ create_seen_ms = 1000; rename_seen_ms = 1000; delete_seen_ms = 1000; window_ms = 200; results_ms = 60 * $million + 200; stall_while_indexing_ms = 100; scroll_page_ms = 16; idle_cpu_percent_of_one_core = 2; huge_list_cpu_percent_of_one_core = 15; private_mb = 85 * $million + 20 }
+    $bad = @($most.Keys | Where-Object { $r[$_] -gt $most[$_] } | ForEach-Object { "$_ is $($r[$_]), over $([Math]::Round($most[$_], 1))" })
+    if ($bad) { throw ($bad -join '; ') }
 } finally { Remove-Item -Recurse -Force $tmp }

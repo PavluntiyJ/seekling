@@ -6,7 +6,7 @@ test "settings survive a round trip, and nonsense is passed over" {
     let t = Settings.parse(s.text())
     assert t.text() == s.text()
     assert Settings.parse("").text() == Settings {}.text()
-    let bad = Settings.parse("theme=pink\nw=99999999999999999999\ncols=1,2\nsort=9\nhotkey=space\n=\n==\nskip=nonsense,,\n\u{fffd}")
+    let bad = Settings.parse("theme=pink\nskip=1:,::,é:\nw=99999999999999999999\ncols=1,2\nsort=9\nhotkey=space\n=\n==\nskip=nonsense,,\n\u{fffd}")
     assert bad.text() == Settings {}.text()
 }
 
@@ -21,17 +21,17 @@ test "numbers people read" {
     assert size_text(0) == "0 B" && size_text(1023) == "1023 B" && size_text(1024) == "1.0 KB"
     assert size_text(1536) == "1.5 KB" && size_text(1_048_575) == "0.9 MB" && size_text(123 * 1024 * 1024) == "123 MB"
     assert size_text(std.u64.MAX) == "15.9 EB"
-    assert date_text(utc_fields(0)) == "1970-01-01 00:00" && date_text(utc_fields(951_782_399)) == "2000-02-28 23:59"
-    assert date_text(utc_fields(951_782_400)) == "2000-02-29 00:00" && date_text(utc_fields(1_798_318_680)) == "2026-12-26 20:58"
+    assert date_text(engine.utc_fields(0)) == "1970-01-01 00:00" && date_text(engine.utc_fields(951_782_399)) == "2000-02-28 23:59"
+    assert date_text(engine.utc_fields(951_782_400)) == "2000-02-29 00:00" && date_text(engine.utc_fields(1_798_318_680)) == "2026-12-26 20:58"
     assert date_text([2026, 1, 4, 9, 7, 5, 3, 0]) == "2026-01-09 07:05"
 }
 
 test "names, paths and filters" {
     assert ext_of("a.TXT") == "txt" && ext_of("a") == "" && ext_of(".gitignore") == "" && ext_of("a.b.gz") == "gz"
     assert split_path("C:\\a\\b.txt") == ("C:\\a", "b.txt") && split_path("C:\\b.txt") == ("C:\\", "b.txt") && split_path("C:") == ("", "C:")
-    assert combine(0, "x y") == "x y" && combine(1, " ") == "folder:" && combine(1, "a | b") == "folder: <a | b>"
     let now = engine.Now { unix: 0, offset: 0 }
-    for i in 0..FILTERS.len() { let _ = engine.parse(combine(i, "a | !b"), now)? }
+    for f in FILTERS { for text in ["", "a | !b", "regex:^a(b|c)>"] { let _ = engine.parse_both(f.1, text, now)? } }
+    assert pill_name(1, true) == "Folders, selected" && pill_name(1, false) == "Folders"
 }
 
 priv fn volume(label: str, seed: u64, n: u32) -> Vol {
@@ -77,6 +77,24 @@ test "results of several drives come out in one order" {
         assert search(db, Ask { text: "file", filter: 0, sort: .Name, desc: false, mine: 3 }, stamp, false) is .None
         let bad = search(db, Ask { text: "regex:(", filter: 2, sort: .Name, desc: false, mine: 4 }, stamp, false)
         if bad is .Some(b) { assert b.error.len() > 0 && b.rows.len() == 0 } else { assert false }
+        std.sync.Shared.release_mutex(move db)
+    }
+}
+
+test "drives to skip are drive letters" { assert Settings.parse("skip=c:, F: ,1:,::").skip == ["C:", "F:"] }
+
+test "only full paths on a drive are opened" {
+    assert openable("C:\\a.txt") == .Some("C:\\a.txt") && openable("C:") == .Some("C:\\")
+    for bad in ["", "C", "cmd.exe", "\\\\server\\share\\x.exe", "C:x.exe", "1:\\x", "https://x", "\\\\?\\C:\\x"] { assert openable(bad) is .None }
+}
+
+test "filters work with every kind of search" {
+    provide { native.K32, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let db = std.sync.Shared.new_mutex(Db { vols: [volume("C:", 1, 50)], gen: 1, watch: .None })
+        let stamp = std.sync.Atomic.new(1u64)
+        for c in [(0u64, "regex:^file", 50u64), (1, "regex:^file", 0), (1, "regex:^c", 1), (0, "<regex:^c>", 1), (2, "file", 0)] {
+            if search(db, Ask { text: c.1.clone(), filter: c.0, sort: .Name, desc: false, mine: 1 }, stamp, false) is .Some(f) { assert f.error == "" && f.rows.len() == c.2 } else { assert false }
+        }
         std.sync.Shared.release_mutex(move db)
     }
 }

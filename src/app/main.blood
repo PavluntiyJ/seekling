@@ -36,13 +36,19 @@ priv fn build(cls: str, s: Settings, dpi: i32) -> Look needs { Win, Procs } {
     l.h = Win.create(0, wide(cls), wide(NAME), 0x02CF_0000, if known { r.l } else { start }, if known { r.t } else { start },
         if known { r.r - r.l } else { px(l, 1080) }, if known { r.b - r.t } else { px(l, 680) }, 0, 0, inst, 0)
     l.dpi = Win.dpi_of(l.h).to_i32()
+    // A label right before a control is the name screen readers give it. This one is never shown.
+    let _ = Win.create(0, wide("STATIC"), wide("Search"), 0x4000_0000, 0, 0, 0, 0, l.h, 0, inst, 0)
     l.edit = Win.create(0, wide("EDIT"), wide(""), EDIT_STYLE, 0, 0, 10, 10, l.h, ID_EDIT, inst, 0)
     let _ = Win.send(l.edit, 0xC5, 1000, 0)
     let _ = Win.send_wide(l.edit, 0x1501, 1, wide("Search files and folders"))
-    for i in 0..FILTERS.len() { l.pills[i] = Win.create(0, wide("BUTTON"), wide(FILTERS[i].0), BUTTON_STYLE, 0, 0, 10, 10, l.h, ID_PILL + i, inst, 0) }
+    for i in 0..FILTERS.len() { l.pills[i] = Win.create(0, wide("BUTTON"), wide(pill_name(i, i == 0)), BUTTON_STYLE, 0, 0, 10, 10, l.h, ID_PILL + i, inst, 0) }
     l.gear = Win.create(0, wide("BUTTON"), wide("Settings"), BUTTON_STYLE, 0, 0, 10, 10, l.h, ID_GEAR, inst, 0)
+    let _ = Win.create(0, wide("STATIC"), wide("Results"), 0x4000_0000, 0, 0, 0, 0, l.h, 0, inst, 0)
     l.list = Win.create(0, wide("SysListView32"), wide("Results"), LIST_STYLE, 0, 0, 10, 10, l.h, ID_LIST, inst, 0)
     let _ = Win.send(l.list, 0x1036, 0x1_4030, 0x1_4030)
+    // The two ends of the status bar: no prefix, centred, cut off with dots.
+    l.left = Win.create(0, wide("STATIC"), wide(""), 0x5000_4280, 0, 0, 10, 10, l.h, ID_LEFT, inst, 0)
+    l.right = Win.create(0, wide("STATIC"), wide(""), 0x5000_4282, 0, 0, 10, 10, l.h, ID_RIGHT, inst, 0)
     l.header = Win.send(l.list, 0x101F, 0, 0).to_u64()
     for i in 0..5u64 {
         let title = wide_static(HEADS[i])
@@ -60,6 +66,11 @@ priv fn build(cls: str, s: Settings, dpi: i32) -> Look needs { Win, Procs } {
     let _ = Win.send(l.list, 0x1003, 1, images.to_i64())
     l.images = images
     l
+}
+
+priv fn is_pill(l: Look, h: u64) -> bool {
+    for p in l.pills { if p == h { return true } }
+    false
 }
 
 /// Handles a key before the focused control sees it. False lets the control have it.
@@ -87,7 +98,9 @@ priv fn key(l: Look, m: Msg) -> bool needs { Win } {
     }
     else if k == 0x0D && alt { properties(l) }
     else if k == 0x0D && ctrl { reveal_selected(l) }
-    else if k == 0x0D && (in_edit || m.hwnd == l.list) { open_selected(l) }
+    else if k == 0x0D && in_edit { open_when_ready(l) }
+    else if k == 0x0D && m.hwnd == l.list { open_selected(l) }
+    else if k == 0x0D && (m.hwnd == l.gear || is_pill(l, m.hwnd)) { let _ = Win.post(m.hwnd, 0xF5, 0, 0) }
     else if k == 0x1B && in_edit { let _ = Win.set_text(l.edit, wide("")) }
     else if k == 0x1B { let _ = Win.focus(l.edit) }
     else if in_edit && (k == 0x28 || k == 0x22) {
@@ -139,6 +152,7 @@ priv fn release(move d: Data) -> Settings {
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     provide { std.Unsafe } { provide { Win, Procs, Com, native.K32, std.tasks.PoolTasks } {
+        native.harden()
         let args = std.os.args()
         let exe = exe_path()
         let dir = data_dir(args, exe)
@@ -161,12 +175,12 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         let l = build(cls, s, Win.system_dpi().to_i32())
         let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0) }
         let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
-        let mail = std.sync.Shared.new_mutex(Mail { ask: .None, found: .None, notes: ["", ""], files: 0, visible: true, rebuilds: 0, rescans: 0, quit: false, skip: s.skip.clone() })
+        let mail = std.sync.Shared.new_mutex(Mail { ask: .None, found: .None, notes: ["", ""], files: 0, visible: true, rebuilds: 0, rescans: 0, handed: 0, quit: false, skip: s.skip.clone() })
         let stamp = std.sync.Shared.new_atomic<u64>(0)
         let stop = std.sync.Shared.new_atomic<u64>(0)
         let empty = Found { gen: 0, mine: 0, bases: [], rows: [], ns: 0, error: "", again: false }
         let cell = Cell { id: std.u64.MAX, name: "", folder: "", size: "", kind: "", date: "", icon: 0 }
-        let boxed = std.hot.try_box_new<Data>(Data { db: db.share(), mail: mail.share(), stamp: stamp.share(), wires: w, found: empty, cell, kinds: Map.new(), settings: s.clone() })
+        let boxed = std.hot.try_box_new<Data>(Data { db: db.share(), mail: mail.share(), stamp: stamp.share(), wires: w, found: empty, cell, said: ("", ""), enter: false, kinds: Map.new(), settings: s.clone() })
         l.data = match move boxed { .Ok(id) => id, .Err(d) => { let _ = release(move d); 0 } }
         let look_box = std.hot.box_new<Look>(l)
         let _ = Win.set_long(l.h, 0, look_box)

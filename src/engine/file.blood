@@ -1,5 +1,6 @@
 /// The index file. A file is read as hostile input: every count, offset and row number is checked
-/// before use, and a checksum covers everything. Anything wrong means the index is rebuilt.
+/// before use, and so is every rule the rest of the engine relies on. The checksum only finds damage:
+/// anyone can compute it. Anything wrong means the index is rebuilt.
 ///
 /// Header (64 bytes, little-endian): magic `SFINDEX1`, serial, journal, next USN, rows, name bytes,
 /// order rows, checksum of the rest. Then the columns in declaration order.
@@ -51,7 +52,7 @@ priv fn get_u32s(d: [u8], mut at: u64, n: u64) -> Vec<u32> {
 
 priv fn need(ok: bool, why: str) fails { BadFile } { if !ok { fail BadFile { why: why.clone() } } }
 
-pub fn load(d: [u8]) -> Index fails { BadFile } {
+pub fn load(d: [u8]) -> Index needs { std.tasks.Tasks } fails { BadFile } {
     need(d.len() >= HEAD, "the file is too short")?
     need(d[0..8].eq(MAGIC), "not a SwiftFind index")?
     let word: [u64; 7] = [0; 7]
@@ -88,9 +89,35 @@ pub fn load(d: [u8]) -> Index fails { BadFile } {
         need(flags[i] & F_DEAD == 0, "dead row")?
         need(order[i].to_u64() < n && seen[order[i].to_u64()] == 0, "bad order")?
         seen[order[i].to_u64()] = 1
+        need(parent[i] == NONE || flags[parent[i].to_u64()] & F_DIR != 0, "a file as a parent")?
     }
-    Index {
+    let ix = Index {
         names, off, parent, rec, seq, size, mtime, flags, order,
         base: n, dead: 0, late: Map.new(), late_prev: Map.new(), serial: word[0], journal: word[1], next_usn: word[2],
     }
+    if n == 0 { return ix }
+    let top = ix.root()
+    need(top != NONE && ix.parent[top.to_u64()] == NONE && ix.is_dir(top.to_u64()), "no root folder")?
+    for deep in depths(ix.parent, top) { need(deep != LOOSE, "a file outside the root folder")? }
+    need(names_fit(ix), "bad names")?
+    ix
+}
+
+/// Whether the names are free of zeros, marked right as ASCII or not, and in order. Looks at every name
+/// twice, so it uses all cores.
+priv fn names_fit(ix: Index) -> bool needs { std.tasks.Tasks } {
+    let bad: Vec<u8> = Vec.filled(ix.len() / 16384 + 1, 0u8)
+    std.tasks.par_for_chunks_mut(mut bad.view_of_mut(), 1) { c, mut out =>
+        for i in c * 16384..std.num.min((c + 1) * 16384, ix.len()) {
+            let any: u8 = 0
+            for b in ix.name(i) {
+                any |= b
+                if b == 0 { out[0] = 1 }
+            }
+            if (any >= 128) != (ix.flags[i] & F_WIDE != 0) { out[0] = 1 }
+            if i > 0 && cmp_fold(ix.name(ix.order[i - 1].to_u64()), ix.name(ix.order[i].to_u64())) is .Greater { out[0] = 1 }
+        }
+    }
+    for b in bad { if b != 0 { return false } }
+    true
 }

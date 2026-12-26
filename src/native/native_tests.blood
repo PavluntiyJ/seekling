@@ -115,6 +115,68 @@ priv fn journal_run(top: str, seed: u64) needs { std.sys.Fs, K32, std.tasks.Task
     }
 }
 
+test "new files that take over the record numbers of deleted ones" {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try churn_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn churn_run(top: str) needs { std.sys.Fs, K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    {
+        let .Some(h) = open_journal(label(top)) else { assert false; return }
+        for i in 0..150u64 { std.sys.Fs.write("$top\\old$i.txt", b"x".to_vec())? }
+        let ix = watch_folder(top, h)
+        for round in 0..3u64 {
+            // All in one batch, so that the index sees old and new owners of a number together.
+            for i in 0..150u64 { std.sys.Fs.remove(if round == 0 { "$top\\old$i.txt" } else { "$top\\a${round - 1}\\b\\new$i.txt" })? }
+            std.sys.Fs.make_dir_all("$top\\a$round\\b")?
+            for i in 0..150u64 { std.sys.Fs.write("$top\\a$round\\b\\new$i.txt", b"y".to_vec())? }
+            assert catch_up(mut ix, h)
+            assert listing(ix) == listing(watch_folder(top, h))
+            std.sys.Fs.rename("$top\\a$round\\b", "$top\\moved$round")?
+            std.sys.Fs.rename("$top\\moved$round", "$top\\a$round\\b")?
+        }
+        assert catch_up(mut ix, h)
+        assert listing(ix) == listing(watch_folder(top, h))
+        let _ = K32.close(h)
+    }
+}
+
+test "a lookup that is told to stop does" {
+    provide { std.sys.Host, K32 } {
+        let recs: Vec<engine.ntfs.Usn> = [engine.ntfs.Usn { rec: 100, seq: 1, parent: 5, reason: engine.ntfs.R_DELETE }]
+        assert look(INVALID, recs, std.sync.Atomic.new(0u64)).len() == 1
+        assert look(INVALID, recs, std.sync.Atomic.new(1u64)).len() == 0
+    }
+}
+
+test "dates in a query are local dates" {
+    provide { std.sys.Host, K32 } {
+        // Midsummer and midwinter, which differ where clocks change.
+        for text in ["dm:2025-01-15", "dm:2025-07-15", "dm:today"] {
+            let q = parse("file:", text, 1_766_750_400)?
+            let seen = false
+            for l in q.leaves {
+                if l is .Date { lo, hi } {
+                    seen = true
+                    assert hi - lo == 86_399
+                    let t: [u16; 8] = [0; 8]
+                    let c: [u16; 8] = engine.utc_fields(lo)
+                    assert K32.local_time(0, c, mut t) != 0
+                    // The day starts at midnight on the clock that the Modified column shows.
+                    assert t[4] == 0 && t[5] == 0 && t[6] == 0
+                }
+            }
+            assert seen
+        }
+        let open = parse("", "dm:..2025", 1_766_750_400)?
+        for l in open.leaves { if l is .Date { lo, .. } { assert lo == 1 } }
+    }
+}
+
 test "a journal that was reset or has moved on asks for a rebuild" {
     let j = Journal { id: 7, first: 100, next: 900 }
     assert continues(j, 7, 100) && continues(j, 7, 900)

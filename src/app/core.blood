@@ -3,7 +3,7 @@ namespace app
 
 /// The product name, in one place.
 pub const NAME: str = "SwiftFind"
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 @derive(Copy, Eq, Show)
 pub enum Theme { System, Light, Dark }
@@ -58,7 +58,7 @@ pub fn Settings.parse(text: str) -> Settings {
         } else if key == "skip" {
             for p in val.split(",") {
                 let d = p.trim()
-                if d.len() == 2 && d.byte(1) == ':' { s.skip.push(d.clone()) }
+                if d.len() == 2 && d.byte(1) == ':' && engine.fold(d.byte(0)) >= 'a' && engine.fold(d.byte(0)) <= 'z' { s.skip.push(d.upper()) }
             }
         }
     }
@@ -109,12 +109,6 @@ pub const FILTERS: [(str, str); 8] = [
     ("Programs", "ext:exe;msi;bat;cmd;ps1;lnk;msix;appx"),
 ]
 
-/// The query for a filter button and the typed text.
-pub fn combine(filter: u64, text: str) -> str {
-    let f = FILTERS[filter].1
-    if f.len() == 0 { text.clone() } else if text.trim().len() == 0 { f.clone() } else { "$f <$text>" }
-}
-
 /// `1234567` as `1,234,567`.
 pub fn grouped(n: u64) -> str {
     let d = "$n"
@@ -141,22 +135,6 @@ pub fn size_text(n: u64) -> str {
 /// A number of two digits.
 priv fn two(n: u16) -> str { if n < 10 { "0$n" } else { "$n" } }
 
-/// The fields of a SYSTEMTIME, in UTC: year, month, weekday (left zero), day, hour, minute, second.
-pub fn utc_fields(unix: u32) -> [u16; 8] {
-    let day = unix.to_u64() / 86400
-    let sec = unix.to_u64() % 86400
-    // Days since 1 March of year 0, in 400-year cycles.
-    let z = day + 719_468
-    let era = z / 146_097
-    let doe = z - era * 146_097
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-    let mp = (5 * doy + 2) / 153
-    let m: u64 = if mp < 10 { mp + 3 } else { mp - 9 }
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 }
-    [y.to_u16(), m.to_u16(), 0, (doy - (153 * mp + 2) / 5 + 1).to_u16(), (sec / 3600).to_u16(), (sec / 60 % 60).to_u16(), (sec % 60).to_u16(), 0]
-}
-
 /// `2026-12-26 20:58` from the fields of a SYSTEMTIME.
 pub fn date_text(t: [u16; 8]) -> str { "${t[0]}-${two(t[1])}-${two(t[3])} ${two(t[4])}:${two(t[5])}" }
 
@@ -181,4 +159,12 @@ pub fn split_path(path: str) -> (str, str) {
         }
     }
     ("", path.clone())
+}
+
+/// The path to hand to Windows for a result, or nothing if it isn't a full path on a drive. Anything
+/// else, such as a bare `cmd.exe` or a network path, can't come from an index of a local drive.
+pub fn openable(path: str) -> Option<str> {
+    if path.len() < 2 || path.byte(1) != ':' || engine.fold(path.byte(0)) < 'a' || engine.fold(path.byte(0)) > 'z' { return .None }
+    if path.len() == 2 { return .Some("$path\\") }
+    if path.byte(2) == 92 { .Some(path.clone()) } else { .None }
 }

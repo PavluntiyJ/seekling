@@ -1,4 +1,4 @@
-/// Win32 access: volumes, directory scans, the change journal, the MFT and the helper's pipe.
+/// Win32 access: volumes, directory scans, the change journal and the MFT.
 Package {
     name: "native"
     deps: [Dep { name: "engine" }]

@@ -40,8 +40,8 @@ foreach ($n in $all.Keys) {
     if (-not $old.results.ContainsKey($n)) { continue }
     foreach ($k in $all[$n].Keys) {
         $was = $old.results[$n][$k]
-        # Below 3 ms, noise is larger than any change worth stopping for.
-        if ($null -ne $was -and $all[$n][$k] -gt [Math]::Max($was * $Slack, $was + 3)) { $worse++; "SLOWER at $n rows: $k was $was, now $($all[$n][$k])" }
+        # Below a millisecond, noise is larger than any change worth stopping for.
+        if ($null -ne $was -and $all[$n][$k] -gt [Math]::Max($was * $Slack, $was + 1)) { $worse++; "SLOWER at $n rows: $k was $was, now $($all[$n][$k])" }
     }
 }
 if ($worse) { throw "$worse results are worse than the baseline" }

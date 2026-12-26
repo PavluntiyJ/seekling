@@ -19,6 +19,9 @@ pub shareable extern service K32 {
     fn memory(process: u64, @ptr mut out: [u8], len: u32) -> i32 = "K32GetProcessMemoryInfo"
     fn trim(process: u64, lo: u64, hi: u64) -> i32 = "SetProcessWorkingSetSize"
     fn bias(@ptr mut out: [u8]) -> u32 = "GetTimeZoneInformation"
+    fn utc_time(zone: u64, @ptr local: [u16], @ptr mut out: [u16]) -> i32 = "TzSpecificLocalTimeToSystemTime"
+    fn local_time(zone: u64, @ptr utc: [u16], @ptr mut out: [u16]) -> i32 = "SystemTimeToTzSpecificLocalTime"
+    fn dll_dirs(flags: u32) -> i32 = "SetDefaultDllDirectories"
 }
 
 pub const INVALID: u64 = 0xFFFF_FFFF_FFFF_FFFF
@@ -57,4 +60,32 @@ pub fn utc_offset() -> i64 needs { K32 } {
     let bias = std.bytes.load_u32_le(b, 0).to_i32()
     let extra = if kind == 2 { std.bytes.load_u32_le(b, 168).to_i32() } else { std.bytes.load_u32_le(b, 84).to_i32() }
     -(bias + extra).to_i64() * 60
+}
+
+/// Loads DLLs by name only from System32, not from the program's folder. `scripts/resources.ps1` sets the
+/// same rule for the DLLs that load before this can run.
+pub fn harden() needs { K32 } { let _ = K32.dll_dirs(0x800) }
+
+/// A UTC time from a local one, by the rules that held on that day, as the Modified column does it.
+priv fn to_utc(local: u32, offset: i64) -> u32 needs { K32 } {
+    let t: [u16; 8] = [0; 8]
+    if K32.utc_time(0, engine.utc_fields(local), mut t) == 0 { return std.num.clamp(local.to_i64() - offset, 0, 0xFFFF_FFFF).to_u32() }
+    let days = engine.days_from(t[0].to_i64(), t[1].to_i64(), t[3].to_i64())
+    std.num.clamp(days * 86400 + t[4].to_i64() * 3600 + t[5].to_i64() * 60 + t[6].to_i64(), 0, 0xFFFF_FFFF).to_u32()
+}
+
+/// Reads a query whose dates are local dates. `unix` is the time now.
+pub fn parse(filter: str, text: str, unix: i64) -> engine.Query needs { K32 } fails { engine.BadQuery } {
+    let offset = utc_offset()
+    // Everything is read as if local time were UTC, and then the bounds are converted.
+    let q = engine.parse_both(filter, text, engine.Now { unix: unix + offset, offset: 0 })?
+    for i in 0..q.leaves.len() {
+        let bounds: Option<(u32, u32)> = if q.leaves[i] is .Date { lo, hi } { .Some((lo, hi)) } else { .None }
+        if bounds is .Some((lo, hi)) {
+            let from = if lo <= 1 { lo } else { to_utc(lo, offset) }
+            let to = if hi == 0 || hi == 0xFFFF_FFFF { hi } else { to_utc(hi, offset) }
+            q.leaves[i] = .Date { lo: from, hi: to }
+        }
+    }
+    q
 }

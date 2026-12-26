@@ -13,6 +13,8 @@ pub const M_TRAY_MENU: u32 = 0x8007
 pub const ID_EDIT: u64 = 1
 pub const ID_LIST: u64 = 2
 pub const ID_GEAR: u64 = 3
+pub const ID_LEFT: u64 = 4
+pub const ID_RIGHT: u64 = 5
 pub const ID_PILL: u64 = 10
 
 /// Handles, sizes and colours. Plain values, so every procedure works on its own copy.
@@ -23,12 +25,19 @@ pub struct Look {
     pub list: u64 = 0
     pub header: u64 = 0
     pub gear: u64 = 0
+    /// The two ends of the status bar.
+    pub left: u64 = 0
+    pub right: u64 = 0
     pub pills: [u64; 8] = [0; 8]
     pub widths: [i32; 8] = [0; 8]
     pub data: u64 = 0
     pub dpi: i32 = 96
     pub dark: bool = false
+    /// One of Windows' contrast themes is on, and its colours are in use.
+    pub contrast: bool = false
     pub accent: u32 = 0
+    pub on_accent: u32 = 0
+    pub red: u32 = 0
     pub back: u32 = 0
     pub panel: u32 = 0
     pub field: u32 = 0
@@ -40,6 +49,7 @@ pub struct Look {
     pub font_big: u64 = 0
     pub font_icon: u64 = 0
     pub b_field: u64 = 0
+    pub b_back: u64 = 0
     pub images: u64 = 0
     pub filter: u64 = 0
     pub sort: u64 = 0
@@ -57,6 +67,10 @@ pub linear struct Data {
     pub wires: Wires
     pub found: Found
     pub cell: Cell
+    /// The status bar's texts.
+    pub said: (str, str)
+    /// Enter was pressed before the results for the typed text arrived.
+    pub enter: bool
     /// Icon and type name by extension; folders are under `/`.
     pub kinds: Map<str, (i32, str)>
     pub settings: Settings
@@ -77,6 +91,24 @@ pub fn set_look(l: Look) needs { Win } {
 
 /// Colours for the current theme. COLORREFs are BGR.
 pub fn colors(mut l: Look, theme: Theme) needs { Win } {
+    let hc: [u8; 16] = [0; 16]
+    hc[0] = 16
+    l.contrast = Win.sys_param(0x42, 16, mut hc, 0) != 0 && std.bytes.load_u32_le(hc, 4) & 1 != 0
+    if l.contrast {
+        // Window, its text, and the highlight. Greyed text would mean something is switched off.
+        l.dark = false
+        l.back = Win.sys_color(5)
+        l.panel = l.back
+        l.field = l.back
+        l.text = Win.sys_color(8)
+        l.dim = l.text
+        l.red = l.text
+        l.border = l.text
+        l.accent = Win.sys_color(13)
+        l.on_accent = Win.sys_color(14)
+        l.hover = l.back
+        return
+    }
     l.dark = match theme {
         .Dark => true,
         .Light => false,
@@ -92,6 +124,8 @@ pub fn colors(mut l: Look, theme: Theme) needs { Win } {
     l.hover = c[4]
     l.text = c[5]
     l.dim = c[6]
+    l.red = if l.dark { 0xA4A4FF } else { 0x1C2BC4 }
+    l.on_accent = on_accent(l.accent)
 }
 
 /// Gives the native parts the theme's colours.
@@ -99,6 +133,8 @@ pub fn dress(mut l: Look, theme: Theme) needs { Win } {
     colors(mut l, theme)
     if l.b_field != 0 { let _ = Win.drop_object(l.b_field) }
     l.b_field = Win.brush(l.field)
+    if l.b_back != 0 { let _ = Win.drop_object(l.b_back) }
+    l.b_back = Win.brush(l.back)
     set_look(l)
     let on: u32 = if l.dark { 1 } else { 0 }
     let _ = Win.dwm(l.h, 20, mut on, 4)
@@ -114,7 +150,7 @@ pub fn dress(mut l: Look, theme: Theme) needs { Win } {
     let _ = Win.invalidate(l.list, 0, 1)
     let _ = Win.invalidate(l.edit, 0, 1)
     for p in l.pills { let _ = Win.invalidate(p, 0, 1) }
-    let _ = Win.invalidate(l.gear, 0, 1)
+    for h in [l.gear, l.left, l.right] { let _ = Win.invalidate(h, 0, 1) }
 }
 
 /// Fonts for the current dpi, and the widths that depend on them.
@@ -134,9 +170,10 @@ pub fn fonts(mut l: Look) needs { Win } {
     let _ = Win.select(dc, old)
     let _ = Win.drop_dc(dc)
     let _ = Win.send(l.edit, 0x30, l.font_big, 1)
-    let _ = Win.send(l.list, 0x30, l.font, 1)
+    for h in [l.list, l.left, l.right] { let _ = Win.send(h, 0x30, l.font, 1) }
     // An empty image list for item states is what makes rows taller than their icons.
-    let _ = Win.send(l.list, 0x1003, 2, Win.images(1, px(l, 24), 0, 1, 1).to_i64())
+    let old = Win.send(l.list, 0x1003, 2, Win.images(1, px(l, 24), 0, 1, 1).to_i64())
+    if old != 0 { let _ = Win.drop_images(old.to_u64()) }
     set_look(l)
 }
 
@@ -159,6 +196,10 @@ pub fn layout(l: Look) needs { Win } {
         x += l.widths[i] + px(l, 6)
     }
     let _ = Win.place(l.list, 0, 0, top(l), r.r, std.num.max(r.b - top(l) - foot(l), 0), flags)
+    let pad = px(l, 12)
+    let half = (r.r - pad * 3) * 11 / 20
+    let _ = Win.place(l.left, 0, pad, r.b - foot(l), half, foot(l), flags)
+    let _ = Win.place(l.right, 0, pad * 2 + half, r.b - foot(l), r.r - pad * 3 - half, foot(l), flags)
     let _ = Win.invalidate(l.h, 0, 0)
 }
 
@@ -228,7 +269,6 @@ priv fn paint(l: Look) needs { Win } {
     let r = Rect { l: 0, t: 0, r: 0, b: 0 }
     let _ = Win.client(l.h, mut r)
     let mem = Win.mem_dc(dc)
-    // One bitmap serves both bands, since the list covers everything between them.
     let bmp = Win.bitmap(dc, std.num.max(r.r, 1), top(l))
     let old = Win.select(mem, bmp)
     flat(mem, Rect { l: 0, t: 0, r: r.r, b: top(l) }, l.back)
@@ -238,14 +278,7 @@ priv fn paint(l: Look) needs { Win } {
     if active { flat(mem, Rect { l: f.l + px(l, 3), t: f.b - px(l, 2), r: f.r - px(l, 3), b: f.b }, l.accent) }
     write_text(mem, l.font_icon, l.dim, "\u{E721}", Rect { l: f.l + px(l, 12), t: f.t, r: f.l + px(l, 36), b: f.b }, 0)
     let _ = Win.blit(dc, 0, 0, r.r, top(l), mem, 0, 0, 0xCC0020)
-    let (left, right, bad) = status(l)
-    let bar = Rect { l: 0, t: 0, r: r.r, b: foot(l) }
-    flat(mem, bar, l.back)
-    let pad = px(l, 12)
-    let red: u32 = if l.dark { 0xA4A4FF } else { 0x1C2BC4 }
-    write_text(mem, l.font, if bad { red } else { l.dim }, left, Rect { l: pad, t: 0, r: r.r - pad, b: bar.b }, 0x8000)
-    write_text(mem, l.font, l.dim, right, Rect { l: pad, t: 0, r: r.r - pad, b: bar.b }, 2)
-    let _ = Win.blit(dc, 0, r.b - foot(l), r.r, foot(l), mem, 0, 0, 0xCC0020)
+    flat(dc, Rect { l: 0, t: r.b - foot(l), r: r.r, b: r.b }, l.back)
     let _ = Win.select(mem, old)
     let _ = Win.drop_object(bmp)
     let _ = Win.drop_dc(mem)
@@ -282,7 +315,7 @@ priv fn draw_button(l: Look, lp: i64) needs { Win } {
     } else if id >= ID_PILL && id < ID_PILL + FILTERS.len() {
         let fill = if on { l.accent } else if down { l.hover } else { l.field }
         round(dc, r, (r.b - r.t) / 2, fill, if focus { l.text } else if on { l.accent } else { l.border }, l.back)
-        write_text(dc, l.font, if on { on_accent(l.accent) } else { l.text }, FILTERS[id - ID_PILL].0, r, 1)
+        write_text(dc, l.font, if on { l.on_accent } else { l.text }, FILTERS[id - ID_PILL].0, r, 1)
     }
 }
 
@@ -300,6 +333,7 @@ pub fn ask(l: Look) needs { Win } {
     // Type sorts like name: rows with one extension are a filter away.
     let sort: engine.SortBy = match l.sort { 1 => .Path, 2 => .Size, 4 => .Date, _ => .Name }
     let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        d.enter = false
         let mine = d.stamp.with { s => s.fetch_add(1, .AcqRel) } + 1
         d.mail.with_mutex { mut m => m.ask = .Some(Ask { text: text.clone(), filter: l.filter, sort, desc: l.desc, mine }) }
         let _ = Win.set_event(d.wires.find)
@@ -334,13 +368,19 @@ pub fn focus_item(l: Look, i: i64) needs { Win } {
 /// Takes the search thread's answer. A refresh keeps the selection and scroll position.
 priv fn show_found(l: Look) needs { Win } {
     let picked = selected(l, 500)
+    let all = Win.send(l.list, 0x1032, 0, 0)
+    let focus = Win.send(l.list, 0x100C, std.u64.MAX, 1)
+    let focus_id = std.u64.MAX
+    let focus_at: i64 = -1
+    let open = false
     let plan = std.hot.try_with_box_mut<Data, Option<(u64, bool, Vec<u64>)>>(l.data) { mut d =>
         let f = d.mail.with_mutex { mut m => std.mem.replace(mut m.found, .None) }
         let got: Option<(u64, bool, Vec<u64>)> = .None
         if move f is .Some(f) {
             let again = f.again && f.gen == d.found.gen
             let keep: Vec<u64> = []
-            if again && picked.len() > 0 {
+            if all > 0 { all = if all.to_u64() == d.found.rows.len() { 1 } else { 0 } }
+            if again && all == 0 && (picked.len() > 0 || focus >= 0) {
                 let ids: Set<u64> = Set.new()
                 for i in picked {
                     if i < d.found.rows.len() {
@@ -348,54 +388,92 @@ priv fn show_found(l: Look) needs { Win } {
                         if v < f.bases.len() { let _ = ids.insert(f.bases[v] + r) }
                     }
                 }
+                if focus >= 0 && focus.to_u64() < d.found.rows.len() {
+                    let (v, r) = locate(d.found.bases, d.found.rows[focus.to_u64()])
+                    if v < f.bases.len() { focus_id = f.bases[v] + r }
+                }
+                let left = ids.len() + if focus_id == std.u64.MAX { 0u64 } else { 1u64 }
                 for i in 0..f.rows.len() {
-                    if ids.contains(f.rows[i].to_u64()) {
-                        keep.push(i)
-                        if keep.len() == ids.len() { break }
-                    }
+                    if left == 0 { break }
+                    let id = f.rows[i].to_u64()
+                    if id == focus_id { focus_at = i.to_i64(); left -= 1 }
+                    if ids.contains(id) { keep.push(i); left -= 1 }
                 }
             }
             got = .Some((f.rows.len(), again, move keep))
+            open = d.enter && f.mine == d.stamp.with { s => s.load(.Relaxed) }
+            if open { d.enter = false }
             d.found = move f
             d.cell.id = std.u64.MAX
         }
         got
     }
-    let .Some(p) = plan else { return }
+    // Busy with an outer call: take the answer once that is over.
+    let .Some(p) = plan else { let _ = Win.post(l.h, M_FOUND, 0, 0); return }
     let .Some((n, again, keep)) = p else { return }
     // The control takes at most 100 million rows.
     let _ = Win.send(l.list, 0x102F, std.num.min(n, 100_000_000), if again { 3 } else { 0 })
     select_item(l, -1, 0)
-    if again { for i in keep { select_item(l, i.to_i64(), 2) } } else { let _ = Win.send(l.list, 0x1013, 0, 0) }
+    if again {
+        if all == 1 { select_item(l, -1, 2) }
+        for i in keep { select_item(l, i.to_i64(), 2) }
+        // Where the arrow keys go on from.
+        if focus_at >= 0 { select_item(l, focus_at, if keep.contains(focus_at.to_u64()) { 3 } else { 1 }) }
+    } else { let _ = Win.send(l.list, 0x1013, 0, 0) }
     let _ = Win.invalidate(l.list, 0, 0)
-    repaint_foot(l)
+    tell(l)
+    if open && n > 0 { let _ = Win.post(l.h, M_MENU, 1, 0) }
 }
 
-priv fn repaint_foot(l: Look) needs { Win } {
-    let r = Rect { l: 0, t: 0, r: 0, b: 0 }
-    let _ = Win.client(l.h, mut r)
-    r.t = r.b - foot(l)
-    let _ = Win.invalidate_rect(l.h, r, 0)
+/// Shows the current status, if it is news.
+priv fn tell(l: Look) needs { Win } {
+    let (left, right, _) = status(l)
+    let (a, b) = std.hot.try_with_box_mut<Data, (bool, bool)>(l.data) { mut d =>
+        let news = (d.said.0 != left, d.said.1 != right)
+        d.said = (left.clone(), right.clone())
+        news
+    } ?? (false, false)
+    if a { let _ = Win.set_text(l.left, wide(left)) }
+    if b { let _ = Win.set_text(l.right, wide(right)) }
 }
 
-/// The full path at a list position.
-pub fn path_at(d: Data, i: u64) -> str {
-    if i >= d.found.rows.len() { return "" }
-    let (v, r) = locate(d.found.bases, d.found.rows[i])
-    d.db.with_mutex { mut x => if x.gen == d.found.gen && v < x.vols.len() { x.vols[v].ix.path(r) } else { "" } }
+/// Opens the first result, once it is a result of what is in the search box now.
+pub fn open_when_ready(l: Look) needs { Win } {
+    let ready = std.hot.try_with_box_mut<Data, bool>(l.data) { mut d =>
+        let ready = d.found.mine == d.stamp.with { s => s.load(.Relaxed) }
+        d.enter = !ready
+        ready
+    } ?? false
+    if ready { open_selected(l) }
 }
 
-priv fn fill_cell(mut d: Data, i: u64) needs { Win } {
-    if d.cell.id == i { return }
+/// The full paths at some list positions. Takes the lock once, however many there are.
+pub fn paths_at(d: Data, at: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    d.db.with_mutex { mut x =>
+        if x.gen == d.found.gen {
+            for i in at {
+                if i >= d.found.rows.len() { continue }
+                let (v, r) = locate(d.found.bases, d.found.rows[i])
+                if v < x.vols.len() { out.push(x.vols[v].ix.path(r)) }
+            }
+        }
+    }
+    out
+}
+
+/// Reads one row into `cell`. Returns the kind of file whose icon and type have to be asked for first.
+priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
+    if d.cell.id == i { return .None }
     d.cell = Cell { id: i, name: "", folder: "", size: "", kind: "", date: "", icon: 0 }
-    if i >= d.found.rows.len() { return }
+    if i >= d.found.rows.len() { return .None }
     let (v, r) = locate(d.found.bases, d.found.rows[i])
     let (path, dir, size, mtime) = d.db.with_mutex { mut x =>
         if x.gen != d.found.gen || v >= x.vols.len() { ("", false, 0u64, 0u32) } else {
             (x.vols[v].ix.path(r), x.vols[v].ix.is_dir(r), x.vols[v].ix.size[r], x.vols[v].ix.mtime[r])
         }
     }
-    if path.len() == 0 { return }
+    if path.len() == 0 { return .None }
     let (folder, name) = split_path(path)
     let key = if dir { "/" } else { ext_of(name) }
     d.cell.folder = folder
@@ -403,23 +481,35 @@ priv fn fill_cell(mut d: Data, i: u64) needs { Win } {
     if !dir { d.cell.size = size_text(size) }
     if mtime != 0 {
         let t: [u16; 8] = [0; 8]
-        if Win.local_time(0, utc_fields(mtime), mut t) != 0 { d.cell.date = date_text(t) }
-    }
-    if d.kinds.lookup(key) is .None {
-        // Asks by extension only, so the file itself is never opened.
-        let b: [u8; 696] = [0; 696]
-        let _ = Win.file_info(wide(if dir { "folder" } else { "x.$key" }), if dir { 0x10 } else { 0x80 }, mut b, 696, 0x4411)
-        let u: Vec<u16> = []
-        for k in 0..80u64 {
-            let c = std.bytes.load_u16_le(b, 536 + k * 2)
-            if c == 0 { break }
-            u.push(c)
-        }
-        d.kinds.insert(key.clone(), (i32_at(b, 8), std.utf16.utf16_to_utf8_lossy(u)))
+        if Win.local_time(0, engine.utc_fields(mtime), mut t) != 0 { d.cell.date = date_text(t) }
     }
     if d.kinds.lookup(key) is .Some((icon, kind)) {
         d.cell.icon = icon
         d.cell.kind = kind
+        return .None
+    }
+    d.cell.id = std.u64.MAX
+    .Some(key)
+}
+
+/// Makes `cell` hold a row. Asks Windows about a new kind of file with the box closed, because that can
+/// run other window messages.
+priv fn ready_cell(l: Look, i: u64) needs { Win } {
+    let miss = std.hot.try_with_box_mut<Data, Option<str>>(l.data) { mut d => fill_cell(mut d, i) } ?? .None
+    let .Some(key) = miss else { return }
+    // Asks by extension only, so the file itself is never opened.
+    let dir = key == "/"
+    let b: [u8; 696] = [0; 696]
+    let _ = Win.file_info(wide(if dir { "folder" } else { "x.$key" }), if dir { 0x10 } else { 0x80 }, mut b, 696, 0x4411)
+    let u: Vec<u16> = []
+    for k in 0..80u64 {
+        let c = std.bytes.load_u16_le(b, 536 + k * 2)
+        if c == 0 { break }
+        u.push(c)
+    }
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        d.kinds.insert(key.clone(), (i32_at(b, 8), std.utf16.utf16_to_utf8_lossy(u)))
+        let _ = fill_cell(mut d, i)
     }
 }
 
@@ -432,16 +522,16 @@ priv fn display(l: Look, lp: i64) needs { Win } {
     let col = i32_at(b, 32)
     let to = std.bytes.load_u64_le(b, 48)
     let room = i32_at(b, 56)
+    ready_cell(l, item)
     let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
-        fill_cell(mut d, item)
         if mask & 1 != 0 && to != 0 && room > 1 {
-            let w = match col {
+            let w = if d.cell.id != item { wide("") } else { match col {
                 0 => wide(d.cell.name),
                 1 => wide(d.cell.folder),
                 2 => wide(d.cell.size),
                 3 => wide(d.cell.kind),
                 _ => wide(d.cell.date),
-            }
+            } }
             if w.len() > room.to_u64() {
                 w.truncate(room.to_u64() - 1)
                 w.push(0)
@@ -459,9 +549,9 @@ priv fn display(l: Look, lp: i64) needs { Win } {
 
 /// Draws a row's icon in the space the list keeps for it, centred.
 priv fn draw_icon(l: Look, dc: u64, item: u64) needs { Win } {
-    let icon: i32 = std.hot.try_with_box_mut<Data, i32>(l.data) { mut d =>
-        fill_cell(mut d, item)
-        if d.cell.name.len() > 0 { d.cell.icon } else { -1 }
+    ready_cell(l, item)
+    let icon: i32 = std.hot.try_with_box<Data, i32>(l.data) { d =>
+        if d.cell.id == item && d.cell.name.len() > 0 { d.cell.icon } else { -1 }
     } ?? -1
     if icon < 0 { return }
     // LVM_GETITEMRECT, for the icon's part of the row.
@@ -580,6 +670,11 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
         0x004E => notify(l, lp),
         0x002B => { draw_button(l, lp); 1 }
         0x0111 => { command(l, w); 0 }
+        0x0138 => {
+            let _ = Win.text_color(w, if lp.to_u64() == l.left && status(l).2 { l.red } else { l.dim })
+            let _ = Win.back_color(w, l.back)
+            l.b_back.to_i64()
+        }
         0x0133 => {
             let _ = Win.text_color(w, l.text)
             let _ = Win.back_color(w, l.field)
@@ -598,7 +693,11 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
             let b: [u8; 16] = [0; 16]
             Win.copy_in(mut b, lp, 16)
             let n = l
-            n.dpi = (w & 0xFFFF).to_i32()
+            n.dpi = std.num.max((w & 0xFFFF).to_i32(), 48)
+            for i in 0..5u64 {
+                let was = Win.send(l.list, 0x101D, i, 0)
+                let _ = Win.send(l.list, 0x101E, i, was * n.dpi.to_i64() / l.dpi.to_i64())
+            }
             fonts(mut n)
             let _ = Win.place(h, 0, i32_at(b, 0), i32_at(b, 4), i32_at(b, 8) - i32_at(b, 0), i32_at(b, 12) - i32_at(b, 4), 0x14)
             layout(n)
@@ -621,11 +720,13 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
         }
         0x0002 => {
             remember(l)
+            // An icon left behind would stay until the mouse passes over it.
+            if l.tray { set_tray(l, false) }
             Win.quit(0)
             0
         }
         0x8001 => { show_found(l); 0 }
-        0x8002 => { repaint_foot(l); 0 }
+        0x8002 => { tell(l); 0 }
         0x8005 => {
             let what = lp & 0xFFFF
             if what == 0x202 { bring_up(l) } else if what == 0x205 { let _ = Win.post(h, M_TRAY_MENU, 0, 0) }
@@ -647,11 +748,17 @@ priv fn command(l: Look, w: u64) needs { Win } {
     else if id >= ID_PILL && id < ID_PILL + FILTERS.len() && code == 0 { set_filter(l, id - ID_PILL) }
 }
 
+/// What screen readers say for a filter button. The window draws its own text.
+pub fn pill_name(i: u64, on: bool) -> str { if on { "${FILTERS[i].0}, selected" } else { FILTERS[i].0.clone() } }
+
 pub fn set_filter(l: Look, k: u64) needs { Win } {
     let n = l
     n.filter = k
     set_look(n)
-    for p in l.pills { let _ = Win.invalidate(p, 0, 0) }
+    for i in 0..l.pills.len() {
+        let _ = Win.set_text(l.pills[i], wide(pill_name(i, i == k)))
+        let _ = Win.invalidate(l.pills[i], 0, 0)
+    }
     ask(n)
 }
 

@@ -4,7 +4,7 @@ Finds files and folders by name on Windows 11, as fast as you can type. It is na
 offline, and is written in [Blood](https://github.com/anomalyco/blood). "SwiftFind" is a working name.
 
 - Indexes every local drive. On the development machine a drive with 1.7 million files takes 4 to 8 seconds the first time.
-- Opens with results in about an eighth of a second after that.
+- Opens with results in about a sixth of a second after that.
 - NTFS drives stay current through their change journal, usually within half a second. Other file
   systems (FAT, exFAT, Btrfs) are scanned again every 30 minutes, or when you press F5.
 - Needs no administrator rights, installs no service, and sends nothing anywhere.
@@ -18,8 +18,8 @@ Unpack the release and start `SwiftFind.exe`. For a portable copy that keeps its
 empty file named `portable.txt` in the same folder. To install it for your user, run `install.ps1`;
 `uninstall.ps1` removes it together with its indexes.
 
-It needs 64-bit Windows 11 and a processor with AVX2. `vcruntime140.dll` comes with it; everything else
-is part of Windows.
+It needs 64-bit Windows 11 and a processor with AVX2. Everything else it needs is
+part of Windows.
 
 | Key | Does |
 |---|---|
@@ -59,6 +59,8 @@ scripts\ci.ps1
 | `test.ps1`, `lint.ps1`, `format.ps1` | one kind of check |
 | `benchmark.ps1` | synthetic benchmarks up to 10 million files |
 | `smoke.ps1` | drives the real window and times it |
+| `ui.ps1` | checks names for screen readers, scaling, Enter, selection and DLL loading in the real window |
+| `mutants.ps1` | puts 40 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 

@@ -1,20 +1,20 @@
 # Performance
 
-Measured on 2026-12-26 with SwiftFind 0.1.0 on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
+Measured on 2026-12-26 with SwiftFind 0.1.1 on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
 build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and `scripts\smoke.ps1`.
 
 ## Goals
 
 | Goal | Measured | Met |
 |---|---|---|
-| Warm start under 200 ms | window 39 to 59 ms, results 107 to 122 ms, 3.96 million files | yes |
+| Warm start under 200 ms | window 45 to 66 ms, results 154 to 169 ms, 4.0 million files | yes |
 | Cold start under 500 ms | not measured: emptying the disk cache needs administrator rights | unknown |
-| Typical search under 10 ms per 1M | median 1.4 ms | yes |
-| 95th percentile under 30 ms | 7.9 ms at 1M; 46 ms at 5M; 100 ms at 10M | at 1M only |
+| Typical search under 10 ms per 1M | median 1.8 ms | yes |
+| 95th percentile under 30 ms | 12 ms at 1M; 62 ms at 5M; 133 ms at 10M | at 1M only |
 | Changes visible within 1 s | create 0.1 s, rename 0.4 s, delete 0.4 s (NTFS) | yes, NTFS only |
-| Idle CPU near 0% | 0% hidden; 0 to 8% of one core with a query matching very many files on screen | partly |
-| Under 75 MB per 1M files | app: 68 MB working set, 73 MB private | yes, narrowly |
-| First index under 10 s per 1M | two drives, 3.96 million files, 8.8 to 10.8 s in all, disk cache warm | yes, warm cache |
+| Idle CPU near 0% | 0 to 0.3% of one core at rest; 0.3 to 3.4%, and once 8% in 0.1.0, with a query matching millions of files on screen | yes at rest |
+| Under 75 MB per 1M files | app: 69 MB working set, 75 MB private | yes, narrowly |
+| First index under 10 s per 1M | two drives, 4.0 million files, 9.1 to 10.3 s in all, disk cache warm; the audit of 0.1.0 saw 6.4 to 18.2 s | yes, warm cache |
 
 NTFS changes can take longer to appear while a drive is being indexed for the first time. Drives without a
 journal are only scanned every 30 minutes. An earlier version reached 6 s for one change because a scan of such
@@ -22,22 +22,27 @@ a drive held up the journal; those scans now have their own thread.
 
 ## Synthetic indexes
 
-`sf bench`, made-up names, one run each. Times in ms. Memory is the `sf` process with the index loaded.
+`sf bench`, made-up names, one run each. Save and Load work in memory; the disk is not part of them. Since 0.1.1 one name in 16 has
+letters outside ASCII and there are four more queries, so searches can't be compared with the 0.1.0 numbers. Times in ms. Memory is the `sf` process with the index loaded.
 
 | Files | Build | Save | Load | Search median | Search p95 | Sort by size | Sort by path | Rename 1000 folders | File | Working set | Private |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 100k | 32 | 3.0 | 2.2 | 0.17 | 1.0 | 4.7 | 5.6 | 0.9 | 5 MB | 11 MB | 26 MB |
-| 1M | 478 | 18 | 15 | 1.4 | 7.9 | 56 | 66 | 3.2 | 50 MB | 58 MB | 100 MB |
-| 5M | 3,652 | 94 | 82 | 7.4 | 46 | 327 | 417 | 15 | 252 MB | 259 MB | 400 MB |
-| 10M | 8,728 | 180 | 189 | 15 | 100 | 709 | 902 | 30 | 504 MB | 511 MB | 763 MB |
+| 100k | 25 | 1.8 | 3.2 | 0.19 | 1.5 | 4.7 | 5.8 | 0.9 | 5 MB | 11 MB | 26 MB |
+| 1M | 365 | 19 | 24 | 1.8 | 12 | 57 | 65 | 3.3 | 52 MB | 59 MB | 99 MB |
+| 5M | 2,810 | 92 | 144 | 8.8 | 62 | 331 | 379 | 14 | 259 MB | 266 MB | 400 MB |
+| 10M | 6,812 | 185 | 318 | 18 | 133 | 706 | 859 | 32 | 518 MB | 525 MB | 764 MB |
 
 "Build" is making the index from records in memory, without reading a disk. The slowest query is always `path:`.
-The 95th percentile is over the 16 benchmark queries, so it is close to that one query's time.
+The 95th percentile is over the 20 benchmark queries, two of which are `path:`, so it is close to their time.
+
+Loading takes about 10 ms more per million files than in 0.1.0 (it was 15), because every name and every chain of folders is checked.
 
 ## The real window
 
-`scripts\smoke.ps1`, two drives (NTFS and Btrfs), 3.96 million files: scrolling a page 6 ms including drawing;
-seven quick changes to the query 7 ms; longest wait for the window while indexing 0.7 ms.
+`scripts\smoke.ps1`, two drives (NTFS and Btrfs), 4.0 million files, five runs: scrolling a page 6 to 7 ms including drawing;
+seven quick changes to the query 1 to 4 ms; longest wait for the window while indexing 0.7 to 9.4 ms (14 ms in the audit of 0.1.0).
+
+The script fails if a goal is missed: changes over 1 s, the window over 200 ms, idle CPU over 2%, or memory over 85 MB per million files plus 20.
 
 ## What mattered most
 

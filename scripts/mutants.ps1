@@ -1,0 +1,97 @@
+<#
+.SYNOPSIS
+Puts one bug at a time into a copy of the source and checks that the tests notice.
+.DESCRIPTION
+The copies are under build\mutants; the real source is never changed. Fails if a bug goes unnoticed, or
+if the code a bug goes into has changed so that it no longer fits.
+.PARAMETER Only
+Numbers of the bugs to try, such as '3,7'. All of them by default.
+.PARAMETER Jobs
+How many to run at once.
+#>
+param([string]$Only, [int]$Jobs = 8)
+. "$PSScriptRoot\common.ps1"
+Assert-Toolchain
+$ix = 'src\engine\index.blood'; $file = 'src\engine\file.blood'; $q = 'src\engine\query.blood'
+$s = 'src\engine\search.blood'; $mft = 'src\engine\ntfs.blood'; $vol = 'src\native\volume.blood'
+# File, suite, what the bug is, the code, and what it becomes.
+$all = @(
+    , @($ix, 'engine', 'files can be parents at first', 'if ix.flags[i] & F_DIR != 0 { table[ix.rec[i].to_u64()] = i.to_u32() }', 'table[ix.rec[i].to_u64()] = i.to_u32()')
+    , @($ix, 'engine', 'a reused record keeps the old rows', 'if ix.seq[k.to_u64()] != rows[0].seq || ', 'if ')
+    , @($ix, 'engine', 'new rows are merged unsorted', 'ix.sort_names(mut fresh)', 'let _ = fresh.len()')
+    , @($ix, 'engine', 'compacting loses the journal position', 'out.next_usn = ix.next_usn', 'out.next_usn = 0')
+    , @($file, 'engine', 'a row may be its own parent', ' && parent[i].to_u64() != i), "bad parent"', '), "bad parent"')
+    , @($file, 'engine', 'dead rows are loaded', 'need(flags[i] & F_DEAD == 0,', 'need(true,')
+    , @($file, 'engine', 'unsorted records are loaded', 'need(i == 0 || rec[i - 1] <= rec[i],', 'need(true,')
+    , @($file, 'engine', 'a row may be listed twice', ' && seen[order[i].to_u64()] == 0', '')
+    , @($q, 'engine', 'a kilobyte is 1000 bytes', 'const KB: u64 = 1024', 'const KB: u64 = 1000')
+    , @($q, 'engine', 'size:> includes the size', 'if op == ">" { return (v + 1, std.u64.MAX) }', 'if op == ">" { return (v, std.u64.MAX) }')
+    , @($q, 'engine', 'yesterday is today', 'return ((today - 1) * 86400, today * 86400)', 'return (today * 86400, (today + 1) * 86400)')
+    , @($q, 'engine', 'quoted stars are wildcards', 'if wild && !quoted {', 'if wild {')
+    , @($s, 'engine', 'size: finds folders', '.Size { lo, hi } => !ix.is_dir(i) && ', '.Size { lo, hi } => ')
+    , @($s, 'engine', 'ext: finds folders', '.Ext(list) => !ix.is_dir(i) && if', '.Ext(list) => if')
+    , @($s, 'engine', 'results never refresh', 'if rows.len() > 4096 { return true }', 'return false')
+    , @($mft, 'engine', 'short names are listed', ' && v[65] != 2 {', ' {')
+    , @($mft, 'engine', 'times are an hour off', '(s - 11_644_473_600).to_u32()', '(s - 11_644_473_600 + 3600).to_u32()')
+    , @($vol, 'native', 'links to folders are followed', 'if is_dir && !link {', 'if is_dir {')
+    , @('src\app\core.blood', 'app', 'the tray setting is ignored', '{ s.tray = val == "1" }', '{ s.tray = false }')
+    , @('src\app\work.blood', 'app', 'descending order is ignored', 'if a.desc { out.rows.reverse() }', 'let _ = a.desc')
+    , @($ix, 'engine', 'files can be parents later', 'if ix.is_dir(i.to_u64()) { return .Some(i) }', 'return .Some(i)')
+    , @($ix, 'engine', 'deleted folders leave their files', '    sweep(mut ix, moved, mut hits)', '    let _ = moved.len()')
+    , @($ix, 'engine', 'unreachable rows stay', '    prune(mut ix)', '    let _ = ix.len()')
+    , @($ix, 'engine', 'earlier changes to a record count too', '.Gone(rec) => if last.lookup(rec) == .Some(i.to_u32()) {', '.Gone(rec) => if last.contains(rec) {')
+    , @($file, 'engine', 'loops of folders are loaded', 'need(deep != LOOSE,', 'need(true,')
+    , @($file, 'engine', 'names are not checked', 'need(names_fit(ix),', 'need(true,')
+    , @($file, 'engine', 'files are loaded as parents', 'need(parent[i] == NONE || flags[parent[i].to_u64()] & F_DIR != 0,', 'need(true,')
+    , @($mft, 'engine', 'cluster runs have no limit', ' || lcn.to_u64() > MAX_CLUSTERS || len == 0 || len > MAX_CLUSTERS', ' || len == 0')
+    , @($mft, 'engine', 'files named in extensions are lost', 'm.nameless.insert(rec, Base { seq, flags, size, mtime })', 'let _ = mtime')
+    , @($q, 'engine', '> never ends a pattern', 'word(mut p, false, p.groups > 0)', 'word(mut p, false, false)')
+    , @($q, 'engine', '> always ends a pattern', 'word(mut p, false, p.groups > 0)', 'word(mut p, false, true)')
+    , @($q, 'engine', 'unknown dates are in ranges', '(std.num.max(lo, 1), hi)', '(lo, hi)')
+    , @($q, 'engine', 'names with half a surrogate stay as they are', 't[at] == 0xED', 't[at] == 0xEE')
+    , @($s, 'engine', 'the Kelvin sign is missed', "b == 'i' || b == 'k'", "b == 'i'")
+    , @($s, 'engine', 'the dotted I is missed', "b == 'i' || b == 'k'", "b == 'k'")
+    , @($s, 'engine', 'endings compare only ASCII', 'if ix.flags[i] & F_WIDE != 0 { ends(fold_text(ix.name(i)), tail) } else { ends(ix.name(i), tail) }', 'ends(ix.name(i), tail)')
+    , @($s, 'engine', 'a changed size is not noticed', '.Size { .. } | .Date { .. } => true,', '.Size { .. } | .Date { .. } => want == false,')
+    , @($vol, 'native', 'a lookup never stops', 'if stop.load(.Relaxed) != 0 { break }', 'let _ = stop.load(.Relaxed)')
+    , @('src\native\win32.blood', 'native', 'dates are in UTC', 'if lo <= 1 { lo } else { to_utc(lo, offset) }', 'lo')
+    , @('src\app\core.blood', 'app', 'any path is opened', 'if path.byte(2) == 92 { .Some(path.clone()) } else { .None }', '.Some(path.clone())')
+)
+$dir = Join-Path $Root 'build\mutants'
+# The unchanged code comes first: if its tests fail in a copy, no other result means anything.
+$all += , @($ix, 'engine', 'control', 'namespace engine', 'namespace engine')
+$all += , @($vol, 'native', 'control', 'namespace native', 'namespace native')
+$all += , @('src\app\core.blood', 'app', 'control', 'namespace app', 'namespace app')
+$numbers = @($Only -split '[, ]+' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+$picked = @(1..$all.Count | Where-Object { -not $Only -or $_ -in $numbers -or $_ -gt $all.Count - 3 })
+$results = $picked | ForEach-Object -ThrottleLimit $Jobs -Parallel {
+    $n = $_; $m = ($using:all)[$n - 1]; $to = Join-Path $using:dir $n
+    if (Test-Path $to) { Remove-Item -Recurse -Force $to }
+    New-Item -ItemType Directory -Force $to | Out-Null
+    Copy-Item -Recurse "$using:Root\src" $to
+    Get-ChildItem $using:Root -File -Filter '*.json' | Copy-Item -Destination $to
+    Copy-Item "$using:Root\workspace.blood", "$using:Root\package.lock" $to
+    $path = Join-Path $to $m[0]; $text = [IO.File]::ReadAllText($path)
+    $state = 'no longer fits'; $why = ''
+    if ($text.Contains($m[3])) {
+        [IO.File]::WriteAllText($path, $text.Replace($m[3], $m[4]))
+        Push-Location $to
+        $out = @($null | & blood test $m[1] --all-reaching 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        Pop-Location
+        $why = $out | Where-Object { $_ -match 'assert|trap|fail' -and $_ -notmatch 'failed=0' } | Select-Object -First 1
+        # Code that doesn't build says nothing about the tests.
+        $state = if ($code -eq 0) { 'MISSED' } elseif ($out -match 'definition\(s\) refused|^\[(load|check|access)\]|refused=[1-9]|refused request') { 'does not build' } else { 'caught' }
+        $out | Set-Content "$to\log.txt"
+    }
+    if ($state -eq 'caught' -and $m[2] -ne 'control') { Remove-Item -Recurse -Force $to }
+    [pscustomobject]@{ N = $n; State = $state; Bug = $m[2]; Why = $why }
+}
+$controls = @($results | Where-Object Bug -eq 'control')
+$results = @($results | Where-Object Bug -ne 'control')
+foreach ($c in $controls) { if ($c.State -ne 'MISSED') { throw "the tests fail without a bug too: see build\mutants\$($c.N)\log.txt" } }
+foreach ($r in $results | Sort-Object N) { '{0,3} {1,-15} {2,-46} {3}' -f $r.N, $r.State, $r.Bug, $r.Why }
+$bad = @($results | Where-Object State -ne 'caught')
+if (-not $results) { throw "no such bug: $Only" }
+"$($results.Count - $bad.Count) of $($results.Count) caught"
+if ($bad) { throw "not caught: $(($bad.N | Sort-Object) -join ', ')" }
