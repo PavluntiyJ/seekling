@@ -1,0 +1,373 @@
+/// The query language. `docs/QUERY.md` describes it for users.
+///
+/// or    := and ('|' and)*
+/// and   := unary+
+/// unary := '!' unary | '<' or '>' | term
+namespace engine
+
+pub enum Leaf {
+    /// Every row.
+    All
+    /// The name contains this folded text.
+    Name { text: Vec<u8>, ascii: bool }
+    /// The name is exactly this folded text.
+    Exact { text: Vec<u8> }
+    /// The name ends in this folded ASCII text. A zero byte follows the text, as it does names.
+    Ends { text: Vec<u8> }
+    /// The whole name matches a folded `*` and `?` pattern.
+    Wild { text: Vec<u8> }
+    /// The name matches `Query.regexes[ix]`.
+    Regex { ix: u64 }
+    /// The name ends in one of these folded extensions.
+    Ext { list: Vec<Vec<u8>> }
+    Kind { dir: bool }
+    Size { lo: u64, hi: u64 }
+    Date { lo: u32, hi: u32 }
+    /// The full path contains this folded text.
+    Path { text: Vec<u8> }
+}
+
+@derive(Copy)
+pub enum Node {
+    Leaf { ix: u32 }
+    Not { a: u32 }
+    And { a: u32, b: u32 }
+    Or { a: u32, b: u32 }
+}
+
+pub struct Query {
+    pub leaves: Vec<Leaf>
+    pub nodes: Vec<Node>
+    pub regexes: Vec<regex.Matcher>
+    pub root: u32
+}
+
+/// What is wrong with a query, and the byte where it starts.
+@derive(Eq, Show)
+pub struct BadQuery { pub at: u64, pub why: str }
+
+/// Local time, for `dm:today` and dates.
+@derive(Copy)
+pub struct Now { pub unix: i64, pub offset: i64 }
+
+priv const MAX_NODES: u64 = 256
+priv const MAX_NEST: u64 = 32
+
+priv struct Parser { src: Vec<u8>, at: u64, depth: u64, q: Query, now: Now }
+
+pub fn parse(text: str, now: Now) -> Query fails { BadQuery } {
+    let p = Parser {
+        src: std.bytes.of_str(text), at: 0, depth: 0, now,
+        q: Query { leaves: [], nodes: [], regexes: [], root: 0 },
+    }
+    skip(mut p)
+    if p.at == p.src.len() {
+        p.q.root = leaf(mut p, .All)?
+        return p.q
+    }
+    let root = parse_or(mut p)?
+    if p.at < p.src.len() { fail BadQuery { at: p.at, why: "'>' has no matching '<'" } }
+    p.q.root = root
+    p.q
+}
+
+priv fn skip(mut p: Parser) {
+    while p.at < p.src.len() && (p.src[p.at] == ' ' || p.src[p.at] == '\t') { p.at += 1 }
+}
+
+priv fn peek(p: Parser) -> u8 { if p.at < p.src.len() { p.src[p.at] } else { 0 } }
+
+priv fn node(mut p: Parser, n: Node) -> u32 fails { BadQuery } {
+    if p.q.nodes.len() >= MAX_NODES { fail BadQuery { at: p.at, why: "the query is too long" } }
+    p.q.nodes.push(n)
+    (p.q.nodes.len() - 1).to_u32()
+}
+
+priv fn leaf(mut p: Parser, move l: Leaf) -> u32 fails { BadQuery } {
+    p.q.leaves.push(move l)
+    let ix = (p.q.leaves.len() - 1).to_u32()
+    node(mut p, .Leaf(ix))?
+}
+
+priv fn parse_or(mut p: Parser) -> u32 fails { BadQuery } {
+    let a = parse_and(mut p)?
+    while peek(p) == '|' {
+        p.at += 1
+        let b = parse_and(mut p)?
+        a = node(mut p, .Or { a, b })?
+    }
+    a
+}
+
+priv fn parse_and(mut p: Parser) -> u32 fails { BadQuery } {
+    skip(mut p)
+    let start = p.at
+    let have = false
+    let a: u32 = 0
+    while p.at < p.src.len() && peek(p) != '|' && !(peek(p) == '>') {
+        let b = parse_unary(mut p)?
+        a = if have { node(mut p, .And { a, b })? } else { b }
+        have = true
+        skip(mut p)
+    }
+    if !have { fail BadQuery { at: start, why: "a search term is missing" } }
+    a
+}
+
+priv fn parse_unary(mut p: Parser) -> u32 fails { BadQuery } {
+    if p.depth >= MAX_NEST { fail BadQuery { at: p.at, why: "too many nested groups" } }
+    p.depth += 1
+    let at = p.at
+    let out: u32 = if peek(p) == '!' {
+        p.at += 1
+        skip(mut p)
+        if p.at == p.src.len() || peek(p) == '|' || peek(p) == '>' { fail BadQuery { at, why: "'!' needs a search term" } }
+        let a = parse_unary(mut p)?
+        node(mut p, .Not(a))?
+    } else if peek(p) == '<' {
+        p.at += 1
+        let a = parse_or(mut p)?
+        if peek(p) != '>' { fail BadQuery { at, why: "'<' is never closed" } }
+        p.at += 1
+        a
+    } else {
+        parse_term(mut p)?
+    }
+    p.depth -= 1
+    out
+}
+
+/// Reads a word up to a space, `|` or `>`. Quotes keep all three. `quoted` tells if any were used.
+priv fn word(mut p: Parser, stop_ops: bool) -> (Vec<u8>, bool) fails { BadQuery } {
+    let out: Vec<u8> = []
+    let quoted = false
+    while p.at < p.src.len() {
+        let c = p.src[p.at]
+        if c == '"' {
+            let open = p.at
+            quoted = true
+            p.at += 1
+            while p.at < p.src.len() && p.src[p.at] != '"' {
+                out.push(p.src[p.at])
+                p.at += 1
+            }
+            if p.at == p.src.len() { fail BadQuery { at: open, why: "the quote is never closed" } }
+            p.at += 1
+            continue
+        }
+        if c == ' ' || c == '\t' || (stop_ops && (c == '|' || c == '>')) { break }
+        out.push(c)
+        p.at += 1
+    }
+    (out, quoted)
+}
+
+priv const PREFIXES: [str; 12] = ["regex:", "ext:", "size:", "dm:", "date:", "path:", "file:", "folder:", "exact:", "files:", "folders:", "name:"]
+
+priv fn starts_fold(s: [u8], at: u64, prefix: str) -> bool {
+    if at + prefix.len() > s.len() { return false }
+    for i in 0..prefix.len() { if fold(s[at + i]) != prefix.byte(i) { return false } }
+    true
+}
+
+priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
+    let at = p.at
+    let key = ""
+    for k in PREFIXES { if starts_fold(p.src, p.at, k) { key = k.clone() } }
+    p.at += key.len()
+    if key == "regex:" {
+        let (w, _) = word(mut p, false)?
+        if w.len() == 0 { fail BadQuery { at, why: "regex: needs a pattern" } }
+        let text = std.text.from_utf8(w) catch { _ => fail BadQuery { at, why: "the pattern is not text" } }
+        let m = regex.Matcher.compile("(?i)$text", regex.CompileOptions { budget: .Runtime }) catch {
+            _ => fail BadQuery { at, why: "the regular expression is not valid" }
+        }
+        p.q.regexes.push(move m)
+        let ix = p.q.regexes.len() - 1
+        return leaf(mut p, .Regex(ix))?
+    }
+    if key == "size:" || key == "dm:" || key == "date:" {
+        // A comparison starts with '>', so only stop on it after the first character.
+        let lead: Vec<u8> = []
+        while peek(p) == '>' || peek(p) == '<' || peek(p) == '=' {
+            lead.push(peek(p))
+            p.at += 1
+        }
+        let (w, _) = word(mut p, true)?
+        let text = std.text.from_utf8_lossy(w).trim()
+        let op = std.text.from_utf8_lossy(lead)
+        if text == "" { fail BadQuery { at, why: "$key needs a value" } }
+        return if key == "size:" {
+            let (lo, hi) = size_range(op, text) catch { std.Malformed { .. } => fail BadQuery { at, why: "size: needs a number such as >1gb or 1mb..5mb" } }
+            leaf(mut p, .Size { lo, hi })?
+        } else {
+            let (lo, hi) = date_range(op, text, p.now) catch { std.Malformed { .. } => fail BadQuery { at, why: "dates look like 2026, 2026-12, 2026-12-26, today or yesterday" } }
+            leaf(mut p, .Date { lo, hi })?
+        }
+    }
+    let (w, quoted) = word(mut p, true)?
+    if key == "ext:" {
+        let list: Vec<Vec<u8>> = []
+        let cur: Vec<u8> = []
+        for c in w {
+            if c == ';' {
+                if cur.len() > 0 { list.push(std.mem.take(mut cur)) }
+            } else if c != '.' || cur.len() > 0 { cur.push(c) }
+        }
+        if cur.len() > 0 { list.push(move cur) }
+        if list.len() == 0 { fail BadQuery { at, why: "ext: needs an extension such as ext:png;jpg" } }
+        let folded: Vec<Vec<u8>> = []
+        for e in list { folded.push(fold_text(e)) }
+        return leaf(mut p, .Ext(folded))?
+    }
+    if key == "file:" || key == "folder:" || key == "files:" || key == "folders:" {
+        let k = leaf(mut p, .Kind(key == "folder:" || key == "folders:"))?
+        if w.len() == 0 { return k }
+        let t = leaf(mut p, text_leaf(w, quoted))?
+        return node(mut p, .And { a: k, b: t })?
+    }
+    if key == "path:" {
+        if w.len() == 0 { fail BadQuery { at, why: "path: needs some text" } }
+        return leaf(mut p, .Path(slashes(fold_text(w))))?
+    }
+    if key == "exact:" {
+        if w.len() == 0 { fail BadQuery { at, why: "exact: needs a name" } }
+        return leaf(mut p, .Exact(fold_text(w)))?
+    }
+    if w.len() == 0 {
+        if quoted || key != "" { return leaf(mut p, .All)? }
+        fail BadQuery { at, why: "a search term is missing" }
+    }
+    leaf(mut p, text_leaf(w, quoted))?
+}
+
+priv fn slashes(move t: Vec<u8>) -> Vec<u8> {
+    for i in 0..t.len() { if t[i] == '/' { t[i] = '\\' } }
+    t
+}
+
+priv fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
+    let t = fold_text(w)
+    let wild = false
+    let path = false
+    for c in t {
+        if c == '*' || c == '?' { wild = true }
+        if c == '\\' { path = true }
+    }
+    if path { return .Path(t) }
+    if wild && !quoted {
+        let tail: Vec<u8> = []
+        tail.push_bytes(t.view_of()[1..])
+        for c in tail { if c == 0 || c >= 128 || c == 42 || c == 63 { return .Wild(t) } }
+        if t[0] != 42 || tail.len() == 0 { return .Wild(t) }
+        tail.push(0)
+        return .Ends(tail)
+    }
+    let ascii = !has_wide(t)
+    .Name { text: t, ascii }
+}
+
+/// Lower-cases ASCII and, when there is any, other text by simple case mapping.
+pub fn fold_text(t: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(t.len())
+    if !has_wide(t) || !t.is_valid_utf8() {
+        for b in t { out.push(fold(b)) }
+        return out
+    }
+    std.bytes.of_str(std.text.from_utf8_lossy(t).lower())
+}
+
+priv const KB: u64 = 1024
+
+priv fn parse_size(s: str) -> (u64, u64) fails { std.Malformed } {
+    let t = s.lower()
+    let n = t.len()
+    let end: u64 = 0
+    while end < n && ((t.byte(end) >= '0' && t.byte(end) <= '9') || t.byte(end) == '.') { end += 1 }
+    let unit: view str = t[end..n]
+    let mul: u64 = if unit == "" || unit == "b" { 1 } else if unit == "k" || unit == "kb" { KB } else if unit == "m" || unit == "mb" { KB * KB } else if unit == "g" || unit == "gb" { KB * KB * KB } else if unit == "t" || unit == "tb" { KB * KB * KB * KB } else { fail std.Malformed { at: end } }
+    let v = std.num.parse_f64(t[0..end])?
+    if v * mul.to_f64() > 9.0e18 { fail std.Malformed { at: 0 } }
+    ((v * mul.to_f64()).to_u64(), mul)
+}
+
+/// The inclusive range of sizes a comparison accepts. `size:1mb` means 1 MB up to just under 2 MB.
+pub fn size_range(op: str, text: str) -> (u64, u64) fails { std.Malformed } {
+    let dots = text.find("..") ?? text.len()
+    if dots < text.len() {
+        if op != "" { fail std.Malformed { at: 0 } }
+        let lo = if dots == 0 { 0u64 } else { parse_size(text[0..dots])?.0 }
+        let hi = if dots + 2 == text.len() { std.u64.MAX } else { parse_size(text[dots + 2..text.len()])?.0 }
+        return (lo, hi)
+    }
+    let (v, unit) = parse_size(text)?
+    if op == ">" { return (v + 1, std.u64.MAX) }
+    if op == ">=" { return (v, std.u64.MAX) }
+    if op == "<" { return if v == 0 { (1, 0) } else { (0, v - 1) } }
+    if op == "<=" { return (0, v) }
+    if op == "=" { return (v, v) }
+    if op != "" { fail std.Malformed { at: 0 } }
+    (v, v + unit - 1)
+}
+
+/// Days from 1970-01-01 to a proleptic Gregorian date.
+pub fn days_from(y: i64, m: i64, d: i64) -> i64 {
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let yoe = yy - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+priv fn digits(s: str) -> i64 fails { std.Malformed } {
+    if s.len() == 0 || s.len() > 4 { fail std.Malformed { at: 0 } }
+    let v: i64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { fail std.Malformed { at: i } }
+        v = v * 10 + (c - '0').to_i64()
+    }
+    v
+}
+
+/// First second and first second after a date word, in local time.
+priv fn date_span(text: str, now: Now) -> (i64, i64) fails { std.Malformed } {
+    let t = text.lower()
+    let today = (now.unix + now.offset) / 86400
+    if t == "today" { return (today * 86400, (today + 1) * 86400) }
+    if t == "yesterday" { return ((today - 1) * 86400, today * 86400) }
+    let parts = t.split("-")
+    let y = digits(parts[0])?
+    if parts[0].len() != 4 || y < 1970 || y > 2105 || parts.len() > 3 { fail std.Malformed { at: 0 } }
+    if parts.len() == 1 { return (days_from(y, 1, 1) * 86400, days_from(y + 1, 1, 1) * 86400) }
+    let m = digits(parts[1])?
+    if m < 1 || m > 12 { fail std.Malformed { at: 5 } }
+    let end = if m == 12 { days_from(y + 1, 1, 1) } else { days_from(y, m + 1, 1) }
+    if parts.len() == 2 { return (days_from(y, m, 1) * 86400, end * 86400) }
+    let d = digits(parts[2])?
+    if d < 1 || days_from(y, m, d) >= end { fail std.Malformed { at: 8 } }
+    (days_from(y, m, d) * 86400, (days_from(y, m, d) + 1) * 86400)
+}
+
+priv fn clamp_time(v: i64, now: Now) -> u32 {
+    let u = v - now.offset
+    if u <= 0 { 0 } else if u >= 0xFFFF_FFFF { 0xFFFF_FFFF } else { u.to_u32() }
+}
+
+pub fn date_range(op: str, text: str, now: Now) -> (u32, u32) fails { std.Malformed } {
+    let dots = text.find("..") ?? text.len()
+    if dots < text.len() {
+        if op != "" { fail std.Malformed { at: 0 } }
+        let lo = if dots == 0 { 0u32 } else { clamp_time(date_span(text[0..dots], now)?.0, now) }
+        let hi = if dots + 2 == text.len() { 0xFFFF_FFFFu32 } else { clamp_time(date_span(text[dots + 2..text.len()], now)?.1 - 1, now) }
+        return (lo, hi)
+    }
+    let (from, to) = date_span(text, now)?
+    if op == ">" { return (clamp_time(to, now), 0xFFFF_FFFF) }
+    if op == ">=" { return (clamp_time(from, now), 0xFFFF_FFFF) }
+    if op == "<" { return (1, clamp_time(from - 1, now)) }
+    if op == "<=" { return (1, clamp_time(to - 1, now)) }
+    if op != "" && op != "=" { fail std.Malformed { at: 0 } }
+    (clamp_time(from, now), clamp_time(to - 1, now))
+}

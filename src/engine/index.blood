@@ -1,0 +1,453 @@
+/// A compact, columnar index of one volume.
+///
+/// Entry `i` is row `i` of every column. Names sit in one blob in row order, each followed by a
+/// zero byte, so a substring scan never matches across two names. The first `base` rows are
+/// sorted by file record number, which makes record lookup a binary search with no extra table.
+/// Rows added later live after `base` and are found through `late`.
+namespace engine
+
+pub const NONE: u32 = 0xFFFF_FFFF
+pub const F_DIR: u8 = 1
+pub const F_HIDDEN: u8 = 2
+pub const F_SYSTEM: u8 = 4
+pub const F_REPARSE: u8 = 8
+pub const F_DEAD: u8 = 16
+pub const F_WIDE: u8 = 32
+/// Longest parent chain followed; corrupt or cyclic input stops here.
+pub const MAX_DEPTH: u64 = 512
+
+pub struct Index {
+    pub names: Vec<u8>
+    pub off: Vec<u32>
+    pub parent: Vec<u32>
+    pub rec: Vec<u32>
+    pub seq: Vec<u16>
+    pub size: Vec<u64>
+    pub mtime: Vec<u32>
+    pub flags: Vec<u8>
+    /// Every live row in name order. Rows that died since the last `compact` are still here.
+    pub order: Vec<u32>
+    pub base: u64
+    pub dead: u64
+    pub late: Map<u32, u32>
+    /// An older late row of the same record (hard links), by row.
+    pub late_prev: Map<u32, u32>
+    pub serial: u64
+    pub journal: u64
+    pub next_usn: u64
+}
+
+/// One file name on disk. A hard-linked file has one row per name.
+pub struct Row {
+    pub rec: u32
+    pub seq: u16
+    pub parent: u32
+    pub flags: u8
+    pub size: u64
+    pub mtime: u32
+    pub name: Vec<u8>
+}
+
+pub enum Change {
+    /// The whole file is gone.
+    Gone { rec: u32 }
+    /// Everything known about one file now: a row per name. It replaces what was there.
+    Set { rows: Vec<Row> }
+}
+
+pub fn Index.new() -> Index {
+    Index {
+        names: [], off: [0], parent: [], rec: [], seq: [], size: [], mtime: [], flags: [], order: [],
+        base: 0, dead: 0, late: Map.new(), late_prev: Map.new(), serial: 0, journal: 0, next_usn: 0,
+    }
+}
+
+pub fn Index.len(ix: Index) -> u64 { ix.rec.len() }
+pub fn Index.live(ix: Index) -> u64 { ix.rec.len() - ix.dead }
+pub fn Index.name(ix: Index, i: u64) -> [u8] {
+    ix.names.view_of()[ix.off[i].to_u64()..ix.off[i + 1].to_u64() - 1]
+}
+pub fn Index.is_dir(ix: Index, i: u64) -> bool { ix.flags[i] & F_DIR != 0 }
+pub fn Index.is_dead(ix: Index, i: u64) -> bool { ix.flags[i] & F_DEAD != 0 }
+
+/// Bytes held by the columns.
+pub fn Index.bytes(ix: Index) -> u64 {
+    ix.names.len() + ix.off.len() * 4 + ix.len() * 23 + ix.order.len() * 4
+}
+
+/// Appends the path of row `i` to `out`.
+pub fn Index.path_into(ix: Index, i: u64, mut out: Vec<u8>) {
+    let chain: [u32; 512] = [0; 512]
+    let n: u64 = 0
+    let at = i.to_u32()
+    while at != NONE && n < MAX_DEPTH {
+        chain[n] = at
+        n += 1
+        at = ix.parent[at.to_u64()]
+    }
+    while n > 0 {
+        n -= 1
+        let name = ix.name(chain[n].to_u64())
+        out.push_bytes(name)
+        if n > 0 && (name.len() == 0 || name[name.len() - 1] != '\\') { out.push('\\') }
+    }
+}
+
+pub fn Index.path(ix: Index, i: u64) -> str {
+    let out: Vec<u8> = []
+    ix.path_into(i, mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+/// Whether row `i` hangs from a root. A row whose parent was never seen does not.
+pub fn Index.rooted(ix: Index, i: u64) -> bool {
+    let at = i.to_u32()
+    for _ in 0..MAX_DEPTH {
+        if ix.parent[at.to_u64()] == NONE { return at == ix.root() }
+        at = ix.parent[at.to_u64()]
+    }
+    false
+}
+
+/// The volume's root row, or `NONE` in an empty index.
+pub fn Index.root(ix: Index) -> u32 {
+    match ix.find(ROOT_REC) { .Some(i) => i, .None => NONE }
+}
+
+/// NTFS keeps the root directory in file record 5; other sources use the same number.
+pub const ROOT_REC: u32 = 5
+
+/// First base row of `rec`, or `base` if there is none.
+priv fn lower_bound(ix: Index, rec: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = ix.base
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if ix.rec[mid] < rec { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The live rows of a file record, newest first.
+pub fn Index.rows_of(ix: Index, rec: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = ix.late.lookup(rec)
+    while at is .Some(i) {
+        if !ix.is_dead(i.to_u64()) { out.push(i) }
+        at = ix.late_prev.lookup(i)
+    }
+    let i = lower_bound(ix, rec)
+    while i < ix.base && ix.rec[i] == rec {
+        if !ix.is_dead(i) { out.push(i.to_u32()) }
+        i += 1
+    }
+    out
+}
+
+pub fn Index.find(ix: Index, rec: u32) -> Option<u32> {
+    let rows = ix.rows_of(rec)
+    if rows.len() == 0 { .None } else { .Some(rows[0]) }
+}
+
+@inline
+pub fn fold(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+pub fn cmp_fold(a: [u8], b: [u8]) -> Ordering {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        let x = fold(a[i])
+        let y = fold(b[i])
+        if x != y { return x.cmp(y) }
+    }
+    a.len().cmp(b.len())
+}
+
+/// The first eight folded bytes, so that most comparisons need no name lookup.
+priv fn sort_key(name: [u8]) -> u64 {
+    let k: u64 = 0
+    for i in 0..8u64 {
+        let b: u8 = if i < name.len() { fold(name[i]) } else { 0 }
+        k = (k << 8) | b.to_u64()
+    }
+    k
+}
+
+@derive(Copy)
+priv struct Keyed { key: u64, row: u32 }
+
+/// Sorts `rows` by name; equal names keep row order.
+pub fn Index.sort_names(ix: Index, mut rows: Vec<u32>) {
+    let ks = Vec.with_capacity<Keyed>(rows.len())
+    for r in rows { ks.push(Keyed { key: sort_key(ix.name(r.to_u64())), row: r }) }
+    ks.sort_unstable_by { a, b =>
+        if a.key != b.key { a.key.cmp(b.key) } else {
+            let c = cmp_fold(ix.name(a.row.to_u64()), ix.name(b.row.to_u64()))
+            if c is .Equal { a.row.cmp(b.row) } else { c }
+        }
+    }
+    for i in 0..ks.len() { rows[i] = ks[i].row }
+}
+
+priv fn has_wide(name: [u8]) -> bool {
+    for b in name { if b >= 128 { return true } }
+    false
+}
+
+/// Rows in any order, gathered before an index is built.
+pub struct Builder {
+    pub names: Vec<u8>
+    pub off: Vec<u32>
+    pub parent: Vec<u32>
+    pub rec: Vec<u32>
+    pub seq: Vec<u16>
+    pub size: Vec<u64>
+    pub mtime: Vec<u32>
+    pub flags: Vec<u8>
+}
+
+pub fn Builder.new() -> Builder {
+    Builder { names: [], off: [0], parent: [], rec: [], seq: [], size: [], mtime: [], flags: [] }
+}
+
+pub fn Builder.len(b: Builder) -> u64 { b.rec.len() }
+
+/// Adds a row. Rows that would overflow the 32-bit name offsets are refused.
+pub fn Builder.add(mut b: Builder, rec: u32, seq: u16, parent: u32, flags: u8, size: u64, mtime: u32, name: [u8]) -> bool {
+    if b.names.len() + name.len() + 1 >= 0xFFFF_FFFF || b.rec.len() >= 0xFFFF_FFF0 { return false }
+    b.names.push_bytes(name)
+    b.names.push(0)
+    b.off.push(b.names.len().to_u32())
+    b.parent.push(parent)
+    b.rec.push(rec)
+    b.seq.push(seq)
+    b.size.push(size)
+    b.mtime.push(mtime)
+    b.flags.push(if has_wide(name) { (flags & ~F_DEAD) | F_WIDE } else { flags & ~(F_DEAD | F_WIDE) })
+    true
+}
+
+/// Appends every row of `more`, except those whose record was struck out with `NONE`.
+pub fn Builder.join(mut b: Builder, more: Builder) {
+    for i in 0..more.len() {
+        if more.rec[i] == NONE { continue }
+        let from = more.off[i].to_u64()
+        let to = more.off[i + 1].to_u64() - 1
+        let _ = b.add(more.rec[i], more.seq[i], more.parent[i], more.flags[i], more.size[i], more.mtime[i], more.names.view_of()[from..to])
+    }
+}
+
+/// Sorts the rows by record, resolves parents to rows and computes the name order.
+pub fn Builder.finish(move b: Builder) -> Index {
+    let n = b.rec.len()
+    let sorted = true
+    for i in 1..n { if b.rec[i] < b.rec[i - 1] { sorted = false } }
+    if n == 0 { return Index.new() }
+    let b2 = if sorted { move b } else {
+        let keys = Vec.with_capacity<u64>(n)
+        for i in 0..n { keys.push((b.rec[i].to_u64() << 32) | i) }
+        std.slice.sort_u64(mut keys.view_of_mut())
+        let out = Builder.new()
+        out.names.reserve(b.names.len())
+        out.off.reserve(n)
+        out.parent.reserve(n)
+        out.rec.reserve(n)
+        out.seq.reserve(n)
+        out.size.reserve(n)
+        out.mtime.reserve(n)
+        out.flags.reserve(n)
+        for k in keys {
+            let i = k & 0xFFFF_FFFF
+            let from = b.off[i].to_u64()
+            let to = b.off[i + 1].to_u64()
+            out.names.push_bytes(b.names.view_of()[from..to])
+            out.off.push(out.names.len().to_u32())
+            out.parent.push(b.parent[i])
+            out.rec.push(b.rec[i])
+            out.seq.push(b.seq[i])
+            out.size.push(b.size[i])
+            out.mtime.push(b.mtime[i])
+            out.flags.push(b.flags[i])
+        }
+        out
+    }
+    let Builder { names, off, parent, rec, seq, size, mtime, flags } = move b2
+    let ix = Index {
+        names, off, parent, rec, seq, size, mtime, flags, order: [],
+        base: n, dead: 0, late: Map.new(), late_prev: Map.new(), serial: 0, journal: 0, next_usn: 0,
+    }
+    link_parents(mut ix)
+    let rows = Vec.with_capacity<u32>(n)
+    for i in 0..n { rows.push(i.to_u32()) }
+    ix.sort_names(mut rows)
+    ix.order = move rows
+    ix
+}
+
+/// Turns parent record numbers into row numbers.
+priv fn link_parents(mut ix: Index) {
+    let n = ix.base
+    let top = ix.rec[n - 1].to_u64()
+    // A table is faster, but only when record numbers are dense enough to trust its size.
+    let table: Vec<u32> = if top < n * 16 + 1_048_576 { Vec.filled(top + 1, NONE) } else { [] }
+    if table.len() > 0 {
+        // Directories only: a file can't be a parent.
+        for i in 0..n { if ix.flags[i] & F_DIR != 0 { table[ix.rec[i].to_u64()] = i.to_u32() } }
+    }
+    for i in 0..n {
+        let want = ix.parent[i]
+        let at: u32 = if want == NONE || ix.rec[i] == ROOT_REC { NONE } else if table.len() > 0 {
+            if want.to_u64() < table.len() { table[want.to_u64()] } else { NONE }
+        } else {
+            let k = lower_bound(ix, want)
+            if k < n && ix.rec[k] == want && ix.flags[k] & F_DIR != 0 { k.to_u32() } else { NONE }
+        }
+        ix.parent[i] = if at == i.to_u32() { NONE } else { at }
+    }
+}
+
+priv fn kill(mut ix: Index, i: u32) {
+    if !ix.is_dead(i.to_u64()) {
+        ix.flags[i.to_u64()] |= F_DEAD
+        ix.dead += 1
+    }
+}
+
+priv fn same(a: [u8], b: [u8]) -> bool { a.eq(b) }
+
+/// Applies changes in order. A renamed directory gets a new row and its children are moved to it
+/// in one pass over the parent column, however many directories the batch renames.
+pub fn Index.apply(mut ix: Index, changes: Vec<Change>) {
+    if changes.len() == 0 { return }
+    let first = ix.len()
+    let died = ix.dead
+    let moved: Map<u32, u32> = Map.new()
+    // A file can come before the folder it was moved into, so it waits until that folder is known.
+    let waiting: Vec<u32> = []
+    for i in 0..changes.len() { waiting.push(i.to_u32()) }
+    let last = false
+    while waiting.len() > 0 {
+        let later: Vec<u32> = []
+        for i in waiting {
+            match changes[i.to_u64()] {
+                .Gone(rec) => { for k in ix.rows_of(rec) { kill(mut ix, k) } }
+                .Set(rows) => if last || ready(ix, rows) { set(mut ix, mut moved, rows) } else { later.push(i) }
+            }
+        }
+        if later.len() == waiting.len() { last = true }
+        waiting = move later
+    }
+    if moved.len() > 0 {
+        let hit: Vec<u8> = Vec.filled(ix.len(), 0u8)
+        for k in moved.keys_view() { hit[k.to_u64()] = 1 }
+        for i in 0..ix.len() {
+            let p = ix.parent[i]
+            if p != NONE && hit[p.to_u64()] == 1 { ix.parent[i] = current(moved, p) }
+        }
+    }
+    if ix.len() > first || ix.dead > died { merge_order(mut ix, first) }
+}
+
+priv fn ready(ix: Index, rows: Vec<Row>) -> bool {
+    for r in rows { if r.rec != ROOT_REC && ix.find(r.parent) is .None { return false } }
+    true
+}
+
+priv fn set(mut ix: Index, mut moved: Map<u32, u32>, rows: Vec<Row>) {
+    if rows.len() == 0 { return }
+    if rows.len() == 1 { return put(mut ix, mut moved, rows[0], false) }
+    for i in ix.rows_of(rows[0].rec) {
+        let kept = false
+        for r in rows {
+            let up: u32 = ix.find(r.parent) ?? NONE
+            if ix.seq[i.to_u64()] == r.seq && ix.parent[i.to_u64()] == up && same(ix.name(i.to_u64()), r.name) { kept = true }
+        }
+        if !kept { kill(mut ix, i) }
+    }
+    for r in rows { put(mut ix, mut moved, r, true) }
+}
+
+/// Follows a directory through the renames of this batch.
+priv fn current(moved: Map<u32, u32>, row: u32) -> u32 {
+    let at = row
+    while moved.lookup(at) is .Some(next) { at = next }
+    at
+}
+
+priv fn put(mut ix: Index, mut moved: Map<u32, u32>, row: Row, link: bool) {
+    let up: u32 = if row.rec == ROOT_REC { NONE } else { ix.find(row.parent) ?? NONE }
+    let old = ix.rows_of(row.rec)
+    let wide: u8 = if has_wide(row.name) { F_WIDE } else { 0 }
+    let flags = (row.flags & ~(F_DEAD | F_WIDE)) | wide
+    let replaced = NONE
+    let found = false
+    for i in old {
+        let k = i.to_u64()
+        if ix.seq[k] == row.seq && current(moved, ix.parent[k]) == up && same(ix.name(k), row.name) {
+            ix.size[k] = row.size
+            ix.mtime[k] = row.mtime
+            ix.flags[k] = flags
+            found = true
+        } else if !link || ix.seq[k] != row.seq {
+            kill(mut ix, i)
+            // A reused record is another file: its old children are not the new directory's.
+            if ix.seq[k] == row.seq && flags & F_DIR != 0 { replaced = i }
+        }
+    }
+    if found { return }
+    if ix.names.len() + row.name.len() + 1 >= 0xFFFF_FFFF { return }
+    let at = ix.len().to_u32()
+    ix.names.push_bytes(row.name)
+    ix.names.push(0)
+    ix.off.push(ix.names.len().to_u32())
+    ix.parent.push(up)
+    ix.rec.push(row.rec)
+    ix.seq.push(row.seq)
+    ix.size.push(row.size)
+    ix.mtime.push(row.mtime)
+    ix.flags.push(flags)
+    if ix.late.lookup(row.rec) is .Some(prev) { ix.late_prev.insert(at, prev) }
+    ix.late.insert(row.rec, at)
+    if replaced != NONE { moved.insert(replaced, at) }
+}
+
+/// Merges the rows from `first` on into the name order. Dead rows stay until the next `compact`,
+/// so a small change costs one shift of the column and no pass over the names.
+priv fn merge_order(mut ix: Index, first: u64) {
+    let fresh: Vec<u32> = []
+    for i in first..ix.len() { if !ix.is_dead(i) { fresh.push(i.to_u32()) } }
+    ix.sort_names(mut fresh)
+    let end = ix.order.len()
+    for _ in 0..fresh.len() { ix.order.push(0) }
+    let k = fresh.len()
+    while k > 0 {
+        k -= 1
+        let name = ix.name(fresh[k].to_u64())
+        let lo: u64 = 0
+        let hi = end
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if cmp_fold(ix.name(ix.order[mid].to_u64()), name) is .Greater { hi = mid } else { lo = mid + 1 }
+        }
+        while end > lo {
+            end -= 1
+            ix.order[end + k + 1] = ix.order[end]
+        }
+        ix.order[lo + k] = fresh[k]
+    }
+}
+
+/// Rebuilds without dead rows, so that late rows join the sorted base.
+pub fn Index.compact(ix: Index) -> Index {
+    let b = Builder.new()
+    for i in 0..ix.len() {
+        if ix.is_dead(i) { continue }
+        let p = ix.parent[i]
+        let up = if p == NONE { NONE } else { ix.rec[p.to_u64()] }
+        let _ = b.add(ix.rec[i], ix.seq[i], up, ix.flags[i], ix.size[i], ix.mtime[i], ix.name(i))
+    }
+    let out = b.finish()
+    out.serial = ix.serial
+    out.journal = ix.journal
+    out.next_usn = ix.next_usn
+    out
+}

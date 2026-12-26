@@ -41,16 +41,26 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
                 got = 0
                 let r = K32.ioctl(h, code, req, 48, mut out.view_of_mut(), 65536, mut got, 0)
                 let e4 = K32.last_error()
+                std.sys.Stdio.write_out("read ioctl=$code ok=$r got=$got err=$e4\n")?
+                let v2: u64 = 0
+                let v3: u64 = 0
                 let named: u64 = 0
-                let blank: u64 = 0
+                let shown: u64 = 0
                 let at: u64 = 8
                 while r != 0 && at + 60 <= got {
                     let len = std.bytes.load_u32_le(out, at).to_u64()
                     if len == 0 { break }
-                    if std.bytes.load_u16_le(out, at + 56) > 0 { named += 1 } else { blank += 1 }
+                    let major = std.bytes.load_u16_le(out, at + 4)
+                    if major == 2 { v2 += 1 } else { v3 += 1 }
+                    let nl = std.bytes.load_u16_le(out, at + if major == 2 { 56u64 } else { 72u64 })
+                    if nl > 0 { named += 1 }
+                    if shown < 3 {
+                        shown += 1
+                        std.sys.Stdio.write_out("  v$major len=$len name_bytes=$nl id=${std.bytes.load_u64_le(out, at + 8)} parent=${std.bytes.load_u64_le(out, at + 24)}\n")?
+                    }
                     at += len
                 }
-                std.sys.Stdio.write_out("read ioctl=$code ok=$r got=$got err=$e4 named=$named blank=$blank\n")?
+                std.sys.Stdio.write_out("  v2=$v2 v3=$v3 named=$named\n")?
             }
         }
         let _ = K32.close(h)

@@ -1,0 +1,254 @@
+/// Decoders for what NTFS hands out: change journal records and raw file records. Both are read as
+/// hostile input. A record that doesn't add up is skipped and counted, never trusted.
+namespace engine.ntfs
+
+pub const R_DELETE: u32 = 0x0000_0200
+/// Records below 16 are NTFS's own files, except the root directory.
+priv const FIRST_USER: u32 = 16
+
+/// One journal record. Records read without elevation carry no name, so none is kept.
+@derive(Copy)
+pub struct Usn { pub rec: u32, pub seq: u16, pub parent: u32, pub reason: u32 }
+
+priv fn u16_at(d: [u8], at: u64) -> u64 { std.bytes.load_u16_le(d, at).to_u64() }
+priv fn u32_at(d: [u8], at: u64) -> u64 { std.bytes.load_u32_le(d, at).to_u64() }
+priv fn u64_at(d: [u8], at: u64) -> u64 { std.bytes.load_u64_le(d, at) }
+
+/// Seconds since 1970 from a FILETIME, held to what 32 bits can say.
+pub fn unix_time(ft: u64) -> u32 {
+    let s = ft / 10_000_000
+    if s <= 11_644_473_600 { 0 } else if s - 11_644_473_600 >= 0xFFFF_FFFF { 0xFFFF_FFFF } else { (s - 11_644_473_600).to_u32() }
+}
+
+pub fn flags_of(attrs: u32) -> u8 {
+    let f: u8 = 0
+    if attrs & 0x10 != 0 { f |= engine.F_DIR }
+    if attrs & 0x2 != 0 { f |= engine.F_HIDDEN }
+    if attrs & 0x4 != 0 { f |= engine.F_SYSTEM }
+    if attrs & 0x400 != 0 { f |= engine.F_REPARSE }
+    f
+}
+
+/// Decodes a UTF-16 name to UTF-8. Unpaired surrogates survive as WTF-8. A name holding a zero is
+/// refused, because zero ends names in the index.
+pub fn name_utf8(d: [u8], at: u64, bytes: u64) -> Option<Vec<u8>> {
+    if bytes == 0 || bytes % 2 != 0 || at + bytes > d.len() { return .None }
+    let ascii = true
+    for i in 0..bytes / 2 {
+        let u = std.bytes.load_u16_le(d, at + i * 2)
+        if u == 0 { return .None }
+        if u >= 128 { ascii = false }
+    }
+    let out = Vec.with_capacity<u8>(bytes / 2)
+    if ascii {
+        for i in 0..bytes / 2 { out.push(d[at + i * 2]) }
+    } else {
+        let units = Vec.with_capacity<u16>(bytes / 2)
+        for i in 0..bytes / 2 { units.push(std.bytes.load_u16_le(d, at + i * 2)) }
+        std.utf16.utf16_to_wtf8_into(units, mut out)
+    }
+    .Some(out)
+}
+
+/// Splits one journal buffer, which starts with the next USN. Returns the records and how many
+/// were malformed; a bad length ends the buffer, because nothing after it can be located.
+pub fn usn_records(d: [u8]) -> (Vec<Usn>, u64) {
+    let out: Vec<Usn> = []
+    let bad: u64 = 0
+    let at: u64 = 8
+    while at + 8 <= d.len() {
+        let len = u32_at(d, at)
+        let major = u16_at(d, at + 4)
+        if len < 8 || len % 8 != 0 || len > d.len() - at { return (out, bad + 1) }
+        let r = d[at..at + len]
+        at += len
+        // Version 3 has 128-bit file numbers, so its later fields sit 16 bytes further on.
+        let shift: u64 = if major == 2 { 0 } else if major == 3 { 16 } else {
+            bad += 1
+            continue
+        }
+        if len < 60 + shift { bad += 1; continue }
+        let id = u64_at(r, 8)
+        let up = u64_at(r, 16 + shift / 2)
+        let wide = shift != 0 && (u64_at(r, 16) != 0 || u64_at(r, 32) != 0)
+        let rec = id & 0xFFFF_FFFF_FFFF
+        let parent = up & 0xFFFF_FFFF_FFFF
+        if wide || rec >= 0xFFFF_FFFF || parent >= 0xFFFF_FFFF { bad += 1; continue }
+        out.push(Usn {
+            rec: rec.to_u32(), seq: (id >> 48).to_u16(), parent: parent.to_u32(),
+            reason: std.bytes.load_u32_le(r, 40 + shift),
+        })
+    }
+    (out, bad)
+}
+
+/// A file the journal mentions, with the folder of its latest record.
+@derive(Copy)
+pub struct Touched { pub rec: u32, pub seq: u16, pub parent: u32, pub gone: bool }
+
+/// Reduces records to one line per file. Only its last state matters: the rest is looked up.
+pub fn touched(recs: Vec<Usn>) -> Vec<Touched> {
+    let out: Vec<Touched> = []
+    let at: Map<u32, u64> = Map.new()
+    for r in recs {
+        if r.rec < FIRST_USER || (r.parent < FIRST_USER && r.parent != engine.ROOT_REC) { continue }
+        let t = Touched { rec: r.rec, seq: r.seq, parent: r.parent, gone: r.reason & R_DELETE != 0 }
+        if at.lookup(r.rec) is .Some(i) { out[i] = t } else {
+            at.insert(r.rec, out.len())
+            out.push(t)
+        }
+    }
+    out
+}
+
+/// Collects rows from raw MFT records.
+pub struct Mft {
+    pub rows: engine.Builder
+    /// Names and sizes found in extension records, waiting for their base record.
+    priv late_names: Vec<engine.Row>
+    priv late_size: Map<u32, u64>
+    pub bad: u64
+}
+
+pub fn Mft.new() -> Mft { Mft { rows: engine.Builder.new(), late_names: [], late_size: Map.new(), bad: 0 } }
+
+/// Undoes the sector check NTFS writes over the last two bytes of each 512-byte sector.
+priv fn unfix(mut r: [u8]) -> bool {
+    let at = u16_at(r, 4)
+    let n = u16_at(r, 6)
+    if n < 2 || (n - 1) * 512 != r.len() || at < 42 || at + n * 2 > 510 { return false }
+    for i in 1..n {
+        let end = i * 512 - 2
+        if r[end] != r[at] || r[end + 1] != r[at + 1] { return false }
+        r[end] = r[at + i * 2]
+        r[end + 1] = r[at + i * 2 + 1]
+    }
+    true
+}
+
+/// Reads one file record. `label` names the root directory.
+pub fn Mft.add(mut m: Mft, rec: u32, mut r: [u8], label: str) {
+    if r.len() < 512 || u32_at(r, 0) != 0x454C_4946 { return }
+    if u16_at(r, 22) & 1 == 0 { return }
+    if !unfix(mut r) {
+        m.bad += 1
+        return
+    }
+    let base = u64_at(r, 32) & 0xFFFF_FFFF_FFFF
+    let owner: u32 = if base == 0 { rec } else if base >= 0xFFFF_FFFF { return } else { base.to_u32() }
+    if owner < FIRST_USER && owner != engine.ROOT_REC { return }
+    let seq = std.bytes.load_u16_le(r, 16)
+    let dir = u16_at(r, 22) & 2 != 0
+    let used = u32_at(r, 24)
+    let at = u16_at(r, 20)
+    if used > r.len() || at < 42 { m.bad += 1; return }
+    let attrs: u32 = 0
+    let mtime: u32 = 0
+    let size: u64 = 0
+    let sized = false
+    let names: Vec<(u32, Vec<u8>)> = []
+    while at + 8 <= used {
+        let kind = u32_at(r, at)
+        if kind == 0xFFFF_FFFF { break }
+        let len = u32_at(r, at + 4)
+        if len < 24 || len % 8 != 0 || len > used - at { m.bad += 1; break }
+        let a = r[at..at + len]
+        at += len
+        if a[8] == 0 {
+            let vlen = u32_at(a, 16)
+            let voff = u16_at(a, 20)
+            if voff + vlen > len { m.bad += 1; continue }
+            let v = a[voff..voff + vlen]
+            if kind == 0x10 && vlen >= 36 {
+                mtime = unix_time(u64_at(v, 8))
+                attrs = std.bytes.load_u32_le(v, 32)
+            } else if kind == 0x30 && vlen >= 68 && v[65] != 2 {
+                let up = u64_at(v, 0) & 0xFFFF_FFFF_FFFF
+                if up < 0xFFFF_FFFF && name_utf8(v, 66, v[64].to_u64() * 2) is .Some(name) { names.push((up.to_u32(), name.clone())) } else { m.bad += 1 }
+            } else if kind == 0x80 && a[9] == 0 {
+                size = vlen
+                sized = true
+            }
+        } else if kind == 0x80 && a[9] == 0 && len >= 64 && u64_at(a, 16) == 0 {
+            size = u64_at(a, 48)
+            sized = true
+        }
+    }
+    let flags = (flags_of(attrs) & ~engine.F_DIR) | if dir { engine.F_DIR } else { 0u8 }
+    if owner == engine.ROOT_REC {
+        if base == 0 { let _ = m.rows.add(rec, seq, rec, flags | engine.F_DIR, 0, mtime, std.bytes.of_str(label)) }
+        return
+    }
+    if base != 0 && sized { m.late_size.insert(owner, size) }
+    for (up, name) in names {
+        if up < FIRST_USER && up != engine.ROOT_REC { continue }
+        if base == 0 {
+            let _ = m.rows.add(rec, seq, up, flags, size, mtime, name)
+        } else {
+            m.late_names.push(engine.Row { rec: owner, seq: 0, parent: up, flags: 0, size: 0, mtime: 0, name: name.clone() })
+        }
+    }
+}
+
+/// Fills in what extension records said and returns every row. `heads` maps a base record that has
+/// no name of its own to nothing: such a file is dropped, as it can't be opened by name either.
+pub fn Mft.finish(move m: Mft) -> engine.Builder {
+    let Mft { rows, late_names, late_size, .. } = move m
+    if late_names.len() == 0 && late_size.len() == 0 { return rows }
+    let want: Map<u32, u64> = Map.new()
+    for r in late_names { want.insert(r.rec, std.u64.MAX) }
+    for i in 0..rows.len() {
+        if rows.size[i] == 0 && late_size.lookup(rows.rec[i]) is .Some(s) { rows.size[i] = s }
+        if want.contains(rows.rec[i]) { want.insert(rows.rec[i], i) }
+    }
+    for r in late_names {
+        let i = want.lookup(r.rec) ?? std.u64.MAX
+        if i == std.u64.MAX { continue }
+        let _ = rows.add(r.rec, rows.seq[i], r.parent, rows.flags[i], rows.size[i], rows.mtime[i], r.name)
+    }
+    rows
+}
+
+/// Decodes the cluster runs of a non-resident attribute into (first cluster, clusters) pairs.
+pub fn runs(d: [u8]) -> Option<Vec<(u64, u64)>> {
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    let lcn: i64 = 0
+    while at < d.len() && d[at] != 0 {
+        let nl = (d[at] & 15).to_u64()
+        let no = (d[at] >> 4).to_u64()
+        at += 1
+        if nl == 0 || nl > 6 || no == 0 || no > 7 || at + nl + no > d.len() { return .None }
+        let len: u64 = 0
+        for i in 0..nl { len |= d[at + i].to_u64() << (i * 8) }
+        at += nl
+        let off: u64 = 0
+        for i in 0..no { off |= d[at + i].to_u64() << (i * 8) }
+        at += no
+        let sh = 64 - no * 8
+        lcn += (off << sh).to_i64() >> sh.to_i64()
+        if lcn < 0 || len == 0 { return .None }
+        out.push((lcn.to_u64(), len))
+    }
+    .Some(out)
+}
+
+/// Finds the cluster runs of the MFT in its own first record.
+pub fn mft_runs(mut r: [u8]) -> Option<Vec<(u64, u64)>> {
+    if r.len() < 512 || u32_at(r, 0) != 0x454C_4946 || !unfix(mut r) { return .None }
+    let used = u32_at(r, 24)
+    let at = u16_at(r, 20)
+    if used > r.len() { return .None }
+    while at + 8 <= used {
+        let kind = u32_at(r, at)
+        let len = u32_at(r, at + 4)
+        if kind == 0xFFFF_FFFF || len < 24 || len > used - at { return .None }
+        if kind == 0x80 && r[at + 8] != 0 && r[at + 9] == 0 {
+            let from = u16_at(r, at + 32)
+            if from < 64 || from >= len { return .None }
+            return runs(r[at + from..at + len])
+        }
+        at += len
+    }
+    .None
+}

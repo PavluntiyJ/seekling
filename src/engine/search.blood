@@ -1,0 +1,326 @@
+/// Runs a query over an index. Rows are tested in chunks on all cores; each chunk fills one run of
+/// a bit set, so there is no shared state and no allocation per match.
+namespace engine
+
+/// 64-bit words per chunk: 16,384 rows.
+pub const CHUNK: u64 = 256
+
+@derive(Copy)
+pub enum SortBy { Name, Path, Size, Date }
+
+/// Whether folded `text` contains folded `needle`.
+priv fn has(hay: [u8], needle: [u8]) -> bool {
+    let n = needle.len()
+    if n > hay.len() { return false }
+    for i in 0..hay.len() - n + 1 { if fold_eq(hay, i, needle) { return true } }
+    false
+}
+
+@inline
+priv fn fold_eq(hay: [u8], at: u64, needle: [u8]) -> bool {
+    for k in 0..needle.len() { if fold(hay[at + k]) != needle[k] { return false } }
+    true
+}
+
+/// `*` matches any run and `?` one character. Linear in practice: only the last star backtracks.
+pub fn wild(name: [u8], pat: [u8]) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    let star = std.u64.MAX
+    let mark: u64 = 0
+    while i < name.len() {
+        if j < pat.len() && pat[j] == '*' {
+            star = j
+            mark = i
+            j += 1
+        } else if j < pat.len() && (pat[j] == '?' || fold(name[i]) == pat[j]) {
+            i += if pat[j] == '?' { char_len(name, i) } else { 1 }
+            j += 1
+        } else if star != std.u64.MAX {
+            j = star + 1
+            mark += 1
+            i = mark
+        } else { return false }
+    }
+    while j < pat.len() && pat[j] == '*' { j += 1 }
+    j == pat.len()
+}
+
+priv fn char_len(s: [u8], at: u64) -> u64 {
+    let n: u64 = 1
+    while at + n < s.len() && s[at + n] & 0xC0 == 0x80 { n += 1 }
+    n
+}
+
+priv fn ext_hit(name: [u8], list: Vec<Vec<u8>>) -> bool {
+    for e in list {
+        let n = e.len()
+        if name.len() > n && name[name.len() - n - 1] == '.' && fold_eq(name, name.len() - n, e) { return true }
+    }
+    false
+}
+
+/// The folder path, with its closing separator, contains the text.
+priv const UP_HAS: u8 = 1
+/// The folder path ends in the part of the text before its last separator.
+priv const UP_ENDS: u8 = 2
+
+/// The place of the last separator, or the length if there is none.
+priv fn last_slash(t: [u8]) -> u64 {
+    let i = t.len()
+    while i > 0 {
+        i -= 1
+        if t[i] == 92 { return i }
+    }
+    t.len()
+}
+
+priv fn starts(name: [u8], text: [u8]) -> bool { name.len() >= text.len() && fold_eq(name, 0, text) }
+
+/// Tests every folder once per `path:` term, so that rows only look at their folder's answer.
+priv fn folders(ix: Index, text: [u8]) -> Vec<u8> needs { std.tasks.Tasks } {
+    let out: Vec<u8> = Vec.filled(ix.len(), 0u8)
+    let cut = last_slash(text)
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 16384) { c, mut part =>
+        let buf: Vec<u8> = []
+        for k in 0..part.len() {
+            let i = c * 16384 + k
+            if ix.flags[i] & (F_DIR | F_DEAD) != F_DIR { continue }
+            buf.clear()
+            ix.path_into(i, mut buf)
+            buf.push(92)
+            if has_wide(buf) { buf = fold_text(buf) }
+            let bits: u8 = if has(buf, text) { UP_HAS } else { 0 }
+            if cut < text.len() && buf.len() - 1 >= cut && fold_eq(buf, buf.len() - 1 - cut, text[0..cut]) { bits |= UP_ENDS }
+            part[k] = bits
+        }
+    }
+    out
+}
+
+priv fn ends(name: [u8], text: [u8]) -> bool { name.len() >= text.len() && fold_eq(name, name.len() - text.len(), text) }
+
+/// Whether one row passes one leaf. Name leaves over many rows use `scan` instead.
+priv fn test_row(ix: Index, q: Query, l: Leaf, i: u64, ups: Vec<u8>) -> bool {
+    match l {
+        .All => true,
+        .Kind(dir) => ix.is_dir(i) == dir,
+        .Size { lo, hi } => !ix.is_dir(i) && ix.size[i] >= lo && ix.size[i] <= hi,
+        .Date { lo, hi } => ix.mtime[i] >= lo && ix.mtime[i] <= hi,
+        .Ext(list) => !ix.is_dir(i) && if ix.flags[i] & F_WIDE != 0 { ext_hit(fold_text(ix.name(i)), list) } else { ext_hit(ix.name(i), list) },
+        .Name { text, .. } => if ix.flags[i] & F_WIDE != 0 { has(fold_text(ix.name(i)), text) } else { has(ix.name(i), text) },
+        .Exact(text) => if ix.flags[i] & F_WIDE != 0 { fold_text(ix.name(i)).view_of().eq(text) } else { ix.name(i).len() == text.len() && fold_eq(ix.name(i), 0, text) },
+        .Ends(text) => ends(ix.name(i), text.view_of()[0..text.len() - 1]),
+        .Wild(text) => if ix.flags[i] & F_WIDE != 0 { wild(fold_text(ix.name(i)), text) } else { wild(ix.name(i), text) },
+        .Regex(k) => q.regexes[k].is_match_bytes_at(ix.name(i), 0),
+        .Path(text) => {
+            let p = ix.parent[i]
+            let up: u8 = if p == NONE { 0 } else { ups[p.to_u64()] }
+            if up & UP_HAS != 0 { return true }
+            let cut = last_slash(text)
+            let wide = ix.flags[i] & F_WIDE != 0
+            if cut == text.len() { return if wide { has(fold_text(ix.name(i)), text) } else { has(ix.name(i), text) } }
+            // The text holds a separator, so it must end inside this name, right after its folder.
+            up & UP_ENDS != 0 && if wide { starts(fold_text(ix.name(i)), text.view_of()[cut + 1..]) } else { starts(ix.name(i), text.view_of()[cut + 1..]) }
+        }
+    }
+}
+
+/// Marks the rows in `from..to` whose name contains an ASCII `needle`, 32 bytes at a time. Only
+/// places where both the first and the last byte fit are compared in full.
+priv fn scan(ix: Index, needle: [u8], from: u64, to: u64, mut out: [u64]) {
+    let hay = ix.names.view_of()
+    let n = needle.len()
+    let first = needle[0]
+    let last = needle[n - 1]
+    let up_first: u8 = if first >= 'a' && first <= 'z' { first - 32 } else { first }
+    let up_last: u8 = if last >= 'a' && last <= 'z' { last - 32 } else { last }
+    let end = ix.off[to].to_u64()
+    let at = ix.off[from].to_u64()
+    let row = from
+    let fa = std.simd.u8x32.splat(first)
+    let fb = std.simd.u8x32.splat(up_first)
+    let la = std.simd.u8x32.splat(last)
+    let lb = std.simd.u8x32.splat(up_last)
+    while at + n <= end {
+        let bits: u32 = 0
+        if at + n + 31 <= hay.len() {
+            let a = std.simd.u8x32.load_slice(hay, at)
+            let b = std.simd.u8x32.load_slice(hay, at + n - 1)
+            bits = (((a == fa) | (a == fb)) & ((b == la) | (b == lb))).bitmask()
+        } else {
+            for k in 0..32u64 { if at + k + n <= end && fold(hay[at + k]) == first { bits |= 1u32 << k.to_u32() } }
+        }
+        while bits != 0 {
+            let p = at + bits.trailing_zeros().to_u64()
+            bits &= bits - 1
+            if p + n > end { break }
+            if !fold_eq(hay, p, needle) { continue }
+            while ix.off[row + 1].to_u64() <= p { row += 1 }
+            let k = row - from
+            out[k >> 6] |= 1u64 << (k & 63)
+        }
+        at += 32
+    }
+}
+
+priv fn empty(w: [u64]) -> bool {
+    let any: u64 = 0
+    for x in w { any |= x }
+    any == 0
+}
+
+/// Clears from `keep` every row of the chunk that fails node `at`.
+priv fn eval(ix: Index, q: Query, at: u32, from: u64, to: u64, mut keep: [u64], ups: Vec<Vec<u8>>) {
+    if empty(keep) { return }
+    match q.nodes[at.to_u64()] {
+        .And { a, b } => {
+            eval(ix, q, a, from, to, mut keep, ups)
+            eval(ix, q, b, from, to, mut keep, ups)
+        }
+        .Or { a, b } => {
+            let left: [u64; 256] = [0; 256]
+            for i in 0..keep.len() { left[i] = keep[i] }
+            eval(ix, q, a, from, to, mut left, ups)
+            for i in 0..keep.len() { keep[i] &= ~left[i] }
+            eval(ix, q, b, from, to, mut keep, ups)
+            for i in 0..keep.len() { keep[i] |= left[i] }
+        }
+        .Not(a) => {
+            let hit: [u64; 256] = [0; 256]
+            for i in 0..keep.len() { hit[i] = keep[i] }
+            eval(ix, q, a, from, to, mut hit, ups)
+            for i in 0..keep.len() { keep[i] &= ~hit[i] }
+        }
+        .Leaf(k) => {
+            let few: u64 = 0
+            for w in keep { few += w.popcount() }
+            if few > 512 {
+                let hit: [u64; 256] = [0; 256]
+                let done = match q.leaves[k.to_u64()] {
+                    .Name { text, ascii } => if ascii { scan(ix, text, from, to, mut hit); true } else { false },
+                    .Ends(text) => { scan(ix, text, from, to, mut hit); true }
+                    _ => false,
+                }
+                if done {
+                    for i in 0..keep.len() { keep[i] &= hit[i] }
+                    return
+                }
+            }
+            for w in 0..keep.len() {
+                let bits = keep[w]
+                while bits != 0 {
+                    let low = bits & (0u64.wrapping_sub(bits))
+                    let i = from + w * 64 + bits.trailing_zeros()
+                    if !test_row(ix, q, q.leaves[k.to_u64()], i, ups[k.to_u64()]) { keep[w] &= ~low }
+                    bits &= ~low
+                }
+            }
+        }
+    }
+}
+
+/// The matching rows as a bit set, or an empty one if `stamp` moved on from `mine`.
+pub fn find_bits(ix: Index, q: Query, stamp: std.sync.Atomic<u64>, mine: u64) -> Vec<u64> needs { std.tasks.Tasks } {
+    let n = ix.len()
+    let out: Vec<u64> = Vec.filled((n + 63) / 64, 0u64)
+    let ups: Vec<Vec<u8>> = []
+    for l in q.leaves { ups.push(match l { .Path(text) => folders(ix, text), _ => [] }) }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), CHUNK) { c, mut words =>
+        if stamp.load(.Relaxed) == mine {
+            let from = c * CHUNK * 64
+            let to = std.num.min(from + words.len() * 64, n)
+            for i in from..to {
+                if ix.flags[i] & F_DEAD == 0 { words[(i - from) >> 6] |= 1u64 << (i & 63) }
+            }
+            eval(ix, q, q.root, from, to, mut words, ups)
+        }
+    }
+    if stamp.load(.Relaxed) != mine { return [] }
+    out
+}
+
+pub fn count_bits(bits: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for w in bits { n += w.popcount() }
+    n
+}
+
+/// Lists marked rows in the order of `order`, which holds at least every live row.
+pub fn pick(bits: Vec<u64>, order: Vec<u32>, count: u64) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(count)
+    for r in order {
+        let i = r.to_u64()
+        if (bits[i >> 6] >> (i & 63)) & 1 == 1 { out.push(r) }
+    }
+    out
+}
+
+/// All rows sorted by a column; ties and directories' equal sizes fall back to name order.
+pub fn order_by(ix: Index, by: SortBy) -> Vec<u32> {
+    let n = ix.order.len()
+    match by {
+        .Name => ix.order.clone(),
+        .Size => by_key(ix, { r => if ix.is_dir(r) { 0u64 } else { ix.size[r] } }),
+        .Date => by_key(ix, { r => ix.mtime[r].to_u64() }),
+        .Path => {
+            // Rank directories by walking the tree in name order, then sort rows by their parent's rank.
+            let kids: Vec<u32> = Vec.filled(ix.len() + 1, 0u32)
+            let tops: Vec<u32> = []
+            let dirs: Vec<u32> = []
+            for r in ix.order {
+                if !ix.is_dir(r.to_u64()) { continue }
+                dirs.push(r)
+                let p = ix.parent[r.to_u64()]
+                if p == NONE { tops.push(r) } else { kids[p.to_u64()] += 1 }
+            }
+            let start: Vec<u32> = Vec.filled(ix.len() + 1, 0u32)
+            let sum: u32 = 0
+            for i in 0..ix.len() {
+                start[i] = sum
+                sum += kids[i]
+                kids[i] = start[i]
+            }
+            let list: Vec<u32> = Vec.filled(dirs.len() + 1, 0u32)
+            for d in dirs {
+                let p = ix.parent[d.to_u64()]
+                if p != NONE {
+                    list[kids[p.to_u64()].to_u64()] = d
+                    kids[p.to_u64()] += 1
+                }
+            }
+            let rank: Vec<u32> = Vec.filled(ix.len(), 0u32)
+            let next: u32 = 1
+            let stack: Vec<u32> = []
+            for i in 0..tops.len() { stack.push(tops[tops.len() - 1 - i]) }
+            while stack.len() > 0 {
+                let d = stack[stack.len() - 1].to_u64()
+                stack.truncate(stack.len() - 1)
+                rank[d] = next
+                next += 1
+                let k = kids[d]
+                while k > start[d] {
+                    k -= 1
+                    stack.push(list[k.to_u64()])
+                }
+            }
+            let _ = n
+            by_key(ix, { r => if ix.parent[r] == NONE { 0u64 } else { rank[ix.parent[r].to_u64()].to_u64() } })
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Ranked { key: u64, pos: u32, row: u32 }
+
+priv fn by_key(ix: Index, key: u64 -> u64) -> Vec<u32> {
+    let ks = Vec.with_capacity<Ranked>(ix.order.len())
+    for i in 0..ix.order.len() {
+        let r = ix.order[i]
+        ks.push(Ranked { key: key(r.to_u64()), pos: i.to_u32(), row: r })
+    }
+    ks.sort_unstable_by { a, b => if a.key != b.key { a.key.cmp(b.key) } else { a.pos.cmp(b.pos) } }
+    let out = Vec.with_capacity<u32>(ks.len())
+    for k in ks { out.push(k.row) }
+    out
+}

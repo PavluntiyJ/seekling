@@ -1,0 +1,112 @@
+namespace cli
+
+priv const HELP: str = """
+    sf: search file names
+
+      sf volumes                      list local volumes
+      sf index C: [FILE]              index a volume and save it (default: sf.sfidx)
+      sf search FILE QUERY...         search a saved index
+      sf sync FILE                    bring a saved index up to date and save it
+      sf watch FILE [SECONDS]         print the live count as files change
+      sf bench ROWS                   time a made-up index of this many rows
+
+    """
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(s)? }
+
+pub fn ms(from: u64) -> str {
+    let t = (std.perf.now_ns() - from) / 10_000
+    "${t / 100}.${(t % 100) / 10}${t % 10} ms"
+}
+
+priv fn now() -> engine.Now needs { std.sys.Clock, native.K32 } {
+    engine.Now { unix: std.sys.Clock.wall().ns / 1_000_000_000, offset: native.utc_offset() }
+}
+
+priv fn open(path: str) -> engine.Index needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, engine.BadFile } {
+    let t = std.perf.now_ns()
+    let ix = engine.load(std.sys.Fs.read(path)?)?
+    say("${ix.live()} files loaded in ${ms(t)}\n")?
+    ix
+}
+
+priv fn label_of(ix: engine.Index) -> str { std.text.from_utf8_lossy(ix.name(ix.root().to_u64())) }
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, native.K32, std.tasks.Tasks } fails { std.sys.IoError, engine.BadFile, engine.BadQuery } {
+    let verb = if args.len() > 0 { args[0].clone() } else { "" }
+    if verb == "volumes" {
+        for v in native.volumes() { say("${v.label} ${v.fs} serial=${v.serial}\n")? }
+    } else if verb == "index" && args.len() >= 2 {
+        let .Some(v) = native.volume(args[1]) else {
+            say("${args[1]} is not a local volume\n")?
+            return 1
+        }
+        let t = std.perf.now_ns()
+        let how = "the MFT"
+        let denied: u64 = 0
+        let ix = match move native.build_from_mft(v) {
+            .Ok(ix) => ix,
+            .Err(_) => {
+                how = "a folder scan"
+                let (ix, n) = native.build(v)
+                denied = n
+                ix
+            }
+        }
+        say("${ix.live()} files indexed from $how in ${ms(t)}; $denied folders refused\n")?
+        let t2 = std.perf.now_ns()
+        let file = engine.save(ix)
+        std.sys.Fs.write_atomic(if args.len() > 2 { args[2] } else { "sf.sfidx" }, file)?
+        say("saved ${file.len()} bytes in ${ms(t2)}\n")?
+    } else if verb == "search" && args.len() >= 3 {
+        let ix = open(args[1])?
+        let q = engine.parse(std.text.join(args.slice(2, args.len()), " "), now())?
+        let t = std.perf.now_ns()
+        let stamp = std.sync.Atomic.new(1u64)
+        let bits = engine.find_bits(ix, q, stamp, 1)
+        let n = engine.count_bits(bits)
+        let rows = engine.pick(bits, ix.order, n)
+        let took = ms(t)
+        let out = std.bytes.Bytes.new()
+        for i in 0..std.num.min(n, 50u64) {
+            out.push_str(ix.path(rows[i].to_u64()))
+            out.push_str("\n")
+        }
+        std.sys.Stdio.write_out(out)?
+        say("$n matches in $took\n")?
+    } else if (verb == "sync" || verb == "watch") && args.len() >= 2 {
+        let ix = open(args[1])?
+        let .Some(h) = native.open_journal(label_of(ix)) else {
+            say("this volume has no change journal\n")?
+            return 1
+        }
+        let rounds: u64 = if verb == "watch" { (if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 }) * 4 } else { 1 }
+        for _ in 0..rounds {
+            let t = std.perf.now_ns()
+            let was = ix.next_usn
+            if !native.catch_up(mut ix, h) {
+                say("the journal no longer covers this index: index the volume again\n")?
+                return 3
+            }
+            if ix.next_usn != was { say("${ix.live()} files, ${ix.len()} rows, up to date in ${ms(t)}\n")? }
+            if verb == "watch" { native.K32.sleep(250) }
+        }
+        std.sys.Fs.write_atomic(args[1], engine.save(ix))?
+    } else if verb == "bench" && args.len() >= 2 {
+        bench(std.num.parse_u64(args[1]) ?? 100_000)?
+    } else {
+        say(HELP)?
+        return if verb == "" || verb == "help" { 0 } else { 2 }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } {
+    provide { native.K32, std.tasks.PoolTasks } {
+        try { run(std.os.args())? } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: $kind"); 1 }
+            engine.BadFile { why } => { std.sys.Stdio.eprintln("bad index file: $why"); 1 }
+            engine.BadQuery { at, why } => { std.sys.Stdio.eprintln("bad query at $at: $why"); 2 }
+        }
+    }
+}

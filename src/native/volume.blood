@@ -1,0 +1,344 @@
+/// Volumes and how to index them.
+///
+/// Without elevation, the first index comes from a parallel directory scan that records each
+/// file's NTFS record number, and later changes come from the change journal. With elevation, the
+/// MFT is read directly instead of scanning.
+namespace native
+
+pub struct Volume {
+    /// `C:`, or a folder path for a folder index.
+    pub label: str
+    pub fs: str
+    pub serial: u64
+    pub ntfs: bool
+}
+
+pub fn volumes() -> Vec<Volume> needs { K32 } {
+    let out: Vec<Volume> = []
+    let mask = K32.drives()
+    for i in 0..26u32 {
+        if mask & (1u32 << i) == 0 { continue }
+        let label = std.text.from_utf8_lossy([65 + i.to_u8(), 58])
+        let v = volume(label)
+        if v is .Some(v) { out.push(v.clone()) }
+    }
+    out
+}
+
+/// Describes a local drive such as `C:`; network and optical drives give `.None`.
+pub fn volume(label: str) -> Option<Volume> needs { K32 } {
+    let root = std.sys.utf8_to_utf16_nul("$label\\")
+    let kind = K32.drive_type(root)
+    if kind != 3 && kind != 2 { return .None }
+    let serial: u32 = 0
+    let flags: u32 = 0
+    let fs: [u16; 32] = [0; 32]
+    if K32.volume_info(root, 0, 0, mut serial, 0, mut flags, mut fs, 32) == 0 { return .None }
+    let n: u64 = 0
+    while n < 32 && fs[n] != 0 { n += 1 }
+    let name = std.utf16.utf16_to_utf8_lossy(fs[0..n])
+    let ntfs = name == "NTFS"
+    .Some(Volume { label: label.clone(), fs: name, serial: serial.to_u64(), ntfs })
+}
+
+@derive(Copy)
+pub struct Journal { pub id: u64, pub first: u64, pub next: u64 }
+
+/// Opens a volume for journal reads only, which needs no elevation.
+pub fn open_journal(label: str) -> Option<u64> needs { K32 } {
+    let h = K32.create_file(std.sys.utf8_to_utf16_nul("\\\\.\\$label"), 0x0010_0020, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+    if h == INVALID { .None } else { .Some(h) }
+}
+
+pub fn journal(h: u64) -> Option<Journal> needs { K32 } {
+    let none: [u8; 1] = [0]
+    let b: [u8; 80] = [0; 80]
+    let got: u32 = 0
+    if K32.ioctl(h, 0x0009_00F4, none, 0, mut b, 80, mut got, 0) == 0 || got < 56 { return .None }
+    .Some(Journal { id: std.bytes.load_u64_le(b, 0), first: std.bytes.load_u64_le(b, 8), next: std.bytes.load_u64_le(b, 16) })
+}
+
+pub enum Changes {
+    None
+    Some { recs: Vec<engine.ntfs.Usn>, next: u64 }
+    /// The journal was reset, replaced, or no longer reaches back to `from`: rebuild.
+    Lost
+}
+
+/// Whether an index made at (`id`, `from`) can still be brought up to date by this journal.
+pub fn continues(j: Journal, id: u64, from: u64) -> bool { j.id == id && from >= j.first && from <= j.next }
+
+/// Reads journal records from `from` on, at most about 4 MB at a time.
+pub fn changes(h: u64, id: u64, from: u64) -> Changes needs { K32 } {
+    let .Some(j) = journal(h) else { return .Lost }
+    if !continues(j, id, from) { return .Lost }
+    if j.next == from { return .None }
+    let recs: Vec<engine.ntfs.Usn> = []
+    let at = from
+    let out: Vec<u8> = Vec.filled(65536, 0u8)
+    for _ in 0..64u64 {
+        let req: Vec<u8> = []
+        req.push_u64_le(at)
+        req.push_u32_le(0xFFFF_FFFF)
+        req.push_u32_le(0)
+        req.push_u64_le(0)
+        req.push_u64_le(0)
+        req.push_u64_le(id)
+        req.push_u16_le(2)
+        req.push_u16_le(3)
+        req.push_u32_le(0)
+        let got: u32 = 0
+        if K32.ioctl(h, 0x0009_03AB, req, 48, mut out.view_of_mut(), 65536, mut got, 0) == 0 { return .Lost }
+        if got < 8 { return .Lost }
+        let next = std.bytes.load_u64_le(out, 0)
+        let (more, _) = engine.ntfs.usn_records(out.view_of()[0..got.to_u64()])
+        recs.append_move(move more)
+        if next <= at { break }
+        at = next
+        if at >= j.next { break }
+    }
+    .Some { recs, next: at }
+}
+
+priv struct Dir { path: Vec<u8>, rec: u32 }
+/// The rows of one directory, and which of them to descend into.
+priv struct Found { rows: engine.Builder, dirs: Vec<u64>, denied: bool }
+
+priv fn list(dir: Dir, real: bool) -> Found needs { K32 } {
+    let f = Found { rows: engine.Builder.new(), dirs: [], denied: false }
+    let h = K32.create_file(wide_path(dir.path), 0x0010_0001, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+    if h == INVALID {
+        f.denied = true
+        return f
+    }
+    let b: Vec<u8> = Vec.filled(65536, 0u8)
+    // FileIdBothDirectoryRestartInfo, then FileIdBothDirectoryInfo.
+    let class: u32 = 11
+    while K32.dir_info(h, class, mut b.view_of_mut(), 65536) != 0 {
+        class = 10
+        let at: u64 = 0
+        loop {
+            if at + 104 > b.len() { break }
+            let next = std.bytes.load_u32_le(b, at).to_u64()
+            let attrs = std.bytes.load_u32_le(b, at + 56)
+            let len = std.bytes.load_u32_le(b, at + 60).to_u64()
+            let id = std.bytes.load_u64_le(b, at + 96)
+            let dots = len <= 4 && len > 0 && b[at + 104] == '.' && b[at + 105] == 0 && (len == 2 || (b[at + 106] == '.' && b[at + 107] == 0))
+            if !dots && (!real || id & 0xFFFF_FFFF_FFFF < 0xFFFF_FFFF) && engine.ntfs.name_utf8(b, at + 104, len) is .Some(name) {
+                let is_dir = attrs & 0x10 != 0
+                let size: u64 = if is_dir { 0 } else { std.bytes.load_u64_le(b, at + 40) }
+                let mtime = engine.ntfs.unix_time(std.bytes.load_u64_le(b, at + 24))
+                let rec: u32 = if real { id.to_u32() } else { 0 }
+                let _ = f.rows.add(rec, (id >> 48).to_u16(), dir.rec, engine.ntfs.flags_of(attrs), size, mtime, name)
+                // Junctions and symbolic links lead elsewhere, maybe in circles. Cloud folders don't.
+                let link = attrs & 0x400 != 0 && std.bytes.load_u32_le(b, at + 64) & 0x2000_0000 != 0
+                if is_dir && !link { f.dirs.push(f.rows.len() - 1) }
+            }
+            if next == 0 { break }
+            at += next
+        }
+    }
+    let _ = K32.close(h)
+    f
+}
+
+/// Scans a directory tree on all cores, one level at a time. `real` keeps NTFS record numbers;
+/// otherwise rows are numbered as they come. Returns the rows and how many folders were refused.
+pub fn scan(root: str, label: str, real: bool) -> (engine.Builder, u64) needs { K32, std.tasks.Tasks } {
+    let all = engine.Builder.new()
+    let _ = all.add(engine.ROOT_REC, 5, engine.ROOT_REC, engine.F_DIR, 0, 0, std.bytes.of_str(label))
+    let level: Vec<Dir> = [Dir { path: std.bytes.of_str(root), rec: engine.ROOT_REC }]
+    let denied: u64 = 0
+    let next_rec: u32 = 16
+    // Windows can show one folder at two levels of its own path, so none is entered twice.
+    let entered: Set<u32> = Set.new()
+    let _ = entered.insert(engine.ROOT_REC)
+    while level.len() > 0 {
+        let found = std.tasks.par_map_dynamic(level, 8) { d => list(d, real) }
+        let below: Vec<Dir> = []
+        for i in 0..found.len() {
+            if found[i].denied { denied += 1 }
+            if !real { for k in 0..found[i].rows.len() { found[i].rows.rec[k] = next_rec; next_rec += 1 } }
+            for k in found[i].dirs {
+                if !entered.insert(found[i].rows.rec[k]) {
+                    found[i].rows.rec[k] = engine.NONE
+                    continue
+                }
+                let from = found[i].rows.off[k].to_u64()
+                let to = found[i].rows.off[k + 1].to_u64() - 1
+                let path = Vec.with_capacity<u8>(level[i].path.len() + to - from + 1)
+                path.push_bytes(level[i].path)
+                if path[path.len() - 1] != '\\' { path.push('\\') }
+                path.push_bytes(found[i].rows.names.view_of()[from..to])
+                below.push(Dir { path, rec: found[i].rows.rec[k] })
+            }
+            all.join(found[i].rows)
+        }
+        level = move below
+    }
+    (all, denied)
+}
+
+/// Indexes a volume without elevation. The journal position is taken first, so whatever changes
+/// during the scan is replayed afterwards.
+pub fn build(v: Volume) -> (engine.Index, u64) needs { K32, std.tasks.Tasks } {
+    let start: Option<Journal> = if v.ntfs { position(v.label) } else { .None }
+    let (rows, denied) = scan("${v.label}\\", v.label, start is .Some(_))
+    let ix = rows.finish()
+    ix.serial = v.serial
+    if start is .Some(j) {
+        ix.journal = j.id
+        ix.next_usn = j.next
+    }
+    (ix, denied)
+}
+
+priv fn position(label: str) -> Option<Journal> needs { K32 } {
+    let .Some(h) = open_journal(label) else { return .None }
+    let j = journal(h)
+    let _ = K32.close(h)
+    j
+}
+
+/// The current names, size and date of a file, by its record number.
+priv fn resolve(h: u64, t: engine.ntfs.Touched) -> Option<engine.Change> needs { K32 } {
+    let id: Vec<u8> = Vec.filled(24, 0u8)
+    id.put_u32_le(0, 24)
+    id.put_u64_le(8, t.rec.to_u64() | (t.seq.to_u64() << 48))
+    let f = K32.open_id(h, id, 0x80, SHARE_ALL, 0, BACKUP | 0x0020_0000)
+    if f == INVALID {
+        // Not there any more, as opposed to there but closed to this user.
+        let e = K32.last_error()
+        return if e == 87 || e == 2 || e == 3 { .Some(.Gone(t.rec)) } else { .None }
+    }
+    defer { let _ = K32.close(f) }
+    let info: [u8; 52] = [0; 52]
+    if K32.file_info(f, mut info) == 0 { return .None }
+    let attrs = std.bytes.load_u32_le(info, 0)
+    let dir = attrs & 0x10 != 0
+    let flags = engine.ntfs.flags_of(attrs)
+    let mtime = engine.ntfs.unix_time(std.bytes.load_u64_le(info, 20))
+    let size: u64 = if dir { 0 } else { (std.bytes.load_u32_le(info, 32).to_u64() << 32) | std.bytes.load_u32_le(info, 36).to_u64() }
+    let rows: Vec<engine.Row> = []
+    let b: Vec<u8> = Vec.filled(65536, 0u8)
+    if dir {
+        // FileNameInfo: the path from the volume root. A folder has one name, so its last part will do.
+        if K32.dir_info(f, 2, mut b.view_of_mut(), 65536) == 0 { return .None }
+        let end = 4 + std.bytes.load_u32_le(b, 0).to_u64()
+        if end > b.len() || end < 6 { return .None }
+        let from = end
+        while from > 4 && !(b[from - 2] == 92 && b[from - 1] == 0) { from -= 2 }
+        let .Some(name) = engine.ntfs.name_utf8(b, from, end - from) else { return .None }
+        rows.push(engine.Row { rec: t.rec, seq: t.seq, parent: t.parent, flags, size, mtime, name })
+    } else {
+        // FileHardLinkInformation: the folder and name of every link.
+        let io: [u8; 16] = [0; 16]
+        if K32.query_file(f, mut io, mut b.view_of_mut(), 65536, 46) != 0 { return .None }
+        let n = std.bytes.load_u32_le(b, 4)
+        let at: u64 = 8
+        for _ in 0..n {
+            if at + 20 > b.len() { break }
+            let next = std.bytes.load_u32_le(b, at).to_u64()
+            let up = std.bytes.load_u64_le(b, at + 8) & 0xFFFF_FFFF_FFFF
+            let len = std.bytes.load_u32_le(b, at + 16).to_u64() * 2
+            if up < 0xFFFF_FFFF && engine.ntfs.name_utf8(b, at + 20, len) is .Some(name) {
+                rows.push(engine.Row { rec: t.rec, seq: t.seq, parent: up.to_u32(), flags, size, mtime, name: name.clone() })
+            }
+            if next == 0 { break }
+            at += next
+        }
+    }
+    if rows.len() == 0 { .None } else { .Some(.Set(rows)) }
+}
+
+/// Looks up what changed. This is the slow part, and it needs no index.
+pub fn look(h: u64, recs: Vec<engine.ntfs.Usn>) -> Vec<engine.Change> needs { K32 } {
+    let out: Vec<engine.Change> = []
+    for t in engine.ntfs.touched(recs) {
+        if t.gone { out.push(.Gone(t.rec)) } else if resolve(h, t) is .Some(c) { out.push(c.clone()) }
+    }
+    out
+}
+
+/// Applies everything the journal has. Returns false when the index must be rebuilt.
+pub fn catch_up(mut ix: engine.Index, h: u64) -> bool needs { K32 } {
+    loop {
+        match changes(h, ix.journal, ix.next_usn) {
+            .None => return true,
+            .Lost => return false,
+            .Some { recs, next } => {
+                ix.apply(look(h, recs))
+                ix.next_usn = next
+            }
+        }
+    }
+}
+
+@derive(Copy)
+pub enum MftError { Denied, NotNtfs, Fragmented, Io }
+
+/// Reads the whole MFT. Needs an elevated process.
+pub fn build_from_mft(v: Volume) -> Result<engine.Index, MftError> needs { K32 } {
+    let start = position(v.label)
+    let h = K32.create_file(std.sys.utf8_to_utf16_nul("\\\\.\\${v.label}"), 0x8000_0000, SHARE_ALL, 0, OPEN_EXISTING, 0, 0)
+    if h == INVALID { return .Err(.Denied) }
+    let out = read_mft(h, v.label)
+    let _ = K32.close(h)
+    match move out {
+        .Err(e) => .Err(e),
+        .Ok(rows) => {
+            let ix = rows.finish()
+            ix.serial = v.serial
+            if start is .Some(j) {
+                ix.journal = j.id
+                ix.next_usn = j.next
+            }
+            .Ok(ix)
+        }
+    }
+}
+
+priv fn read_at(h: u64, at: u64, mut b: [u8]) -> bool needs { K32 } {
+    let got: u32 = 0
+    K32.seek(h, at.to_i64(), 0, 0) != 0 && K32.read(h, mut b, b.len().to_u32(), mut got, 0) != 0 && got.to_u64() == b.len()
+}
+
+priv fn read_mft(h: u64, label: str) -> Result<engine.Builder, MftError> needs { K32 } {
+    let none: [u8; 1] = [0]
+    let info: [u8; 96] = [0; 96]
+    let got: u32 = 0
+    if K32.ioctl(h, 0x0009_0064, none, 0, mut info, 96, mut got, 0) == 0 { return .Err(.NotNtfs) }
+    let cluster = std.bytes.load_u32_le(info, 44).to_u64()
+    let rec = std.bytes.load_u32_le(info, 48).to_u64()
+    let valid = std.bytes.load_u64_le(info, 56)
+    let start = std.bytes.load_u64_le(info, 64)
+    if rec < 512 || rec > 65536 || rec % 512 != 0 || cluster < 512 || cluster > 2_097_152 || cluster % 512 != 0 { return .Err(.NotNtfs) }
+    let first: Vec<u8> = Vec.filled(if cluster > rec { cluster } else { rec }, 0u8)
+    if !read_at(h, start * cluster, mut first.view_of_mut()) { return .Err(.Io) }
+    let .Some(runs) = engine.ntfs.mft_runs(mut first.slice_mut(0, rec)) else { return .Err(.NotNtfs) }
+    let total: u64 = 0
+    for r in runs { total += r.1 * cluster }
+    // A badly fragmented MFT keeps the rest of its map in other records. Scan instead.
+    if total < valid || cluster < rec && cluster * (rec / cluster) != rec { return .Err(.Fragmented) }
+    let m = engine.ntfs.Mft.new()
+    let step: u64 = 4_194_304
+    let b: Vec<u8> = Vec.filled(step, 0u8)
+    let n: u64 = 0
+    for r in runs {
+        let at: u64 = 0
+        let bytes = r.1 * cluster
+        if bytes % rec != 0 { return .Err(.Fragmented) }
+        while at < bytes && n * rec < valid {
+            let len = if bytes - at < step { bytes - at } else { step }
+            if !read_at(h, r.0 * cluster + at, mut b.slice_mut(0, len)) { return .Err(.Io) }
+            let k: u64 = 0
+            while k < len && n * rec < valid && n < 0xFFFF_FFFF {
+                m.add(n.to_u32(), mut b.slice_mut(k, k + rec), label)
+                k += rec
+                n += 1
+            }
+            at += len
+        }
+    }
+    .Ok(m.finish())
+}
