@@ -61,7 +61,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         let stamp = std.sync.Atomic.new(1u64)
         let bits = engine.find_bits(ix, q, stamp, 1)
         let n = engine.count_bits(bits)
-        let rows = engine.pick(bits, ix.order, n)
+        let rows = engine.pick(bits, ix, n, stamp, 1)
         let took = ms(t)
         let out = std.bytes.Bytes.new()
         for i in 0..std.num.min(n, 50u64) {

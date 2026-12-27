@@ -106,17 +106,23 @@ pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.A
         for i in 0..d.vols.len() {
             let bits = engine.find_bits(d.vols[i].ix, q, stamp, a.mine)
             if stamp.load(.Relaxed) != a.mine { stale = true; break }
-            let rows = engine.pick(bits, d.vols[i].ix.order, engine.count_bits(bits))
-            if a.sort is .Name { lists.push(rows) } else { keyed.push(engine.keys(d.vols[i].ix, rows, a.sort)) }
+            let rows = engine.pick(bits, d.vols[i].ix, engine.count_bits(bits), stamp, a.mine)
+            if stamp.load(.Relaxed) != a.mine { stale = true; break }
+            if a.sort is .Name { lists.push(rows) } else { keyed.push(engine.keys(d.vols[i].ix, rows, a.sort, stamp, a.mine)) }
         }
         if a.sort is .Name && lists.len() > 1 && !stale {
-            out.rows = merge_names(d, lists, out.bases)
+            out.rows = merge_names(d, lists, out.bases, stamp, a.mine)
             lists.clear()
         }
-        d.watch = .Some(q.clone())
+        if stamp.load(.Relaxed) != a.mine { stale = true }
+        if !stale { d.watch = .Some(q.clone()) }
     }
     if stale { return .None }
-    for k in mut keyed { k.settle() }
+    for k in mut keyed {
+        if stamp.load(.Relaxed) != a.mine { return .None }
+        k.settle()
+    }
+    if stamp.load(.Relaxed) != a.mine { return .None }
     if a.sort is .Name {
         if lists.len() == 1 { out.rows = std.mem.take(mut lists[0]) }
     } else if a.sort is .Path || keyed.len() == 1 {
@@ -126,6 +132,7 @@ pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.A
         for i in 0..keyed.len() { for k in keyed[i].ks { all.push(engine.Ranked { key: k.key, row: out.bases[i].to_u32() + k.row }) } }
         out.rows = engine.sorted(all)
     }
+    if stamp.load(.Relaxed) != a.mine { return .None }
     if a.desc { out.rows.reverse() }
     out.ns = std.perf.now_ns() - t
     .Some(out)
@@ -150,7 +157,7 @@ pub fn locate(bases: Vec<u64>, id: u32) -> (u64, u64) {
 }
 
 /// Merges name-sorted lists of several volumes. The first eight letters settle most comparisons.
-priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>) -> Vec<u32> {
+priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>, stamp: std.sync.Atomic<u64>, mine: u64) -> Vec<u32> {
     let n: u64 = 0
     for l in lists { n += l.len() }
     let out = Vec.with_capacity<u32>(n)
@@ -158,6 +165,7 @@ priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>) -> Vec<u32> {
     let keys: Vec<u64> = []
     for v in 0..lists.len() { keys.push(if lists[v].len() > 0 { engine.sort_key(d.vols[v].ix.name(lists[v][0].to_u64())) } else { 0 }) }
     while out.len() < n {
+        if out.len() & 16383 == 0 && stamp.load(.Relaxed) != mine { return [] }
         let best = lists.len()
         for v in 0..lists.len() {
             if at[v] >= lists[v].len() { continue }
