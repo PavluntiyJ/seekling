@@ -70,7 +70,7 @@ pub fn bench(rows: u64) needs { std.sys.Stdio, std.tasks.Tasks, native.K32 } fai
             t = std.perf.now_ns()
             let bits = engine.find_bits(ix, q, stamp, 1)
             hits = engine.count_bits(bits)
-            let got = engine.pick(bits, ix.order, hits)
+            let got = engine.pick(bits, ix, hits, stamp, 1)
             let ns = std.perf.now_ns() - t
             let _ = got.len().black_box()
             one.push(ns)

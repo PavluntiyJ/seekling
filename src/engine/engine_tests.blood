@@ -31,7 +31,7 @@ priv fn names(ix: Index, text: str) -> str needs { std.tasks.Tasks } fails { Bad
     let q = parse(text, T0)?
     let bits = find_bits(ix, q, stamp, 1)
     let out: Vec<str> = []
-    for r in pick(bits, ix.order, count_bits(bits)) { out.push(std.text.from_utf8_lossy(ix.name(r.to_u64()))) }
+    for r in pick(bits, ix, count_bits(bits), stamp, 1) { out.push(std.text.from_utf8_lossy(ix.name(r.to_u64()))) }
     std.text.join(out, ",")
 }
 
