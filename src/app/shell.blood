@@ -230,14 +230,8 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
         change(l) { mut s => s.tray = on }
         set_tray(l, on)
     }
-    else if id == 3 { rescan(l) }
-    else if id == 4 {
-        let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
-            d.mail.with_mutex { mut m => m.rebuilds += 1 }
-            wake(d.wires)
-            0
-        }
-    }
+    else if id == 3 { request(l, false) }
+    else if id == 4 { request(l, true) }
     else if id == 5 { help(l) }
     else if id == 6 { let _ = Win.message_box(l.h, wide("$NAME $VERSION\n\nFast, offline file name search.\nWritten in Blood. Nothing leaves this computer."), wide(NAME), 0x40) }
     else if id == 7 { return true }
@@ -268,9 +262,24 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
 
 pub fn help(l: Look) needs { Win } { let _ = Win.message_box(l.h, wide(HELP), wide("Searching with $NAME"), 0) }
 
-pub fn rescan(l: Look) needs { Win } {
+/// Asks the index threads to check drives without a journal, or with `rebuild` to index every drive again.
+/// Drives where that costs memory for good are scanned only if the user agrees.
+pub fn request(l: Look, rebuild: bool) needs { Win, native.K32 } {
+    let skip = std.hot.try_with_box<Data, Vec<str>>(l.data) { d => d.settings.skip.clone() } ?? []
+    let dear: Vec<str> = []
+    for v in native.volumes() { if costly(v.fs) && !skip.contains(v.label) { dear.push(v.label.clone()) } }
+    let agreed = false
+    if dear.len() > 0 {
+        let names = std.text.join(dear, ", ")
+        let text = "Scan $names too?\n\nWith Btrfs, a full scan takes about 1 KB of system memory for every folder, and Windows gives it back only when it restarts.\n\nNo leaves $names as it was at the last scan and goes on with the other drives."
+        // Yes and No, a warning sign, and No as the default.
+        agreed = Win.message_box(l.h, wide(text), wide(NAME), 0x134) == 6
+    }
     let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
-        d.mail.with_mutex { mut m => m.rescans += 1 }
+        d.mail.with_mutex { mut m =>
+            if rebuild { m.rebuilds += 1 } else { m.rescans += 1 }
+            if agreed { m.costly += 1 }
+        }
         wake(d.wires)
         0
     }

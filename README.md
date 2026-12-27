@@ -60,7 +60,7 @@ scripts\ci.ps1
 | `benchmark.ps1` | synthetic benchmarks up to 10 million files |
 | `smoke.ps1` | drives the real window and times it; `-AllDrives` includes real drives without a journal |
 | `ui.ps1` | checks names for screen readers, scaling, Enter, selection and DLL loading in the real window |
-| `mutants.ps1` | puts 49 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
+| `mutants.ps1` | puts 51 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 
@@ -73,7 +73,7 @@ Nothing here uses the network except `bootstrap.ps1`. There is no remote, and th
   the drive is indexed again while the old index stays searchable.
 - Drives without a change journal show what was there at the last scan until you press F5, even after a restart.
 - With the WinBtrfs driver every full scan of a Btrfs drive (the first index, F5, a rebuild) takes kernel memory that Windows gives back only when it restarts:
-  about 250 MB for 2.3 million files. To avoid that, turn the drive off under "Indexed drives" in the gear menu.
+  about 250 MB for 2.3 million files. F5 and a rebuild ask first. To avoid that, turn the drive off under "Indexed drives" in the gear menu.
 - Menus are light even in the dark theme, because Windows has no documented way to change that.
 - "More options" shows Explorer's own menu for the first selected file; submenus such as Send to can be empty.
 - The rest is in [ROADMAP.md](ROADMAP.md).

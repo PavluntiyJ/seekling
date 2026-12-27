@@ -42,6 +42,8 @@ pub struct Mail {
     /// How often each was asked for, so that both threads see every request.
     pub rebuilds: u64
     pub rescans: u64
+    /// Goes up when the user asked for either and agreed to scan costly drives too.
+    pub costly: u64
     /// Goes up when a drive lost its journal and the slow thread has to take it over.
     pub handed: u64
     pub quit: bool
@@ -175,7 +177,7 @@ priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>) -> Vec<u32> {
 
 /// What the index thread remembers about a drive.
 /// `live` drives have a change journal.
-priv struct Watch { label: str, serial: u64, live: bool, touched: u64, need: bool }
+priv struct Watch { label: str, serial: u64, live: bool, costly: bool, touched: u64, need: bool }
 
 /// Saving again is worth it once replaying the journal would take about a second.
 priv const SAVE_AFTER: u64 = 10_000
@@ -204,11 +206,11 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
     let mask: u32 = 0
     let skip: Vec<str> = []
     let first = true
-    let seen = (0u64, 0u64, 0u64)
+    let seen = (0u64, 0u64, 0u64, 0u64)
     loop {
-        let (quit, visible, rebuild, rescan, handed, want) = mail.with_mutex { mut m =>
-            let r = (m.quit, m.visible, m.rebuilds != seen.0, m.rescans != seen.1, slow && m.handed != seen.2, m.skip.clone())
-            seen = (m.rebuilds, m.rescans, m.handed)
+        let (quit, visible, rebuild, rescan, handed, agreed, want) = mail.with_mutex { mut m =>
+            let r = (m.quit, m.visible, m.rebuilds != seen.0, m.rescans != seen.1, slow && m.handed != seen.2, m.costly != seen.3, m.skip.clone())
+            seen = (m.rebuilds, m.rescans, m.handed, m.costly)
             r
         }
         if quit { break }
@@ -221,7 +223,7 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
         }
         first = false
         for i in 0..drives.len() {
-            if asked(drives[i].live, rebuild, rescan) { drives[i].need = true }
+            if asked(drives[i].live, drives[i].costly, rebuild, rescan, agreed) { drives[i].need = true }
             if !drives[i].need && drives[i].live { halt.with { s => poll(db, mail, w, visible, s, mut drives[i]) } }
         }
         if !slow { hand_over(db, mail, w, mut drives) }
@@ -238,9 +240,12 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
     for d in drives { if d.touched > SAVE_AFTER { store(db, dir, d.label, d.serial) } }
 }
 
-/// Whether the user asked for a scan of a drive. F5 is for drives without a journal, which are never
+/// Whether each full scan of a drive with this file system takes kernel memory until Windows restarts.
+pub fn costly(fs: str) -> bool { fs.lower() == "btrfs" }
+
+/// Whether the user asked for a scan of a drive. A costly one also needs a yes to the question in `request`. F5 is for drives without a journal, which are never
 /// scanned again on their own: see "Drives without a journal" in ARCHITECTURE.md.
-priv fn asked(live: bool, rebuild: bool, rescan: bool) -> bool { rebuild || (rescan && !live) }
+priv fn asked(live: bool, costly: bool, rebuild: bool, rescan: bool, agreed: bool) -> bool { if costly { agreed } else { rebuild || (rescan && !live) } }
 
 /// Whether a drive needs a scan although it has a saved index. With a journal the index must have a place in it.
 /// Without one its age doesn't matter, but one from before the journal went is made anew, once.
@@ -303,7 +308,7 @@ priv fn sync_drives(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shar
     for v in now {
         if drives.any({ d => d.label == v.label }) { continue }
         say(mail, w, slow, "Loading ${v.label}…")
-        let d = Watch { label: v.label.clone(), serial: v.serial, live: v.live, touched: 0, need: true }
+        let d = Watch { label: v.label.clone(), serial: v.serial, live: v.live, costly: costly(v.fs), touched: 0, need: true }
         let loaded = saved_index(dir, v.label, v.serial)
         if move loaded is .Some(ix) {
             d.need = outdated(v.live, ix.journal)

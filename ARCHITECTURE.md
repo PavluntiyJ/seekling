@@ -59,6 +59,8 @@ Up to 0.1.1 they were scanned every 30 minutes. That turned out to be expensive 
 drive with 2.3 million files leaves about 220,000 more file system filter contexts in the kernel (pool tags `FMsl` and `FIcs`, with `FMfn`), about 250 MB. They
 stay after the program ends, until Windows restarts. A pass seconds after another adds nothing. It looks as if the driver doesn't free
 the contexts when it drops its cache, but that has not been proven with a debugger. The scan closes every folder it opens, so scanning less often is the only remedy here.
+Plain listings by other programs cost the same, about one context and 1 KB a folder. So before F5 or a rebuild scans a Btrfs drive, the app asks; "No" goes on
+with the other drives. The first index of a drive needs no answer.
 
 ## Window
 

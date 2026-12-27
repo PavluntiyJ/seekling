@@ -101,9 +101,15 @@ test "filters work with every kind of search" {
 
 test "a drive without a journal is scanned only when asked" {
     // The timer is gone: only F5 and "Rebuild the index" are left.
-    assert !asked(false, false, false) && asked(false, false, true) && asked(false, true, false)
+    assert !asked(false, false, false, false, false) && asked(false, false, false, true, false) && asked(false, false, true, false, false)
     // F5 leaves drives with a journal alone; a rebuild doesn't.
-    assert !asked(true, false, false) && !asked(true, false, true) && asked(true, true, false)
+    assert !asked(true, false, false, false, false) && !asked(true, false, false, true, false) && asked(true, false, true, false, false)
+}
+
+test "a costly drive is scanned only after a yes" {
+    assert costly("Btrfs") && costly("BTRFS") && !costly("NTFS") && !costly("exFAT") && !costly("FAT32")
+    assert !asked(false, true, false, false, false) && !asked(false, true, false, true, false) && !asked(false, true, true, false, false)
+    assert asked(false, true, false, true, true) && asked(false, true, true, false, true)
 }
 
 test "which saved indexes are good enough" {

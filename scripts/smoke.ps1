@@ -32,6 +32,8 @@ try {
     $skip = @(if (-not $AllDrives) { & $sf volumes | ForEach-Object { if ($_ -match '^([A-Z]:).* no journal$') { $Matches[1] } } })
     "skip=$($skip -join ',')" | Set-Content "$data\settings.ini"
     "drives left out: $(if ($skip) { $skip -join ', ' } else { 'none' })"
+    # Before it scans a Btrfs drive the app asks.
+    $answer = if ($AllDrives -and @(& $sf volumes) -match '^[A-Z]: btrfs ') { 'yes' } else { '' }
     $drive = New-TestDrive "$tmp\slow"
     if (-not (@(& $sf volumes) -match "^$drive.* no journal$")) { throw "$drive should be a drive without a journal" }
     Set-Content "$tmp\slow\$far-one.txt" 'x'
@@ -76,13 +78,13 @@ try {
         while ($app.Clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
         $saved.Refresh()
         if ((Get-Rows $app) -ne 1 -or $saved.LastWriteTime -ne $old) { throw "$drive was scanned without F5" }
-        [void][Sf.Ui]::PostMessageW($app.Edit, 0x100, 0x74, 0)
+        Send-F5 $app $answer
         [void](Wait-Rows $app { $args[0] -eq 2 } 120)
         "$drive, without a journal, was scanned on F5 only"
         Set-Query $app $id
         [void](Wait-Rows $app { $args[0] -eq 0 })
         # F5 scans drives that have no change journal. That must not hold up the others.
-        [void][Sf.Ui]::PostMessageW($app.Edit, 0x100, 0x74, 0)
+        Send-F5 $app $answer
         Start-Sleep -Milliseconds 300
         Set-Content "$live\$id-one.txt" 'x'
         $r.create_seen_ms = Wait-Rows $app { $args[0] -eq 1 }

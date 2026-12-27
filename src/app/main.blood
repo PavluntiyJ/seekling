@@ -74,7 +74,7 @@ priv fn is_pill(l: Look, h: u64) -> bool {
 }
 
 /// Handles a key before the focused control sees it. False lets the control have it.
-priv fn key(l: Look, m: Msg) -> bool needs { Win } {
+priv fn key(l: Look, m: Msg) -> bool needs { Win, native.K32 } {
     if m.message == 0x0102 {
         // Typing in the list goes on in the search box.
         if m.hwnd == l.list && m.wp > 32 && Win.key_state(0x11) >= 0 {
@@ -111,7 +111,7 @@ priv fn key(l: Look, m: Msg) -> bool needs { Win } {
     else if ctrl && k == 'C' && m.hwnd == l.list { copy_selected(l, shift) }
     else if ctrl && k == 'A' && m.hwnd == l.list { focus_all(l) }
     else if ctrl && !alt && k >= '1' && k <= '8' { set_filter(l, k - '1') }
-    else if k == 0x74 { rescan(l) }
+    else if k == 0x74 { request(l, false) }
     else if k == 0x70 { help(l) }
     else { return false }
     true
@@ -175,7 +175,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         let l = build(cls, s, Win.system_dpi().to_i32())
         let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0) }
         let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
-        let mail = std.sync.Shared.new_mutex(Mail { ask: .None, found: .None, notes: ["", ""], files: 0, visible: true, rebuilds: 0, rescans: 0, handed: 0, quit: false, skip: s.skip.clone() })
+        let mail = std.sync.Shared.new_mutex(Mail { ask: .None, found: .None, notes: ["", ""], files: 0, visible: true, rebuilds: 0, rescans: 0, costly: 0, handed: 0, quit: false, skip: s.skip.clone() })
         let stamp = std.sync.Shared.new_atomic<u64>(0)
         let stop = std.sync.Shared.new_atomic<u64>(0)
         let empty = Found { gen: 0, mine: 0, bases: [], rows: [], ns: 0, error: "", again: false }

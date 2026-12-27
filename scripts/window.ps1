@@ -16,6 +16,17 @@ public delegate bool Each(IntPtr h, IntPtr l);
 [DllImport("user32")] public static extern bool EnumWindows(Each f, IntPtr l);
 [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+// The question or message box a program has open.
+public static IntPtr Box(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+        uint p; GetWindowThreadProcessId(h, out p);
+        var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64);
+        if (p == pid && s.ToString() == "#32770" && IsWindowVisible(h)) { found = h; return false; }
+        return true;
+    }, IntPtr.Zero);
+    return found;
+}
 public static IntPtr Find(uint pid) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => {
@@ -71,6 +82,17 @@ function Wait-Idle($App, [int]$Seconds = 120) {
         if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw "still busy: $(Get-Status $App 5)" }
         Start-Sleep -Milliseconds 50
     }
+}
+# Presses F5. On an indexed Btrfs drive the app then asks, and gets this answer; without one it must not ask.
+function Send-F5($App, [string]$Answer = '') {
+    [void][Sf.Ui]::PostMessageW($App.Edit, 0x100, 0x74, 0)
+    if (-not $Answer) { return }
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while (($box = [Sf.Ui]::Box($App.Process.Id)) -eq [IntPtr]::Zero) {
+        if ($c.Elapsed.TotalSeconds -gt 5) { throw 'the app did not ask before scanning' }
+        Start-Sleep -Milliseconds 20
+    }
+    [void][Sf.Ui]::PostMessageW($box, 0x111, $(if ($Answer -eq 'yes') { 6 } else { 7 }), 0)
 }
 # Presses a filter button; 0 is All.
 function Set-Filter($App, [int]$Index) { [void][Sf.Ui]::SendMessageW([Sf.Ui]::GetDlgItem($App.Window, 10 + $Index), 0xF5, 0, 0) }
