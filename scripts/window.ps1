@@ -28,6 +28,23 @@ public static IntPtr Find(uint pid) {
 }
 '@
 
+# Gives a folder a drive letter, and makes it look like a small drive without a change journal: this user is
+# denied the one right on it that opening the journal asks for. Only the folder is touched, no administrator
+# rights are needed, and the letter goes with Remove-TestDrive, or at the latest when the user logs off.
+function New-TestDrive([string]$Folder) {
+    $used = [IO.Directory]::GetLogicalDrives() | ForEach-Object { $_[0] }
+    $letter = [char[]]'QPONMLKJIHG' | Where-Object { $_ -notin $used } | Select-Object -First 1
+    if (-not $letter) { throw 'no free drive letter' }
+    $acl = Get-Acl $Folder
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'ExecuteFile', 'Deny'))
+    Set-Acl $Folder $acl
+    subst "${letter}:" $Folder
+    if ($LASTEXITCODE -ne 0) { throw "no drive ${letter}: for $Folder" }
+    "${letter}:"
+}
+function Remove-TestDrive([string]$Drive) { subst $Drive /D }
+
 # Starts the app on a data folder and waits for its window. Returns the process, window and controls.
 function Start-App([string]$Exe, [string]$Data) {
     $clock = [Diagnostics.Stopwatch]::StartNew()

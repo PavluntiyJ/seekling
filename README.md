@@ -6,7 +6,7 @@ offline, and is written in [Blood](https://github.com/anomalyco/blood). "SwiftFi
 - Indexes every local drive. On the development machine a drive with 1.7 million files takes 4 to 8 seconds the first time.
 - Opens with results in about a sixth of a second after that.
 - NTFS drives stay current through their change journal, usually within half a second. Other file
-  systems (FAT, exFAT, Btrfs) are scanned again every 30 minutes, or when you press F5.
+  systems (FAT, exFAT, Btrfs) are scanned once, and again only when you press F5.
 - Needs no administrator rights, installs no service, and sends nothing anywhere.
 
 Measured numbers and how to repeat them are in [PERFORMANCE.md](PERFORMANCE.md). The search syntax is in
@@ -58,9 +58,9 @@ scripts\ci.ps1
 | `dev.ps1` | quick build, then starts the app |
 | `test.ps1`, `lint.ps1`, `format.ps1` | one kind of check |
 | `benchmark.ps1` | synthetic benchmarks up to 10 million files |
-| `smoke.ps1` | drives the real window and times it |
+| `smoke.ps1` | drives the real window and times it; `-AllDrives` includes real drives without a journal |
 | `ui.ps1` | checks names for screen readers, scaling, Enter, selection and DLL loading in the real window |
-| `mutants.ps1` | puts 42 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
+| `mutants.ps1` | puts 49 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 
@@ -71,6 +71,9 @@ Nothing here uses the network except `bootstrap.ps1`. There is no remote, and th
 - Folders your account may not read are not indexed.
 - Changes made while the app is closed are found from the journal of the drive. If the journal has been overwritten since,
   the drive is indexed again while the old index stays searchable.
+- Drives without a change journal show what was there at the last scan until you press F5, even after a restart.
+- With the WinBtrfs driver every full scan of a Btrfs drive (the first index, F5, a rebuild) takes kernel memory that Windows gives back only when it restarts:
+  about 250 MB for 2.3 million files. To avoid that, turn the drive off under "Indexed drives" in the gear menu.
 - Menus are light even in the dark theme, because Windows has no documented way to change that.
 - "More options" shows Explorer's own menu for the first selected file; submenus such as Send to can be empty.
 - The rest is in [ROADMAP.md](ROADMAP.md).

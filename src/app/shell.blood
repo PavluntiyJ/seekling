@@ -198,7 +198,7 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
     if !listed { item(keys, 19, s.hotkey, true) }
     let drives = Win.menu()
     let vols = native.volumes()
-    for i in 0..vols.len() { item(drives, 40 + i, "${vols[i].label}  ${vols[i].fs}${if vols[i].live { "" } else { " (scanned every 30 minutes)" }}", !s.skip.contains(vols[i].label)) }
+    for i in 0..vols.len() { item(drives, 40 + i, "${vols[i].label}  ${vols[i].fs}${if vols[i].live { "" } else { " (updated only by F5)" }}", !s.skip.contains(vols[i].label)) }
     if from_tray { item(m, 1, "Show $NAME", false); line(m) }
     sub(m, theme, "Theme")
     sub(m, keys, "Global shortcut")

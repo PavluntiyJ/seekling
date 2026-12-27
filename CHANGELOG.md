@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Drives without a change journal (FAT, exFAT, Btrfs) are no longer scanned every 30 minutes, nor at a start because their index is old. They are scanned when they have no usable index, and on F5. With WinBtrfs every full scan costs about 250 MB of kernel memory until Windows restarts.
+- A drive that loses its journal is scanned once more, then only on F5. If the journal was away only during a scan, live updates start again.
+- `sf volumes` says which drives have no journal.
+- `smoke.ps1` leaves out real drives without a journal unless it is given `-AllDrives`, and checks F5 on a small temporary drive instead.
+
 ## 0.1.1
 
 Fixes from an independent audit. Indexes from 0.1.0 are taken over if they pass the stricter checks.

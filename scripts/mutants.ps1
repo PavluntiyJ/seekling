@@ -58,6 +58,13 @@ $all = @(
     , @($vol, 'native', 'a lookup never stops', 'if stop.load(.Relaxed) != 0 { break }', 'let _ = stop.load(.Relaxed)')
     , @('src\native\win32.blood', 'native', 'dates are in UTC', 'if lo <= 1 { lo } else { to_utc(lo, offset) }', 'lo')
     , @('src\app\core.blood', 'app', 'any path is opened', 'if path.byte(2) == 92 { .Some(path.clone()) } else { .None }', '.Some(path.clone())')
+    , @('src\app\work.blood', 'app', 'drives without a journal are scanned unasked', '{ rebuild || (rescan && !live) }', '{ rebuild || !live }')
+    , @('src\app\work.blood', 'app', 'F5 does nothing', '{ rebuild || (rescan && !live) }', '{ rebuild }')
+    , @('src\app\work.blood', 'app', 'F5 scans every drive', '{ rebuild || (rescan && !live) }', '{ rebuild || rescan }')
+    , @('src\app\work.blood', 'app', 'a lost journal asks for no rebuild', '{ live == (journal == 0) }', '{ live && journal == 0 }')
+    , @('src\app\work.blood', 'app', 'an index without a journal is never good', '{ live == (journal == 0) }', '{ journal == 0 || !live }')
+    , @('src\app\work.blood', 'app', 'the index of another drive is taken', 'if ix.serial == serial && root', 'if root')
+    , @('src\app\work.blood', 'app', 'the index of another letter is taken', ' && std.text.from_utf8_lossy(ix.name(root.to_u64())) == label {', ' {')
 )
 $dir = Join-Path $Root 'build\mutants'
 # The unchanged code comes first: if its tests fail in a copy, no other result means anything.

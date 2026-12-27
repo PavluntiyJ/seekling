@@ -31,7 +31,7 @@ priv fn label_of(ix: engine.Index) -> str { std.text.from_utf8_lossy(ix.name(ix.
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, native.K32, std.tasks.Tasks } fails { std.sys.IoError, engine.BadFile, engine.BadQuery } {
     let verb = if args.len() > 0 { args[0].clone() } else { "" }
     if verb == "volumes" {
-        for v in native.volumes() { say("${v.label} ${v.fs} serial=${v.serial}\n")? }
+        for v in native.volumes() { say("${v.label} ${v.fs} serial=${v.serial}${if v.live { "" } else { " no journal" }}\n")? }
     } else if verb == "index" && args.len() >= 2 {
         let .Some(v) = native.volume(args[1]) else {
             say("${args[1]} is not a local volume\n")?

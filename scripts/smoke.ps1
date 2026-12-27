@@ -4,13 +4,21 @@ Starts the built programs and checks that they work, in a temporary folder.
 .DESCRIPTION
 The window indexes this computer's own drives into that folder, which is deleted afterwards. Files
 are created and removed only inside it. Times go to reports\app.json; no file name does.
+
+Real drives without a change journal are left out, because every full pass over a WinBtrfs drive costs
+kernel memory until the next restart (see ARCHITECTURE.md). A temporary folder with a drive letter of its
+own stands in for them, and shows that such drives are scanned on F5 and at no other time.
+.PARAMETER AllDrives
+Indexes the real drives without a journal too, three times: at the first start and on each F5.
 #>
+param([switch]$AllDrives)
 . "$PSScriptRoot\common.ps1"
 . "$PSScriptRoot\window.ps1"
 $sf = "$Bin\sf.exe"
 $help = ($null | & $sf help) -join "`n"
 if ($LASTEXITCODE -ne 0 -or $help -notmatch 'sf search') { throw 'sf help failed' }
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "swiftfind-smoke-$PID"
+$drive = ''
 New-Item -ItemType Directory $tmp | Out-Null
 try {
     [IO.File]::WriteAllBytes("$tmp\bad.sfidx", [byte[]](1..200))
@@ -19,16 +27,22 @@ try {
     'sf runs and refuses a damaged index'
 
     $r = [ordered]@{}
-    $data = "$tmp\data"; $live = "$tmp\live"; $id = "zq$PID$(Get-Random)"
-    New-Item -ItemType Directory $data, $live | Out-Null
-    # The first start indexes every drive.
+    $data = "$tmp\data"; $live = "$tmp\live"; $id = "zq$PID$(Get-Random)"; $far = "zp$PID$(Get-Random)"
+    New-Item -ItemType Directory $data, $live, "$tmp\slow" | Out-Null
+    $skip = @(if (-not $AllDrives) { & $sf volumes | ForEach-Object { if ($_ -match '^([A-Z]:).* no journal$') { $Matches[1] } } })
+    "skip=$($skip -join ',')" | Set-Content "$data\settings.ini"
+    "drives left out: $(if ($skip) { $skip -join ', ' } else { 'none' })"
+    $drive = New-TestDrive "$tmp\slow"
+    if (-not (@(& $sf volumes) -match "^$drive.* no journal$")) { throw "$drive should be a drive without a journal" }
+    Set-Content "$tmp\slow\$far-one.txt" 'x'
+    # The first start indexes every drive that is not left out.
     $app = Start-App "$Bin\SwiftFind.exe" $data
     try {
         $r.first_window_ms = $app.WindowMs
         [void](Wait-Rows $app { $args[0] -gt 0 } 120)
         $r.first_results_ms = $app.Clock.Elapsed.TotalMilliseconds
         $r.stall_while_indexing_ms = Measure-Stall $app 1500
-        while (@(Get-ChildItem $data -Filter *.sfidx).Count -lt @(& $sf volumes).Count) {
+        while (@(Get-ChildItem $data -Filter *.sfidx).Count -lt @(& $sf volumes).Count - $skip.Count) {
             if ($app.Clock.Elapsed.TotalSeconds -gt 180) { throw 'indexing did not finish in 3 minutes' }
             Start-Sleep -Milliseconds 100
         }
@@ -37,7 +51,11 @@ try {
         $r.rows = Get-Rows $app
     } finally { Stop-App $app }
 
-    # The second start uses the saved indexes.
+    # The second start uses the saved indexes, however old they are.
+    Set-Content "$tmp\slow\$far-two.txt" 'x'
+    $saved = Get-Item "$data\$($drive[0])-*.sfidx"
+    $old = (Get-Date).AddDays(-1)
+    $saved.LastWriteTime = $old
     $app = Start-App "$Bin\SwiftFind.exe" $data
     try {
         $r.window_ms = $app.WindowMs
@@ -51,6 +69,16 @@ try {
             [void][Sf.Ui]::UpdateWindow($app.List)
         }
         $r.scroll_page_ms = $c.Elapsed.TotalMilliseconds / 200
+        # The folder is also on a drive with a journal, hence the path. The thread of the slow drives looks
+        # around every 5 seconds, and by now it must have done so without a scan.
+        Set-Query $app "path:$drive $far"
+        [void](Wait-Rows $app { $args[0] -eq 1 })
+        while ($app.Clock.Elapsed.TotalSeconds -lt 12) { Start-Sleep -Milliseconds 100 }
+        $saved.Refresh()
+        if ((Get-Rows $app) -ne 1 -or $saved.LastWriteTime -ne $old) { throw "$drive was scanned without F5" }
+        [void][Sf.Ui]::PostMessageW($app.Edit, 0x100, 0x74, 0)
+        [void](Wait-Rows $app { $args[0] -eq 2 } 120)
+        "$drive, without a journal, was scanned on F5 only"
         Set-Query $app $id
         [void](Wait-Rows $app { $args[0] -eq 0 })
         # F5 scans drives that have no change journal. That must not hold up the others.
@@ -101,4 +129,7 @@ try {
     $most = @{ create_seen_ms = 1000; rename_seen_ms = 1000; delete_seen_ms = 1000; window_ms = 200; results_ms = 60 * $million + 200; stall_while_indexing_ms = 100; scroll_page_ms = 16; idle_cpu_percent_of_one_core = 2; huge_list_cpu_percent_of_one_core = 15; private_mb = 85 * $million + 20 }
     $bad = @($most.Keys | Where-Object { $r[$_] -gt $most[$_] } | ForEach-Object { "$_ is $($r[$_]), over $([Math]::Round($most[$_], 1))" })
     if ($bad) { throw ($bad -join '; ') }
-} finally { Remove-Item -Recurse -Force $tmp }
+} finally {
+    if ($drive) { Remove-TestDrive $drive }
+    Remove-Item -Recurse -Force $tmp
+}

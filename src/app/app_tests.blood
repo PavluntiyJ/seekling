@@ -98,3 +98,44 @@ test "filters work with every kind of search" {
         std.sync.Shared.release_mutex(move db)
     }
 }
+
+test "a drive without a journal is scanned only when asked" {
+    // The timer is gone: only F5 and "Rebuild the index" are left.
+    assert !asked(false, false, false) && asked(false, false, true) && asked(false, true, false)
+    // F5 leaves drives with a journal alone; a rebuild doesn't.
+    assert !asked(true, false, false) && !asked(true, false, true) && asked(true, true, false)
+}
+
+test "which saved indexes are good enough" {
+    assert !outdated(false, 0) && !outdated(true, 7)
+    // The journal went or came since the index was made.
+    assert outdated(false, 7) && outdated(true, 0)
+}
+
+test "a saved index is used only for its own drive" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try saved_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn saved_run(dir: str) needs { std.sys.Fs, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    assert saved_index(dir, "Q:", 77) is .None
+    let ix = volume("Q:", 77, 40).ix
+    ix.serial = 77
+    let bytes = engine.save(ix)
+    assert write(dir, "Q:", 77, bytes)
+    if saved_index(dir, "Q:", 77) is .Some(got) { assert got.live() == 41 && !outdated(false, got.journal) } else { assert false }
+    // The name that 0.1.0 used is taken over.
+    std.sys.Fs.rename(file_of(dir, "Q:", 77), "$dir\\0000004d.sfidx")?
+    assert saved_index(dir, "Q:", 77) is .Some(_)
+    assert std.sys.Fs.exists(file_of(dir, "Q:", 77))?
+    // Files of another drive, or from another letter, under this drive's name.
+    assert write(dir, "Q:", 78, bytes) && write(dir, "R:", 77, bytes)
+    assert saved_index(dir, "Q:", 78) is .None && saved_index(dir, "R:", 77) is .None
+    bytes[bytes.len() / 2] ^= 1
+    assert write(dir, "Q:", 77, bytes)
+    assert saved_index(dir, "Q:", 77) is .None
+}

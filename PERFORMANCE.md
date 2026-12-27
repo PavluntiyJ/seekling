@@ -16,8 +16,8 @@ build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and
 | Under 75 MB per 1M files | app: 69 MB working set, 75 MB private | yes, narrowly |
 | First index under 10 s per 1M | two drives, 4.0 million files, 9.1 to 11.8 s in all, disk cache warm; the audit of 0.1.0 saw 6.4 to 18.2 s | yes, warm cache |
 
-NTFS changes can take longer to appear while a drive is being indexed for the first time. Drives without a
-journal are only scanned every 30 minutes. An earlier version reached 6 s for one change because a scan of such
+NTFS changes can take longer to appear while a drive is being indexed for the first time. Changes on drives without a
+journal appear only after F5. An earlier version reached 6 s for one change because a scan of such
 a drive held up the journal; those scans now have their own thread.
 
 ## Synthetic indexes
@@ -42,7 +42,22 @@ Loading takes about 10 ms more per million files than in 0.1.0 (it was 15), beca
 `scripts\smoke.ps1`, two drives (NTFS and Btrfs), 4.0 million files, seven runs: scrolling a page 6 to 7 ms including drawing;
 seven quick changes to the query 1 to 4 ms; longest wait for the window while indexing 0.7 to 9.4 ms (14 ms in the audit of 0.1.0).
 
+Since then the script leaves out real drives without a journal unless it is given `-AllDrives`, which these numbers need to be repeated.
+
 The script fails if a goal is missed: changes over 1 s, the window over 200 ms, idle CPU over 2%, or memory over 85 MB per million files plus 20.
+
+## Kernel memory with WinBtrfs
+
+Measured on 2026-12-27 on the same machine (btrfs.sys 1.9.0), one run on a Btrfs drive with 2.3 million files. Live objects with the pool tag `FMsl`,
+and memory of the tags `FMsl`, `FIcs` and `FMfn` together. Other programs are part of the numbers: idle, they added about 5,000 objects in 20 s.
+
+| Step | FMsl | Memory |
+|---|---|---|
+| First start, which scans the drive | +217,000 | +245 MB |
+| Second start with an index 2 hours old, 40 s | +7,000 | +19 MB |
+| F5 | +225,000 | +262 MB |
+
+This memory is not the program's own and comes back only when Windows restarts. The cause is thought to be in the driver; see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## What mattered most
 

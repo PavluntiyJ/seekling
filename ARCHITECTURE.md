@@ -49,6 +49,17 @@ An index is rebuilt when the journal's id changed, when it no longer reaches bac
 
 Drives without a journal have their own thread, so that a long scan never holds up journal updates. A drive that loses its journal is handed over to it.
 
+### Drives without a journal
+
+They are scanned when there is no usable saved index (none, a damaged one, or one of another drive), when the user presses F5, and when the user
+rebuilds the index. Nothing else scans them: a saved index is loaded whatever its age, and there is no timer. A drive that loses its journal is scanned
+once more, because its index has a place in a journal that is gone, and then follows the same rule.
+
+Up to 0.1.1 they were scanned every 30 minutes. That turned out to be expensive with WinBtrfs (btrfs.sys 1.9.0, Windows 11 build 26300): each full pass over a
+drive with 2.3 million files leaves about 220,000 more file system filter contexts in the kernel (pool tags `FMsl` and `FIcs`, with `FMfn`), about 250 MB. They
+stay after the program ends, until Windows restarts. A pass seconds after another adds nothing. It looks as if the driver doesn't free
+the contexts when it drops its cache, but that has not been proven with a debugger. The scan closes every folder it opens, so scanning less often is the only remedy here.
+
 ## Window
 
 Plain Win32 written in Blood: a native title bar, edit box, owner-drawn buttons and a virtual list view that asks for each visible cell. There is no C shim.
