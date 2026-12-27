@@ -323,6 +323,18 @@ test "size and path orders" {
     }
 }
 
+test "folding an owned buffer agrees with folding a borrowed view" {
+    for name in ["REPORT.TXT", "ÄBC.İ", "ΟΔΟΣ", "ẞ", "Iİ.TXT", "mixed CASE_123"] {
+        assert fold_owned(std.bytes.of_str(name)) == fold_text(std.bytes.of_str(name))
+    }
+    for raw in [[0xEDu8, 0xA0, 0x80], [0xFF, 0xC0, 0xFE]] {
+        let bytes = std.bytes.of_str("Aẞ")
+        bytes.push_bytes(raw)
+        bytes.push_str("bC")
+        assert fold_owned(bytes.clone()) == fold_text(bytes)
+    }
+}
+
 test "path terms agree with searching every full path" (seed: u64, mut t: std.Tape) {
     let b = Builder.new()
     let _ = b.add(5, 5, 5, F_DIR, 0, 0, std.bytes.of_str("C:"))

@@ -51,10 +51,10 @@ $all = @(
     , @($q, 'engine', 'names with half a surrogate stay as they are', 't[at] == 0xED', 't[at] == 0xEE')
     , @($s, 'engine', 'the Kelvin sign is missed', "b == 'i' || b == 'k'", "b == 'i'")
     , @($s, 'engine', 'the dotted I is missed', "b == 'i' || b == 'k'", "b == 'k'")
-    , @($s, 'engine', 'endings compare only ASCII', 'if ix.flags[i] & F_WIDE != 0 { ends(fold_text(ix.name(i)), tail) } else { ends(ix.name(i), tail) }', 'ends(ix.name(i), tail)')
+    , @($s, 'engine', 'endings compare only ASCII', 'if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); ends(buf, tail) } else { ends(ix.name(i), tail) }', 'ends(ix.name(i), tail)')
     , @($s, 'engine', 'a changed size is not noticed', '.Size { .. } | .Date { .. } => true,', '.Size { .. } | .Date { .. } => want == false,')
     , @($ix, 'engine', 'taken records keep the old file', '.Taken { rec, seq } => if last.lookup(rec) == .Some(i.to_u32()) {', '.Taken { rec, seq } => if last.lookup(rec) == .None && seq == 0 {')
-    , @($vol, 'native', 'a lookup that fails is forgotten', 'out.push(resolve(h, t) ?? engine.Change.Taken { rec: t.rec, seq: t.seq })', 'if resolve(h, t) is .Some(c) { out.push(c.clone()) }')
+    , @($vol, 'native', 'a lookup that fails is forgotten', 'out.push(resolve(h, t, mut scratch) ?? engine.Change.Taken { rec: t.rec, seq: t.seq })', 'if resolve(h, t, mut scratch) is .Some(c) { out.push(c.clone()) }')
     , @($vol, 'native', 'a lookup never stops', 'if stop.load(.Relaxed) != 0 { break }', 'let _ = stop.load(.Relaxed)')
     , @('src\native\win32.blood', 'native', 'dates are in UTC', 'if lo <= 1 { lo } else { to_utc(lo, offset) }', 'lo')
     , @('src\app\core.blood', 'app', 'any path is opened', 'if path.byte(2) == 92 { .Some(path.clone()) } else { .None }', '.Some(path.clone())')
@@ -101,6 +101,10 @@ $all = @(
     , @('src\app\main.blood', 'app', 'relative paths stay relative', 'if n == 0 || n >= 32768 { return path.clone() }', 'if n < 32768 { return path.clone() }')
     , @('src\app\work.blood', 'app', 'visible makes no difference', 'if visible { room / 8 * 7 } else { room / 2 }', 'if visible { room / 2 } else { room / 2 }')
     , @('src\app\work.blood', 'app', 'a failed load is tried every round', 'if back is .None { d.untidy = true }', 'let _ = back is .None')
+    , @($q, 'engine', 'an owned ASCII buffer keeps its capitals', 'for i in 0..t.len() { t[i] = fold(t[i]) }', 'let _ = t.len()')
+    , @($q, 'engine', 'a leading star is left in an ending', 'for i in 1..t.len() { t[i - 1] = t[i] }', 'let _ = t.len()')
+    , @($mft, 'engine', 'wide names are cut to their low bytes', 'if u >= 128 { break true }', 'if u >= 128 { break false }')
+    , @($mft, 'engine', 'wide names keep zeros after non-ASCII', "if u == 0 { return .None }`n        units.push(u)", 'units.push(u)')
 )
 $dir = Join-Path $Root 'build\mutants'
 # The unchanged code comes first: if its tests fail in a copy, no other result means anything.

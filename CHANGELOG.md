@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Built with Blood 0.0.25. The icon and version info are embedded from `windows:` in `package.blood`; `resources.ps1` now only swaps in the app manifest and sets DependentLoadFlags.
+- Query folding, path text and ASCII name decoding reuse their buffers instead of copying them, and a journal batch reuses one 64 KiB lookup buffer.
 - Only drives that Windows can read by itself (NTFS, ReFS, FAT, FAT32, exFAT) are indexed on their own. Others, such as Btrfs, are experimental and off until ticked under "Indexed drives", with a warning. **A Btrfs drive indexed by 0.1.2 goes off with this version.** Its index is kept, so ticking the drive brings it back without a scan.
 - The scan no longer enters `C:\ProgramData\Microsoft\Windows\Containers\Layers`, where Windows keeps copies of its own files for containers. A scan there cost up to about 290 MB of kernel memory until Windows restarts.
 - Unticking a drive stops its scan at once.

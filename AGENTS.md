@@ -15,11 +15,12 @@ journal), `src/app` (window), `src/cli` (`sf` and the benchmarks). [ARCHITECTURE
 After changing tests or the code they cover, run `scripts\mutants.ps1`. Before a commit run `scripts\ci.ps1 -Quick`; before a release `scripts\release.ps1`, which runs everything.
 `scripts\bootstrap.ps1 -Hooks` makes Git run the quick checks for you.
 
-Blood 0.0.23 things worth knowing:
+Blood 0.0.25 things worth knowing:
 
 - `blood guide list` and `blood show --sig NAME` are the reference. Don't guess an API.
 - `blood check` misses errors that only show once code is reachable from a `main` or a test. Build too.
-- There is no formatter and no resource linking; `format.ps1` checks whitespace and `resources.ps1` adds the icon, manifest and version.
+- There is no formatter yet; `format.ps1` checks whitespace. `windows:` in `package.blood` embeds the icon, version info and a default manifest; `resources.ps1` swaps in the app's manifest (Common-Controls 6 for themed controls) and sets DependentLoadFlags.
+- `std.text.into_bytes`, `std.bytes.Bytes.from_vec`, `Bytes.into_str_lossy` and `Vec.into_str` move a buffer instead of copying it; reach for them when the input is already owned.
 - A Win32 `BOOL*` or `DWORD*` parameter is `mut x: u32`. Passing `x: u32` compiles and fails at run time.
 - A window procedure can be entered again while it is running. Never call Windows with the `Data` box open
   unless the call can't send messages.

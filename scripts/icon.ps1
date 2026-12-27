@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Draws res\app.ico. Run it only to change the icon; the result is committed.
+Draws src\app\app.ico. Run it only to change the icon; the result is committed.
 #>
 . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.Drawing
@@ -33,5 +33,5 @@ foreach ($p in $pngs) {
     $at += $p[1].Length
 }
 foreach ($p in $pngs) { $w.Write([byte[]]$p[1]) }
-[IO.File]::WriteAllBytes((Join-Path $Root 'res\app.ico'), $out.ToArray())
-'res\app.ico drawn'
+[IO.File]::WriteAllBytes((Join-Path $Root 'src\app\app.ico'), $out.ToArray())
+'src\app\app.ico drawn'

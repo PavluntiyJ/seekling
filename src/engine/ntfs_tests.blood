@@ -278,3 +278,17 @@ test "no byte string can crash the reader of the MFT's own record" (seed: u64, m
     if mft_runs(mut r.view_of_mut()) is .Some(found) { for f in found { if f.0 > MAX_CLUSTERS || f.1 > MAX_CLUSTERS { ok = false } } }
     assert ok
 }
+
+test "names holding a zero are refused, including after non-ASCII" {
+    let ascii = wide("a")
+    ascii.push(0)
+    ascii.push(0)
+    assert name_utf8(ascii, 0, ascii.len()) is .None
+    let non_ascii = wide("é")
+    non_ascii.push(0)
+    non_ascii.push(0)
+    non_ascii.push_bytes(wide("a"))
+    assert name_utf8(non_ascii, 0, non_ascii.len()) is .None
+    let good = wide("éa")
+    assert name_utf8(good, 0, good.len()) == .Some(std.bytes.of_str("éa"))
+}

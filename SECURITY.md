@@ -41,4 +41,4 @@ it with planted copies. Version 0.1.0 lacked this. It does not help against some
 - Any program running as you can read the index or send messages to the window. It could do the same with Explorer.
 - "More options" loads other programs' Explorer extensions into SwiftFind. The normal menu does not.
 - Programs are not signed. Check `SHA256SUMS.txt`.
-- Blood 0.0.23 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.
+- Blood 0.0.25 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.

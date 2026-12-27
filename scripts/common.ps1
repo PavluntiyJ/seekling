@@ -9,10 +9,10 @@ $Bin = Join-Path $Root 'build\bin'
 # Pinned downloads. bootstrap.ps1 refuses anything with another hash.
 $Pins = @(
     @{
-        Name = 'blood'; Version = '0.0.23'; Dir = 'blood-0.0.23'; Probe = 'bin\blood.exe'
-        Url = 'https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-windows-x86_64.zip'
-        File = 'blood-0.0.23-windows-x86_64.zip'
-        Sha256 = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'
+        Name = 'blood'; Version = '0.0.25'; Dir = 'blood-0.0.25'; Probe = 'bin\blood.exe'
+        Url = 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip'
+        File = 'blood-0.0.25-windows-x86_64.zip'
+        Sha256 = '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914'
     }
     @{
         Name = 'llvm'; Version = '23.1.7'; Dir = 'llvm-23.1.7'; Probe = 'bin\clang.exe'
@@ -22,7 +22,7 @@ $Pins = @(
     }
 )
 
-$env:PATH = "$Tools\blood-0.0.23\bin;$Tools\llvm-23.1.7\bin;$env:PATH"
+$env:PATH = "$Tools\$($Pins[0].Dir)\bin;$Tools\llvm-23.1.7\bin;$env:PATH"
 $env:BLOOD_CC = ("$Tools\llvm-23.1.7\bin\clang.exe" -replace '\\', '/')
 $Version = (Get-Content -Raw (Join-Path $Root 'VERSION')).Trim()
 

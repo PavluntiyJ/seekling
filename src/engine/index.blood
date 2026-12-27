@@ -99,7 +99,8 @@ pub fn Index.path_into(ix: Index, i: u64, mut out: Vec<u8>) {
 pub fn Index.path(ix: Index, i: u64) -> str {
     let out: Vec<u8> = []
     ix.path_into(i, mut out)
-    std.text.from_utf8_lossy(out)
+    // Valid UTF-8, which is nearly every name, moves its buffer into the text without a copy.
+    std.bytes.Bytes.from_vec(move out).into_str_lossy()
 }
 
 /// Whether row `i` hangs from a root. A row whose parent was never seen does not.

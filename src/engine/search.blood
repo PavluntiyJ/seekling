@@ -77,6 +77,12 @@ priv fn last_slash(t: [u8]) -> u64 {
 
 priv fn starts(name: [u8], text: [u8]) -> bool { name.len() >= text.len() && fold_eq(name, 0, text) }
 
+/// The answer for one folder path ending in a separator.
+priv fn folder_bits(buf: [u8], text: [u8], cut: u64) -> u8 {
+    let bits: u8 = if has(buf, text) { UP_HAS } else { 0 }
+    if cut < text.len() && buf.len() - 1 >= cut && fold_eq(buf, buf.len() - 1 - cut, text[0..cut]) { bits | UP_ENDS } else { bits }
+}
+
 /// Tests every folder once per `path:` term, so that rows only look at their folder's answer.
 priv fn folders(ix: Index, text: [u8], stamp: std.sync.Atomic<u64>, mine: u64) -> Vec<u8> needs { std.tasks.Tasks } {
     let out: Vec<u8> = Vec.filled(ix.len(), 0u8)
@@ -87,6 +93,7 @@ priv fn folders(ix: Index, text: [u8], stamp: std.sync.Atomic<u64>, mine: u64) -
     }
     std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 16384) { c, mut part =>
         let buf: Vec<u8> = []
+        let folded: Vec<u8> = []
         for k in 0..part.len() {
             if k & 1023 == 0 && stamp.load(.Relaxed) != mine { break }
             let i = c * 16384 + k
@@ -94,10 +101,10 @@ priv fn folders(ix: Index, text: [u8], stamp: std.sync.Atomic<u64>, mine: u64) -
             buf.clear()
             ix.path_into(i, mut buf)
             buf.push(92)
-            if has_wide(buf) { buf = fold_text(buf) }
-            let bits: u8 = if has(buf, text) { UP_HAS } else { 0 }
-            if cut < text.len() && buf.len() - 1 >= cut && fold_eq(buf, buf.len() - 1 - cut, text[0..cut]) { bits |= UP_ENDS }
-            part[k] = bits
+            if has_wide(buf) {
+                fold_into(buf, mut folded)
+                part[k] = folder_bits(folded, text, cut)
+            } else { part[k] = folder_bits(buf, text, cut) }
         }
     }
     out
@@ -117,7 +124,7 @@ priv fn test_row(ix: Index, q: Query, l: Leaf, i: u64, ups: Vec<u8>, mut buf: Ve
         .Exact(text) => if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); buf.view_of().eq(text) } else { ix.name(i).len() == text.len() && fold_eq(ix.name(i), 0, text) },
         .Ends(text) => {
             let tail = text.view_of()[0..text.len() - 1]
-            if ix.flags[i] & F_WIDE != 0 { ends(fold_text(ix.name(i)), tail) } else { ends(ix.name(i), tail) }
+            if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); ends(buf, tail) } else { ends(ix.name(i), tail) }
         }
         .Wild(text) => if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); wild(buf, text) } else { wild(ix.name(i), text) },
         .Regex(k) => q.regexes[k].is_match_bytes_at(ix.name(i), 0),

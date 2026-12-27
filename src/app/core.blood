@@ -129,7 +129,7 @@ pub fn grouped(n: u64) -> str {
         if i > 0 && (d.len() - i) % 3 == 0 { out.push_byte(',') }
         out.push_byte(d.byte(i))
     }
-    std.text.from_utf8_lossy(out)
+    out.into_str_lossy()
 }
 
 pub fn size_text(n: u64) -> str {

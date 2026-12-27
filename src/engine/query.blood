@@ -194,7 +194,7 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
         // '|' belongs to the pattern. '>' does too, unless it can close a group.
         let (w, _) = word(mut p, false, p.groups > 0)?
         if w.len() == 0 { fail BadQuery { at, why: "regex: needs a pattern" } }
-        let text = std.text.from_utf8(w) catch { _ => fail BadQuery { at, why: "the pattern is not text" } }
+        let text = std.Vec.into_str(move w) catch { _ => fail BadQuery { at, why: "the pattern is not text" } }
         let m = regex.Matcher.compile("(?i)$text", regex.CompileOptions { budget: .Runtime }) catch {
             _ => fail BadQuery { at, why: "the regular expression is not valid" }
         }
@@ -233,28 +233,28 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
         if cur.len() > 0 { list.push(move cur) }
         if list.len() == 0 { fail BadQuery { at, why: "ext: needs an extension such as ext:png;jpg" } }
         let folded: Vec<Vec<u8>> = []
-        for e in list { folded.push(fold_text(e)) }
+        for e in move list { folded.push(fold_owned(move e)) }
         return leaf(mut p, .Ext(folded))?
     }
     if key == "file:" || key == "folder:" || key == "files:" || key == "folders:" {
         let k = leaf(mut p, .Kind(key == "folder:" || key == "folders:"))?
         if w.len() == 0 { return k }
-        let t = leaf(mut p, text_leaf(w, quoted))?
+        let t = leaf(mut p, text_leaf(move w, quoted))?
         return node(mut p, .And { a: k, b: t })?
     }
     if key == "path:" {
         if w.len() == 0 { fail BadQuery { at, why: "path: needs some text" } }
-        return leaf(mut p, .Path(slashes(fold_text(w))))?
+        return leaf(mut p, .Path(slashes(fold_owned(move w))))?
     }
     if key == "exact:" {
         if w.len() == 0 { fail BadQuery { at, why: "exact: needs a name" } }
-        return leaf(mut p, .Exact(fold_text(w)))?
+        return leaf(mut p, .Exact(fold_owned(move w)))?
     }
     if w.len() == 0 {
         if quoted || key != "" { return leaf(mut p, .All)? }
         fail BadQuery { at, why: "a search term is missing" }
     }
-    leaf(mut p, text_leaf(w, quoted))?
+    leaf(mut p, text_leaf(move w, quoted))?
 }
 
 priv fn slashes(move t: Vec<u8>) -> Vec<u8> {
@@ -262,8 +262,9 @@ priv fn slashes(move t: Vec<u8>) -> Vec<u8> {
     t
 }
 
-priv fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
-    let t = fold_text(w)
+/// A name ending in `*` and ASCII text after it becomes the cheaper `.Ends` scan.
+priv fn text_leaf(move w: Vec<u8>, quoted: bool) -> Leaf {
+    let t = fold_owned(move w)
     let wild = false
     let path = false
     for c in t {
@@ -272,12 +273,18 @@ priv fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
     }
     if path { return .Path(t) }
     if wild && !quoted {
-        let tail: Vec<u8> = []
-        tail.push_bytes(t.view_of()[1..])
-        for c in tail { if c == 0 || c >= 128 || c == 42 || c == 63 { return .Wild(t) } }
-        if t[0] != 42 || tail.len() == 0 { return .Wild(t) }
-        tail.push(0)
-        return .Ends(tail)
+        let clean = t.len() > 1
+        if clean {
+            for i in 1..t.len() {
+                let c = t[i]
+                if c == 0 || c >= 128 || c == 42 || c == 63 { clean = false; break }
+            }
+        }
+        if !clean || t[0] != 42 { return .Wild(t) }
+        for i in 1..t.len() { t[i - 1] = t[i] }
+        t.truncate(t.len() - 1)
+        t.push(0)
+        return .Ends(t)
     }
     let ascii = !has_wide(t)
     .Name { text: t, ascii }
@@ -286,12 +293,34 @@ priv fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
 /// Lower-cases ASCII and, when there is any, other text by simple case mapping. Unpaired surrogates, which
 /// Windows allows in names, stay as they are.
 pub fn fold_text(t: [u8]) -> Vec<u8> {
-    let out = Vec.with_capacity<u8>(t.len())
     if !has_wide(t) {
+        let out = Vec.with_capacity<u8>(t.len())
         for b in t { out.push(fold(b)) }
         return out
     }
-    if t.is_valid_utf8() { return std.bytes.of_str(std.text.from_utf8_lossy(t).lower()) }
+    if t.is_valid_utf8() {
+        let low = std.text.from_utf8_lossy(t).lower()
+        return std.text.into_bytes(move low).into_vec()
+    }
+    fold_malformed(t)
+}
+
+/// Like `fold_text`, but keeps an ASCII buffer in place and moves a valid UTF-8 one through `lower`.
+pub fn fold_owned(move t: Vec<u8>) -> Vec<u8> {
+    if !has_wide(t) {
+        for i in 0..t.len() { t[i] = fold(t[i]) }
+        return t
+    }
+    if t.view_of().is_valid_utf8() {
+        let low = std.bytes.Bytes.from_vec(move t).into_str_lossy().lower()
+        return std.text.into_bytes(move low).into_vec()
+    }
+    fold_malformed(t)
+}
+
+/// Lower-cases WTF-8 text, keeping unpaired surrogate sequences as they are.
+priv fn fold_malformed(t: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(t.len())
     let from: u64 = 0
     let at: u64 = 0
     while at < t.len() {
@@ -307,7 +336,10 @@ pub fn fold_text(t: [u8]) -> Vec<u8> {
 }
 
 priv fn fold_part(t: [u8], mut out: Vec<u8>) {
-    if t.is_valid_utf8() { out.push_bytes(std.bytes.of_str(std.text.from_utf8_lossy(t).lower())) } else { for b in t { out.push(fold(b)) } }
+    if t.is_valid_utf8() {
+        let low = std.text.from_utf8_lossy(t).lower()
+        out.push_str(low)
+    } else { for b in t { out.push(fold(b)) } }
 }
 
 priv const KB: u64 = 1024

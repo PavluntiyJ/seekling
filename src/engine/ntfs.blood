@@ -32,21 +32,25 @@ pub fn flags_of(attrs: u32) -> u8 {
 /// Decodes a UTF-16 name to UTF-8. Unpaired surrogates survive as WTF-8. A name holding a zero is
 /// refused, because zero ends names in the index.
 pub fn name_utf8(d: [u8], at: u64, bytes: u64) -> Option<Vec<u8>> {
-    if bytes == 0 || bytes % 2 != 0 || at + bytes > d.len() { return .None }
-    let ascii = true
-    for i in 0..bytes / 2 {
+    if bytes == 0 || bytes % 2 != 0 || bytes > d.len() || at > d.len() - bytes { return .None }
+    let n = bytes / 2
+    // ASCII names, which are most of them, are decoded in the same pass that checks them.
+    let out = Vec.with_capacity<u8>(n)
+    let wide: bool = for i in 0..n {
         let u = std.bytes.load_u16_le(d, at + i * 2)
         if u == 0 { return .None }
-        if u >= 128 { ascii = false }
+        if u >= 128 { break true }
+        out.push(u.to_u8())
+    } else { false }
+    if !wide { return .Some(out) }
+    out.clear()
+    let units = Vec.with_capacity<u16>(n)
+    for i in 0..n {
+        let u = std.bytes.load_u16_le(d, at + i * 2)
+        if u == 0 { return .None }
+        units.push(u)
     }
-    let out = Vec.with_capacity<u8>(bytes / 2)
-    if ascii {
-        for i in 0..bytes / 2 { out.push(d[at + i * 2]) }
-    } else {
-        let units = Vec.with_capacity<u16>(bytes / 2)
-        for i in 0..bytes / 2 { units.push(std.bytes.load_u16_le(d, at + i * 2)) }
-        std.utf16.utf16_to_wtf8_into(units, mut out)
-    }
+    std.utf16.utf16_to_wtf8_into(units, mut out)
     .Some(out)
 }
 

@@ -13,6 +13,11 @@ Worth doing next, most useful first:
 6. A code-signing certificate, so that SmartScreen trusts the download.
 7. Indexing chosen folders and network drives.
 
+For a later release: find out why building an index takes about 40% longer since `a650016` (median 437 ms before,
+607 ms after, 1 million made-up rows, 8 runs each, Ryzen 7 9700X, Blood 0.0.23). That merge did not change the build
+code. Leaving out its new calls to `sort_names` and `cmp_fold`, or inlining `cmp_fold`, did not help. Next: time
+sorting and linking parents apart, and try without `fold_into`, `mark_folders` and `locate_hit`.
+
 Exists but not used by the app: reading the MFT directly. `sf index` does it when run as administrator.
 It has unit tests on made-up records but has never run on a real drive, because that needs elevation. The normal scan
 already meets the 10 seconds per million files goal, so the app does not ask for it.
