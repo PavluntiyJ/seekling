@@ -1,7 +1,7 @@
 /// `sf`: the command line and the benchmarks.
 Package {
     name: "cli"
-    version: "0.1.2"
+    version: "0.1.3"
     entry: "cli.main"
     deps: [Dep { name: "engine" }, Dep { name: "native", allow_ffi: true }]
     windows: Windows {
