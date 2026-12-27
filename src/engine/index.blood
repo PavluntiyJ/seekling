@@ -152,6 +152,9 @@ pub fn Index.find(ix: Index, rec: u32) -> Option<u32> {
     if rows.len() == 0 { .None } else { .Some(rows[0]) }
 }
 
+/// "." and ".." stand for a folder itself and the one above it, never for a file in it.
+pub fn dot_name(name: [u8]) -> bool { name.len() > 0 && name.len() <= 2 && name[0] == '.' && name[name.len() - 1] == '.' }
+
 @inline
 pub fn fold(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
 
@@ -214,9 +217,12 @@ pub fn Builder.new() -> Builder {
 
 pub fn Builder.len(b: Builder) -> u64 { b.rec.len() }
 
-/// Adds a row. Rows that would overflow the 32-bit name offsets are refused.
+/// Whether one more row, with a name of `name` bytes, keeps within the 32-bit row numbers and name offsets.
+priv fn fits(rows: u64, names: u64, name: u64) -> bool { rows < 0xFFFF_FFF0 && names + name + 1 < 0xFFFF_FFFF }
+
+/// Adds a row. Rows that would overflow the 32-bit row numbers or name offsets are refused.
 pub fn Builder.add(mut b: Builder, rec: u32, seq: u16, parent: u32, flags: u8, size: u64, mtime: u32, name: [u8]) -> bool {
-    if b.names.len() + name.len() + 1 >= 0xFFFF_FFFF || b.rec.len() >= 0xFFFF_FFF0 { return false }
+    if !fits(b.rec.len(), b.names.len(), name.len()) { return false }
     b.names.push_bytes(name)
     b.names.push(0)
     b.off.push(b.names.len().to_u32())
@@ -381,7 +387,7 @@ priv fn folder(ix: Index, rec: u32) -> Option<u32> {
 /// or dropped.
 ///
 /// Every live row hangs from the root afterwards: what is in a deleted folder goes with it, and so
-/// does a file whose folder is unknown.
+/// does a file whose folder is unknown. A folder that would end up below itself stays where it was.
 pub fn Index.apply(mut ix: Index, changes: Vec<Change>) -> Vec<u32> {
     let hits: Vec<u32> = []
     if changes.len() == 0 { return hits }
@@ -418,7 +424,7 @@ pub fn Index.apply(mut ix: Index, changes: Vec<Change>) -> Vec<u32> {
         let later: Vec<u32> = []
         for i in waiting {
             if changes[i.to_u64()] is .Set(rows) {
-                if give_up || ready(ix, rows) { set(mut ix, mut moved, mut hits, rows) } else { later.push(i) }
+                if give_up || ready(ix, moved, rows) { set(mut ix, mut moved, mut hits, rows) } else { later.push(i) }
             }
         }
         if later.len() == waiting.len() { give_up = true }
@@ -459,8 +465,27 @@ priv fn sweep(mut ix: Index, moved: Map<u32, u32>, mut hits: Vec<u32>) {
     }
 }
 
-priv fn ready(ix: Index, rows: Vec<Row>) -> bool {
-    for r in rows { if r.rec != ROOT_REC && folder(ix, r.parent) is .None { return false } }
+/// Whether the folders the rows go in are known, and no folder would be below itself there. That can
+/// pass, because its new parent may be moving out of it later in the batch.
+priv fn ready(ix: Index, moved: Map<u32, u32>, rows: Vec<Row>) -> bool {
+    for r in rows {
+        if r.rec == ROOT_REC { continue }
+        let .Some(up) = folder(ix, r.parent) else { return false }
+        if r.flags & F_DIR != 0 && below_itself(ix, moved, r.rec, up) { return false }
+    }
+    true
+}
+
+/// Whether folder `rec` would be below itself in `up`: `up` or a folder above it is then its own row.
+/// Goes on through dead folders, since what is in them may yet be moved out.
+priv fn below_itself(ix: Index, moved: Map<u32, u32>, rec: u32, up: u32) -> bool {
+    let at = up
+    for _ in 0..MAX_DEPTH {
+        let k = at.to_u64()
+        if ix.rec[k] == rec && !ix.is_dead(k) { return true }
+        if ix.parent[k] == NONE { return false }
+        at = current(moved, ix.parent[k])
+    }
     true
 }
 
@@ -470,7 +495,7 @@ priv fn set(mut ix: Index, mut moved: Map<u32, u32>, mut hits: Vec<u32>, rows: V
         let kept = false
         for r in rows {
             let up: u32 = folder(ix, r.parent) ?? NONE
-            if ix.parent[i.to_u64()] == up && same(ix.name(i.to_u64()), r.name) { kept = true }
+            if current(moved, ix.parent[i.to_u64()]) == up && same(ix.name(i.to_u64()), r.name) { kept = true }
         }
         if !kept { kill(mut ix, mut hits, i) }
     }
@@ -491,6 +516,20 @@ priv fn put(mut ix: Index, mut moved: Map<u32, u32>, mut hits: Vec<u32>, row: Ro
     let lost = up == NONE && row.rec != ROOT_REC
     let wide: u8 = if has_wide(row.name) { F_WIDE } else { 0 }
     let flags = (row.flags & ~(F_DEAD | F_WIDE)) | wide
+    // A loop of folders would cut them all off from the root. What takes the new parent out of this one
+    // isn't known, perhaps not yet, so it stays where it was, under its old name.
+    if up != NONE && flags & F_DIR != 0 && below_itself(ix, moved, row.rec, up) {
+        for i in ix.rows_of(row.rec) {
+            let k = i.to_u64()
+            ix.size[k] = row.size
+            ix.mtime[k] = row.mtime
+            ix.flags[k] = (flags & ~F_WIDE) | (ix.flags[k] & F_WIDE)
+            hits.push(i)
+        }
+        return
+    }
+    // When there is no room for a new row, the old one is better than none.
+    let space = fits(ix.len(), ix.names.len(), row.name.len())
     let replaced = NONE
     let found = false
     for i in ix.rows_of(row.rec) {
@@ -501,12 +540,12 @@ priv fn put(mut ix: Index, mut moved: Map<u32, u32>, mut hits: Vec<u32>, row: Ro
             ix.flags[k] = flags
             found = true
             hits.push(i)
-        } else if !link {
+        } else if !link && (lost || space) {
             kill(mut ix, mut hits, i)
             if flags & F_DIR != 0 { replaced = i }
         }
     }
-    if found || lost || ix.names.len() + row.name.len() + 1 >= 0xFFFF_FFFF { return }
+    if found || lost || !space { return }
     let at = ix.len().to_u32()
     hits.push(at)
     ix.names.push_bytes(row.name)

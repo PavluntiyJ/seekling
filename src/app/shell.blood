@@ -35,7 +35,8 @@ pub fn open_selected(l: Look) needs { Win } {
 /// Opens each file's folder with the file selected.
 pub fn reveal_selected(l: Look) needs { Win } {
     for p in paths(l, 10) {
-        let id = Win.pidl(wide(p))
+        let .Some(full) = openable(p) else { continue }
+        let id = Win.pidl(wide(full))
         if id == 0 { continue }
         let _ = Win.reveal(id, 0, 0, 0)
         Win.drop_pidl(id)
@@ -55,15 +56,23 @@ pub fn copy_selected(l: Look, names: bool) needs { Win } {
     for p in paths(l, std.u64.MAX) { lines.push(if names { split_path(p).1.clone() } else { p.clone() }) }
     if lines.len() == 0 { return }
     let w = wide(std.text.join(lines, "\r\n"))
-    if Win.open_clipboard(l.h) == 0 { return }
-    let _ = Win.empty_clipboard()
+    // The text is ready before what the clipboard holds now is thrown away.
     let m = Win.alloc(2, w.len() * 2)
-    if m != 0 {
-        Win.copy_wide(Win.lock(m), w, w.len() * 2)
-        let _ = Win.unlock(m)
-        // The clipboard owns the memory from here on, unless it refuses it.
-        if Win.set_clipboard(13, m) == 0 { let _ = Win.free(m) }
+    if m == 0 { return }
+    let at = Win.lock(m)
+    if at == 0 {
+        let _ = Win.free(m)
+        return
     }
+    Win.copy_wide(at, w, w.len() * 2)
+    let _ = Win.unlock(m)
+    if Win.open_clipboard(l.h) == 0 {
+        let _ = Win.free(m)
+        return
+    }
+    let _ = Win.empty_clipboard()
+    // The clipboard owns the memory from here on, unless it refuses it.
+    if Win.set_clipboard(13, m) == 0 { let _ = Win.free(m) }
     let _ = Win.close_clipboard()
 }
 
@@ -125,7 +134,8 @@ priv fn method(this: u64, slot: u64) -> u64 needs { Win } {
 priv fn explorer_menu(l: Look, p: Point) needs { Win, Com } {
     let all = paths(l, 1)
     if all.len() == 0 { return }
-    let id = Win.pidl(wide(all[0]))
+    let .Some(full) = openable(all[0]) else { return }
+    let id = Win.pidl(wide(full))
     if id == 0 { return }
     defer Win.drop_pidl(id)
     let folder: u64 = 0
@@ -181,7 +191,7 @@ pub fn change(l: Look, f: (mut Settings) -> ()) needs { Win } {
 }
 
 /// The settings menu. Returns true to quit.
-pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
+pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
     let s = std.hot.try_with_box<Data, Settings>(l.data) { d => d.settings.clone() } ?? Settings {}
     let m = Win.menu()
     let theme = Win.menu()
@@ -197,8 +207,13 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
     }
     if !listed { item(keys, 19, s.hotkey, true) }
     let drives = Win.menu()
-    let vols = native.volumes()
-    for i in 0..vols.len() { item(drives, 40 + i, "${vols[i].label}  ${vols[i].fs}${if vols[i].live { "" } else { " (updated only by F5)" }}", !s.skip.contains(vols[i].label)) }
+    // The list the index threads made. Asking Windows here would hang the window on a bad drive.
+    let vols = std.hot.try_with_box<Data, Vec<native.Volume>>(l.data) { d => d.mail.with_mutex { mut m => m.drives.clone() } } ?? []
+    for i in 0..vols.len() {
+        let v = vols[i].clone()
+        let note = if foreign(v.fs) { " (experimental)" } else if v.live { "" } else { " (updated only by F5)" }
+        item(drives, 40 + i, "${v.label}  ${v.fs}$note", wanted(v.fs, v.label, s.skip, s.include))
+    }
     if from_tray { item(m, 1, "Show $NAME", false); line(m) }
     sub(m, theme, "Theme")
     sub(m, keys, "Global shortcut")
@@ -249,11 +264,18 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
         }
     }
     else if id >= 40 && id < 40 + vols.len() {
-        let label = vols[id - 40].label.clone()
+        let v = vols[id - 40].clone()
+        let on = !wanted(v.fs, v.label, s.skip, s.include)
+        // Only Yes switches an experimental drive on; No is the default.
+        if on && foreign(v.fs) {
+            let text = "Index ${v.label} anyway? This is experimental.\n\nWindows can't read this file system by itself and depends on another driver. With the WinBtrfs driver, a full scan was measured to take about 1 KB of system memory for every folder, and Windows gives it back only when it restarts.\n\nYes switches ${v.label} on. If it has no saved index, it is scanned once now."
+            if Win.message_box(l.h, wide(text), wide(NAME), 0x134) != 6 { return false }
+        }
         let _ = std.hot.try_with_box_mut<Data, i32>(l.data) { mut d =>
-            if d.settings.skip.contains(label) { d.settings.skip.retain { x => x != label } } else { d.settings.skip.push(label.clone()) }
-            d.mail.with_mutex { mut m => m.skip = d.settings.skip.clone() }
-            wake(d.wires)
+            set_drive(mut d.settings, v.fs, v.label, on)
+            let yes: Vec<Yes> = []
+            if on && foreign(v.fs) { yes.push(Yes { label: v.label.clone(), serial: v.serial, first: true }) }
+            apply_choice(d, yes)
             0
         }
     }
@@ -263,22 +285,29 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win, native.K32 } {
 pub fn help(l: Look) needs { Win } { let _ = Win.message_box(l.h, wide(HELP), wide("Searching with $NAME"), 0) }
 
 /// Asks the index threads to check drives without a journal, or with `rebuild` to index every drive again.
-/// Drives where that costs memory for good are scanned only if the user agrees.
-pub fn request(l: Look, rebuild: bool) needs { Win, native.K32 } {
-    let skip = std.hot.try_with_box<Data, Vec<str>>(l.data) { d => d.settings.skip.clone() } ?? []
+/// Experimental drives, where that can cost memory for good, are scanned only if the user agrees.
+pub fn request(l: Look, rebuild: bool) needs { Win } {
+    let s = std.hot.try_with_box<Data, Settings>(l.data) { d => d.settings.clone() } ?? Settings {}
+    // Before the index threads have listed the drives nothing is named, so nothing experimental is scanned.
+    let vols = std.hot.try_with_box<Data, Vec<native.Volume>>(l.data) { d => d.mail.with_mutex { mut m => m.drives.clone() } } ?? []
     let dear: Vec<str> = []
-    for v in native.volumes() { if costly(v.fs) && !skip.contains(v.label) { dear.push(v.label.clone()) } }
+    let yes: Vec<Yes> = []
+    for v in vols {
+        if !foreign(v.fs) || !wanted(v.fs, v.label, s.skip, s.include) { continue }
+        dear.push(v.label.clone())
+        yes.push(Yes { label: v.label.clone(), serial: v.serial, first: false })
+    }
     let agreed = false
     if dear.len() > 0 {
         let names = std.text.join(dear, ", ")
-        let text = "Scan $names too?\n\nWith Btrfs, a full scan takes about 1 KB of system memory for every folder, and Windows gives it back only when it restarts.\n\nNo leaves $names as it was at the last scan and goes on with the other drives."
+        let text = "Scan $names too?\n\nWindows can't read ${if dear.len() == 1 { "this drive" } else { "these drives" }} by itself. With the WinBtrfs driver, a full scan takes about 1 KB of system memory for every folder, and Windows gives it back only when it restarts.\n\nNo leaves $names as it was at the last scan and goes on with the other drives."
         // Yes and No, a warning sign, and No as the default.
         agreed = Win.message_box(l.h, wide(text), wide(NAME), 0x134) == 6
     }
     let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
         d.mail.with_mutex { mut m =>
             if rebuild { m.rebuilds += 1 } else { m.rescans += 1 }
-            if agreed { m.costly += 1 }
+            if agreed { for y in yes { m.yes.push(Yes { label: y.label.clone(), serial: y.serial, first: y.first }) } }
         }
         wake(d.wires)
         0
@@ -305,7 +334,8 @@ pub fn set_tray(l: Look, on: bool) needs { Win } {
     let tip = wide(NAME)
     for i in 0..tip.len() { b.put_u16_le(40 + i * 2, tip[i]) }
     let _ = Win.tray(if on { 0 } else { 2 }, b)
-    let n = l
+    // `l` may be from before a menu, during which fonts and brushes were replaced.
+    let n = look(l.h) ?? l
     n.tray = on
     set_look(n)
 }

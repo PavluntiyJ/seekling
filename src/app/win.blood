@@ -132,6 +132,7 @@ pub shareable extern service Win {
     fn module(name: u64) -> u64 = "GetModuleHandleW"
     fn mutex(sec: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
     fn exe_path(m: u64, @ptr mut out: [u16], n: u32) -> u32 = "GetModuleFileNameW"
+    fn full_path(@ptr path: [u16], n: u32, @ptr mut out: [u16], part: u64) -> u32 = "GetFullPathNameW"
     fn local_time(zone: u64, @ptr t: [u16], @ptr mut out: [u16]) -> i32 = "SystemTimeToTzSpecificLocalTime"
 }
 
@@ -139,6 +140,7 @@ pub shareable extern service Win {
 pub extern service Procs {
     @c_symbol("swiftfind_window") fn window() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
     @c_symbol("swiftfind_list") fn list() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
+    @c_symbol("swiftfind_session") fn session() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
 }
 
 /// Calls through COM method tables. Only `main` can provide this.

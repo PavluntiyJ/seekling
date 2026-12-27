@@ -22,9 +22,11 @@ anyone who can read that folder can read your file names.
 - Index files: magic, exact length and a checksum, then every offset, name, flag and record number, the name order, and that every
   file hangs from the root through folders only. Anything wrong means a rebuild. The checksum finds damage; it does not prove who
   wrote the file, so a program running as you can still plant a well-formed index with false names.
-- Opening a result hands Windows a full path on a drive letter and nothing else, whatever the index says.
+- Opening a result, showing it in its folder and "More options" hand Windows a full path on a drive letter and nothing else, whatever
+  the index says: no empty, `.` or `..` part, no `/`, second colon or control character. Windows itself still drops dots and spaces at the end of a name.
 - Journal and MFT records: every length and offset is checked, and bad ones are skipped. Random bytes are part of the tests.
-- Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed.
+- Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed. The folder scan
+  stops at the same depth, does not enter junctions or links, and on drives without NTFS lists a folder once if the driver gives it an id.
 - Queries: limits on length and nesting, and a regular expression engine with a run-time budget.
 - Files are written to a temporary name and then renamed, so an interrupted write leaves the old index.
 

@@ -8,18 +8,41 @@ The data folder, if it is neither the usual one nor that of a portable copy.
 #>
 param([string]$From = $PSScriptRoot, [string]$Data, [switch]$KeepData)
 $ErrorActionPreference = 'Stop'
-$here = (Get-Location).Path
-$From = [IO.Path]::GetFullPath($From, $here).TrimEnd('\')
-if (-not $Data) { $Data = if (Test-Path "$From\portable.txt") { "$From\data" } else { "$env:LOCALAPPDATA\SwiftFind" } }
-$Data = [IO.Path]::GetFullPath($Data, $here).TrimEnd('\')
-if (-not (Test-Path "$From\SwiftFind.exe")) { throw "SwiftFind is not in $From" }
-$running = Get-Process SwiftFind -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$From\SwiftFind.exe" }
+# The full path, taken from PowerShell's current folder. Windows PowerShell 5.1 has no GetFullPath with a base.
+function Resolve-Folder([string]$Path) {
+    if (-not $Path) { throw 'An empty path is not a folder' }
+    $provider = $null; $drive = $null
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem') { throw "$Path is not a folder" }
+    $full = [IO.Path]::GetFullPath($full).TrimEnd('\')
+    # "C:" alone would mean the current folder of that drive.
+    if ($full.EndsWith(':')) { "$full\" } else { $full }
+}
+$From = Resolve-Folder $From
+# Paths are taken literally: a folder named app[1] must not stand for its neighbour app1.
+if (-not $Data) { $Data = if (Test-Path -LiteralPath "$From\portable.txt") { [IO.Path]::Combine($From, 'data') } else { "$env:LOCALAPPDATA\SwiftFind" } }
+$Data = Resolve-Folder $Data
+$exe = [IO.Path]::Combine($From, 'SwiftFind.exe')
+if (-not (Test-Path -LiteralPath $exe)) { throw "SwiftFind is not in $From" }
+$running = Get-Process SwiftFind -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
 if ($running) { throw 'SwiftFind is running. Quit it first.' }
 # Only what the installer and the app put there, so nothing else in these folders is touched.
-foreach ($f in 'SwiftFind.exe', 'sf.exe', 'vcruntime140.dll', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1') { Remove-Item "$From\$f" -Force -ErrorAction SilentlyContinue }
+foreach ($f in 'SwiftFind.exe', 'sf.exe', 'vcruntime140.dll', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1') {
+    Remove-Item -LiteralPath ([IO.Path]::Combine($From, $f)) -Force -ErrorAction SilentlyContinue
+}
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SwiftFind.lnk"
-if ((Test-Path $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq "$From\SwiftFind.exe") { Remove-Item $link }
-if (-not $KeepData -and (Test-Path $Data)) { Remove-Item "$Data\*.sfidx", "$Data\settings.ini", "$Data\.*.sfidx.blood-tmp-*", "$Data\.settings.ini.blood-tmp-*" -Force -ErrorAction SilentlyContinue }
-if ((Test-Path "$From\portable.txt") -and (Get-Item "$From\portable.txt").Length -eq 0) { Remove-Item "$From\portable.txt" }
-foreach ($d in $Data, $From) { if ((Test-Path $d) -and -not (Get-ChildItem $d -Force)) { Remove-Item $d } }
+if ((Test-Path -LiteralPath $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $exe) { Remove-Item -LiteralPath $link }
+if (-not $KeepData -and (Test-Path -LiteralPath $Data)) {
+    Get-ChildItem -LiteralPath $Data -File -Force |
+        Where-Object { $_.Name -like '*.sfidx' -or $_.Name -eq 'settings.ini' -or $_.Name -like '.*.sfidx.blood-tmp-*' -or $_.Name -like '.settings.ini.blood-tmp-*' } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+$portable = [IO.Path]::Combine($From, 'portable.txt')
+if ((Test-Path -LiteralPath $portable) -and (Get-Item -LiteralPath $portable -Force).Length -eq 0) { Remove-Item -LiteralPath $portable -Force }
+foreach ($d in $Data, $From) {
+    # The root of a drive stays.
+    if ($d -eq [IO.Path]::GetPathRoot($d) -or -not (Test-Path -LiteralPath $d) -or (Get-ChildItem -LiteralPath $d -Force)) { continue }
+    # A folder someone is standing in can't go. Everything else is done by now.
+    try { Remove-Item -LiteralPath $d } catch { "The empty folder $d is in use and stays" }
+}
 'SwiftFind is removed'

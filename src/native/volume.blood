@@ -104,17 +104,48 @@ pub fn changes(h: u64, id: u64, from: u64) -> Changes needs { K32 } {
     if at == from { .None } else { .Some { recs, next: at } }
 }
 
-priv struct Dir { path: Vec<u8>, rec: u32 }
-/// The rows of one directory, and which of them to descend into.
-priv struct Found { rows: engine.Builder, dirs: Vec<u64>, denied: bool }
+/// A folder to list. `follow` opens what a reparse point stands for, and not the reparse point itself.
+priv struct Dir { path: Vec<u8>, rec: u32, follow: bool }
+/// The rows of one directory, which of them to descend into, and which directory the listing was of.
+priv struct Found { rows: engine.Builder, dirs: Vec<u64>, denied: bool, id: Option<(u64, u64, u64)> }
+
+/// The volume and the 128-bit id in a FileIdInfo buffer. An id of all zeros or all ones says nothing.
+priv fn known_id(b: [u8]) -> Option<(u64, u64, u64)> {
+    let low = std.bytes.load_u64_le(b, 8)
+    let high = std.bytes.load_u64_le(b, 16)
+    if (low == 0 && high == 0) || (low == std.u64.MAX && high == std.u64.MAX) { return .None }
+    .Some((std.bytes.load_u64_le(b, 0), low, high))
+}
+
+/// Which folder an open handle is. Listings can't say: where names differ only by case, both names may
+/// open the same folder.
+priv fn identity(h: u64) -> Option<(u64, u64, u64)> needs { K32 } {
+    let b: [u8; 24] = [0; 24]
+    // FileIdInfo.
+    if K32.dir_info(h, 18, mut b, 24) == 0 { return .None }
+    known_id(b)
+}
+
+/// Whether the name at `at` is `.` or `..`, which take 2 or 4 bytes of UTF-16.
+priv fn dots(b: [u8], at: u64, len: u64) -> bool {
+    (len == 2 || len == 4) && at + len <= b.len() && b[at] == '.' && b[at + 1] == 0 && (len == 2 || (b[at + 2] == '.' && b[at + 3] == 0))
+}
+
+/// Junctions and symbolic links lead elsewhere, maybe in circles. Cloud folders don't. A reparse point
+/// that doesn't say what it is counts as a link.
+priv fn is_link(attrs: u32, tag: u32) -> bool { attrs & 0x400 != 0 && (tag == 0 || tag & 0x2000_0000 != 0) }
 
 priv fn list(dir: Dir, real: bool) -> Found needs { K32 } {
-    let f = Found { rows: engine.Builder.new(), dirs: [], denied: false }
-    let h = K32.create_file(wide_path(dir.path), 0x0010_0001, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+    let f = Found { rows: engine.Builder.new(), dirs: [], denied: false, id: .None }
+    // A folder that has become a junction since it was listed must not be followed.
+    let how: u32 = if dir.follow { BACKUP } else { BACKUP | 0x0020_0000 }
+    let h = K32.create_file(wide_path(dir.path), 0x0010_0001, SHARE_ALL, 0, OPEN_EXISTING, how, 0)
     if h == INVALID {
         f.denied = true
         return f
     }
+    // Scans with record numbers go by those, and have no time for another call.
+    if !real { f.id = identity(h) }
     let b: Vec<u8> = Vec.filled(65536, 0u8)
     // FileIdExtdDirectoryRestartInfo. The older FileIdBoth classes also fetch short names, which
     // took 27 seconds for the 39,000 files of WinSxS\Manifests. They are for file systems that
@@ -136,15 +167,14 @@ priv fn list(dir: Dir, real: bool) -> Found needs { K32 } {
             let attrs = std.bytes.load_u32_le(b, at + 56)
             let len = std.bytes.load_u32_le(b, at + 60).to_u64()
             let id = std.bytes.load_u64_le(b, at + id_at)
-            let dots = len <= 4 && len > 0 && at + name_at + len <= b.len() && b[at + name_at] == '.' && b[at + name_at + 1] == 0 && (len == 2 || (b[at + name_at + 2] == '.' && b[at + name_at + 3] == 0))
-            if !dots && (!real || id & 0xFFFF_FFFF_FFFF < 0xFFFF_FFFF) && engine.ntfs.name_utf8(b, at + name_at, len) is .Some(name) {
+            if !dots(b.view_of(), at + name_at, len) && (!real || id & 0xFFFF_FFFF_FFFF < 0xFFFF_FFFF) && engine.ntfs.name_utf8(b, at + name_at, len) is .Some(name) {
                 let is_dir = attrs & 0x10 != 0
                 let size: u64 = if is_dir { 0 } else { std.bytes.load_u64_le(b, at + 40) }
                 let mtime = engine.ntfs.unix_time(std.bytes.load_u64_le(b, at + 24))
                 let rec: u32 = if real { id.to_u32() } else { 0 }
-                let _ = f.rows.add(rec, (id >> 48).to_u16(), dir.rec, engine.ntfs.flags_of(attrs), size, mtime, name)
-                // Junctions and symbolic links lead elsewhere, maybe in circles. Cloud folders don't.
-                let link = attrs & 0x400 != 0 && std.bytes.load_u32_le(b, at + tag_at) & 0x2000_0000 != 0
+                // A folder too big for an index is cut off.
+                if !f.rows.add(rec, (id >> 48).to_u16(), dir.rec, engine.ntfs.flags_of(attrs), size, mtime, name) { break }
+                let link = is_link(attrs, std.bytes.load_u32_le(b, at + tag_at))
                 if is_dir && !link { f.dirs.push(f.rows.len() - 1) }
             }
             if next == 0 { break }
@@ -158,43 +188,97 @@ priv fn list(dir: Dir, real: bool) -> Found needs { K32 } {
     f
 }
 
+/// Where Windows keeps the layers of its containers, such as those of Windows Sandbox: copies of its own files.
+priv const LAYERS: str = "programdata\\microsoft\\windows\\containers\\layers"
+
+/// Whether a path such as `C:\\ProgramData` is that folder. Each folder opened below it was measured to leave a handle
+/// open in Windows itself until it restarts, so it is listed but not entered: see ARCHITECTURE.md.
+priv fn is_layers(path: [u8]) -> bool {
+    if path.len() != 3 + LAYERS.len() || path[1] != ':' || path[2] != '\\' { return false }
+    for i in 0..LAYERS.len() { if engine.fold(path[3 + i]) != LAYERS.byte(i) { return false } }
+    true
+}
+
+/// What a scan has gathered so far.
+priv struct Walk {
+    all: engine.Builder
+    denied: u64
+    next_rec: u32
+    /// Windows can show one folder at two levels of its own path, so none is entered twice. Record
+    /// numbers in `entered` tell folders apart; without them it takes the ids in `seen`.
+    entered: Set<u32>
+    seen: Set<(u64, u64, u64)>
+}
+
+fn Walk.new(label: str) -> Walk {
+    let w = Walk { all: engine.Builder.new(), denied: 0, next_rec: 16, entered: Set.new(), seen: Set.new() }
+    let _ = w.all.add(engine.ROOT_REC, 5, engine.ROOT_REC, engine.F_DIR, 0, 0, std.bytes.of_str(label))
+    let _ = w.entered.insert(engine.ROOT_REC)
+    w
+}
+
+/// Adds the listing of `dir` and puts its folders into `below`. Returns false when the index is full.
+priv fn gather(mut w: Walk, dir: Dir, mut found: Found, real: bool, mut below: Vec<Dir>) -> bool {
+    if found.denied { w.denied += 1 }
+    // Another name of a folder that is here already.
+    if found.id is .Some(id) { if !w.seen.insert(id) { return true } }
+    // The limits of `Builder.add`, with a little to spare so that `next_rec` can't run out either.
+    let rows = found.rows.len()
+    if w.next_rec.to_u64() + rows >= 0xFFFF_FFF0 || w.all.len() + rows >= 0xFFFF_FFF0 || w.all.names.len() + found.rows.names.len() >= 0xFFFF_FFFF { return false }
+    if !real { for k in 0..rows { found.rows.rec[k] = w.next_rec; w.next_rec += 1 } }
+    for k in found.dirs {
+        if real && !w.entered.insert(found.rows.rec[k]) {
+            found.rows.rec[k] = engine.NONE
+            continue
+        }
+        let from = found.rows.off[k].to_u64()
+        let to = found.rows.off[k + 1].to_u64() - 1
+        let path = Vec.with_capacity<u8>(dir.path.len() + to - from + 1)
+        path.push_bytes(dir.path)
+        if path[path.len() - 1] != '\\' { path.push('\\') }
+        path.push_bytes(found.rows.names.view_of()[from..to])
+        if is_layers(path.view_of()) { continue }
+        // Links aren't in `dirs`, so a reparse point here is something like a cloud folder.
+        below.push(Dir { path, rec: found.rows.rec[k], follow: found.rows.flags[k] & engine.F_REPARSE != 0 })
+    }
+    w.all.join(found.rows)
+    true
+}
+
+/// How many folders are listed before their rows are joined, so that a wide level isn't held twice.
+priv const SLICE: u64 = 4096
+
 /// Scans a directory tree on all cores, one level at a time. `real` keeps NTFS record numbers;
 /// otherwise rows are numbered as they come. Returns the rows and how many folders were refused.
 /// Once `stop` is not zero it returns early with whatever it has.
 pub fn scan(root: str, label: str, real: bool, stop: std.sync.Atomic<u64>) -> (engine.Builder, u64) needs { K32, std.tasks.Tasks } {
-    let all = engine.Builder.new()
-    let _ = all.add(engine.ROOT_REC, 5, engine.ROOT_REC, engine.F_DIR, 0, 0, std.bytes.of_str(label))
-    let level: Vec<Dir> = [Dir { path: std.bytes.of_str(root), rec: engine.ROOT_REC }]
-    let denied: u64 = 0
-    let next_rec: u32 = 16
-    // Windows can show one folder at two levels of its own path, so none is entered twice.
-    let entered: Set<u32> = Set.new()
-    let _ = entered.insert(engine.ROOT_REC)
-    while level.len() > 0 && stop.load(.Relaxed) == 0 {
-        let found = std.tasks.par_map_dynamic(level, 8) { d =>
-            if stop.load(.Relaxed) == 0 { list(d, real) } else { Found { rows: engine.Builder.new(), dirs: [], denied: false } }
-        }
+    let w = Walk.new(label)
+    // The root may be a junction or a `subst` drive, so it is followed.
+    let level: Vec<Dir> = [Dir { path: std.bytes.of_str(root), rec: engine.ROOT_REC, follow: true }]
+    // How deep the folders in `level` are, counted as `engine.depths` does: the root is 1.
+    let depth: u64 = 1
+    let full = false
+    // What is in a folder at the depth limit would only be dropped again.
+    while level.len() > 0 && depth < engine.MAX_DEPTH && !full && stop.load(.Relaxed) == 0 {
         let below: Vec<Dir> = []
-        for i in 0..found.len() {
-            if found[i].denied { denied += 1 }
-            if !real { for k in 0..found[i].rows.len() { found[i].rows.rec[k] = next_rec; next_rec += 1 } }
-            for k in found[i].dirs {
-                if !entered.insert(found[i].rows.rec[k]) {
-                    found[i].rows.rec[k] = engine.NONE
-                    continue
-                }
-                let from = found[i].rows.off[k].to_u64()
-                let to = found[i].rows.off[k + 1].to_u64() - 1
-                let path = Vec.with_capacity<u8>(level[i].path.len() + to - from + 1)
-                path.push_bytes(level[i].path)
-                if path[path.len() - 1] != '\\' { path.push('\\') }
-                path.push_bytes(found[i].rows.names.view_of()[from..to])
-                below.push(Dir { path, rec: found[i].rows.rec[k] })
+        let from: u64 = 0
+        while from < level.len() && !full && stop.load(.Relaxed) == 0 {
+            let upto = std.num.min(from + SLICE, level.len())
+            let found = std.tasks.par_map_dynamic(level.view_of()[from..upto], 8) { d =>
+                if stop.load(.Relaxed) == 0 { list(d, real) } else { Found { rows: engine.Builder.new(), dirs: [], denied: false, id: .None } }
             }
-            all.join(found[i].rows)
+            for i in 0..found.len() {
+                if !gather(mut w, level[from + i], mut found[i], real, mut below) {
+                    full = true
+                    break
+                }
+            }
+            from = upto
         }
         level = move below
+        depth += 1
     }
+    let Walk { all, denied, .. } = move w
     (all, denied)
 }
 
@@ -217,6 +301,17 @@ priv fn position(label: str) -> Option<Journal> needs { K32 } {
     let j = journal(h)
     let _ = K32.close(h)
     j
+}
+
+/// The last part of the path in a FileNameInfo buffer: a length in bytes, then UTF-16.
+priv fn last_part(b: [u8]) -> Option<Vec<u8>> {
+    let len = std.bytes.load_u32_le(b, 0).to_u64()
+    // With an odd length the steps below would run into the length itself.
+    if len < 2 || len % 2 != 0 || 4 + len > b.len() { return .None }
+    let end = 4 + len
+    let from = end
+    while from > 4 && !(b[from - 2] == 92 && b[from - 1] == 0) { from -= 2 }
+    engine.ntfs.name_utf8(b, from, end - from)
 }
 
 /// The current names, size and date of a file, by its record number.
@@ -243,11 +338,7 @@ priv fn resolve(h: u64, t: engine.ntfs.Touched) -> Option<engine.Change> needs {
     if dir {
         // FileNameInfo: the path from the volume root. A folder has one name, so its last part will do.
         if K32.dir_info(f, 2, mut b.view_of_mut(), 65536) == 0 { return .None }
-        let end = 4 + std.bytes.load_u32_le(b, 0).to_u64()
-        if end > b.len() || end < 6 { return .None }
-        let from = end
-        while from > 4 && !(b[from - 2] == 92 && b[from - 1] == 0) { from -= 2 }
-        let .Some(name) = engine.ntfs.name_utf8(b, from, end - from) else { return .None }
+        let .Some(name) = last_part(b.view_of()) else { return .None }
         rows.push(engine.Row { rec: t.rec, seq: t.seq, parent: t.parent, flags, size, mtime, name })
     } else {
         // FileHardLinkInformation: the folder and name of every link.
@@ -332,7 +423,8 @@ priv fn read_mft(h: u64, label: str) -> Result<engine.Builder, MftError> needs {
     let none: [u8; 1] = [0]
     let info: [u8; 96] = [0; 96]
     let got: u32 = 0
-    if K32.ioctl(h, 0x0009_0064, none, 0, mut info, 96, mut got, 0) == 0 { return .Err(.NotNtfs) }
+    // The last field read ends at byte 72.
+    if K32.ioctl(h, 0x0009_0064, none, 0, mut info, 96, mut got, 0) == 0 || got < 72 { return .Err(.NotNtfs) }
     let cluster = std.bytes.load_u32_le(info, 44).to_u64()
     let rec = std.bytes.load_u32_le(info, 48).to_u64()
     let valid = std.bytes.load_u64_le(info, 56)

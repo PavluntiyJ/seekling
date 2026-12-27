@@ -6,10 +6,13 @@ The window indexes this computer's own drives into that folder, which is deleted
 are created and removed only inside it. Times go to reports\app.json; no file name does.
 
 Real drives without a change journal are left out, because every full pass over a WinBtrfs drive costs
-kernel memory until the next restart (see ARCHITECTURE.md). A temporary folder with a drive letter of its
-own stands in for them, and shows that such drives are scanned on F5 and at no other time.
+kernel memory until the next restart (see ARCHITECTURE.md). So are foreign drives, with a file system other than
+NTFS, ReFS, FAT, FAT32 or exFAT, which the app leaves off unless told otherwise. A temporary folder with a drive
+letter of its own stands in for drives without a journal, and shows that they are scanned on F5 and at no other time
+after the first start.
 .PARAMETER AllDrives
-Indexes the real drives without a journal too, three times: at the first start and on each F5.
+Indexes the real drives without a journal too, at the first start and on each F5. Foreign ones are switched on in
+settings.ini: the first start leaves them out, and each of three F5s scans them after a yes to the app's question.
 #>
 param([switch]$AllDrives)
 . "$PSScriptRoot\common.ps1"
@@ -29,27 +32,45 @@ try {
     $r = [ordered]@{}
     $data = "$tmp\data"; $live = "$tmp\live"; $id = "zq$PID$(Get-Random)"; $far = "zp$PID$(Get-Random)"
     New-Item -ItemType Directory $data, $live, "$tmp\slow" | Out-Null
-    $skip = @(if (-not $AllDrives) { & $sf volumes | ForEach-Object { if ($_ -match '^([A-Z]:).* no journal$') { $Matches[1] } } })
-    "skip=$($skip -join ',')" | Set-Content "$data\settings.ini"
+    # What sf says about the drives, before the test drive is added.
+    $volumes = @(& $sf volumes)
+    # Only these file systems are indexed unless settings.ini names a drive in include=. All others are foreign.
+    $foreign = @($volumes | ForEach-Object { if ($_ -match '^([A-Z]:) (.*) serial=' -and $Matches[2] -notin 'NTFS', 'ReFS', 'FAT', 'FAT32', 'exFAT') { $Matches[1] } })
+    # Without -AllDrives the foreign drives are off anyway. They are skipped too, so that a bug in the app can't scan one.
+    $skip = @(if (-not $AllDrives) { @($volumes | ForEach-Object { if ($_ -match '^([A-Z]:).* no journal$') { $Matches[1] } }) + $foreign | Select-Object -Unique })
+    # With -AllDrives they are switched on. The first start still leaves them out, and F5 brings them in after a yes.
+    $wanted = @(if ($AllDrives) { $foreign })
+    $answer = if ($wanted) { 'yes' } else { '' }
+    @("skip=$($skip -join ',')") + @(if ($wanted) { "include=$($wanted -join ',')" }) | Set-Content "$data\settings.ini"
     "drives left out: $(if ($skip) { $skip -join ', ' } else { 'none' })"
-    # Before it scans a Btrfs drive the app asks.
-    $answer = if ($AllDrives -and @(& $sf volumes) -match '^[A-Z]: btrfs ') { 'yes' } else { '' }
     $drive = New-TestDrive "$tmp\slow"
     if (-not (@(& $sf volumes) -match "^$drive.* no journal$")) { throw "$drive should be a drive without a journal" }
     Set-Content "$tmp\slow\$far-one.txt" 'x'
-    # The first start indexes every drive that is not left out.
+    # The first start indexes every drive that is neither left out nor foreign.
     $app = Start-App "$Bin\SwiftFind.exe" $data
     try {
         $r.first_window_ms = $app.WindowMs
         [void](Wait-Rows $app { $args[0] -gt 0 } 120)
         $r.first_results_ms = $app.Clock.Elapsed.TotalMilliseconds
         $r.stall_while_indexing_ms = Measure-Stall $app 1500
-        while (@(Get-ChildItem $data -Filter *.sfidx).Count -lt @(& $sf volumes).Count - $skip.Count) {
+        while (@(Get-ChildItem $data -Filter *.sfidx).Count -lt @(& $sf volumes).Count - $skip.Count - $wanted.Count) {
             if ($app.Clock.Elapsed.TotalSeconds -gt 180) { throw 'indexing did not finish in 3 minutes' }
             Start-Sleep -Milliseconds 100
         }
         Start-Sleep -Milliseconds 500
         $r.indexed_ms = $app.Clock.Elapsed.TotalMilliseconds
+        foreach ($d in $foreign) { if (Test-Path "$data\$($d[0])-*.sfidx") { throw "$d was scanned at the first start" } }
+        if ($wanted) {
+            Send-F5 $app $answer
+            $c = [Diagnostics.Stopwatch]::StartNew()
+            while ($wanted | Where-Object { -not (Test-Path "$data\$($_[0])-*.sfidx") }) {
+                if ($c.Elapsed.TotalSeconds -gt 180) { throw "F5 did not index $($wanted -join ', ') in 3 minutes" }
+                Start-Sleep -Milliseconds 100
+            }
+            Wait-Idle $app
+            Start-Sleep -Milliseconds 500
+        }
+        # The goals for the second start go by this, so what F5 brought in has to be counted.
         $r.rows = Get-Rows $app
     } finally { Stop-App $app }
 
@@ -123,6 +144,8 @@ try {
         $r.working_set_mb = $app.Process.WorkingSet64 / 1MB
         $r.private_mb = $app.Process.PrivateMemorySize64 / 1MB
     } finally { Stop-App $app }
+    # Neither a start nor F5 may touch a drive that is off.
+    if (-not $AllDrives) { foreach ($d in $foreign) { if (Test-Path "$data\$($d[0])-*.sfidx") { throw "$d was scanned although it is off" } } }
     foreach ($k in @($r.Keys)) { $r[$k] = [Math]::Round($r[$k], 1); "$k $($r[$k])" }
     New-Item -ItemType Directory -Force $Reports | Out-Null
     $r | ConvertTo-Json | Set-Content (Join-Path $Reports 'app.json')

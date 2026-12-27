@@ -72,11 +72,19 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         say("$n matches in $took\n")?
     } else if (verb == "sync" || verb == "watch") && args.len() >= 2 {
         let ix = open(args[1])?
+        // Without a root there is no drive letter to open the journal of.
+        if ix.root() == engine.NONE {
+            say("this index is empty: index the volume again\n")?
+            return 1
+        }
         let .Some(h) = native.open_journal(label_of(ix)) else {
             say("this volume has no change journal\n")?
             return 1
         }
-        let rounds: u64 = if verb == "watch" { (if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 }) * 4 } else { 1 }
+        defer { let _ = native.K32.close(h) }
+        let seconds = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 }
+        // Four rounds a second, and no more seconds than can be counted in rounds.
+        let rounds: u64 = if verb == "watch" { std.num.min(seconds, std.u64.MAX / 4) * 4 } else { 1 }
         for _ in 0..rounds {
             let t = std.perf.now_ns()
             let was = ix.next_usn
@@ -89,7 +97,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         }
         std.sys.Fs.write_atomic(args[1], engine.save(ix))?
     } else if verb == "bench" && args.len() >= 2 {
-        bench(std.num.parse_u64(args[1]) ?? 100_000)?
+        // The made-up index numbers its rows in 32 bits, and more would not fit in an index anyway.
+        bench(std.num.min(std.num.parse_u64(args[1]) ?? 100_000, 100_000_000))?
     } else {
         say(HELP)?
         return if verb == "" || verb == "help" { 0 } else { 2 }

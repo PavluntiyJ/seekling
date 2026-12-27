@@ -159,7 +159,7 @@ test "a deleted file goes even when its record belongs to a closed one now" {
         let drive = label(std.sys.Env.var("SystemRoot") ?? "C:\\Windows")
         let .Some(h) = open_journal(drive) else { assert false; return }
         // A folder on every Windows drive that only the system may open.
-        let ix = list(Dir { path: std.bytes.of_str("$drive\\"), rec: engine.ROOT_REC }, true).rows.finish()
+        let ix = list(Dir { path: std.bytes.of_str("$drive\\"), rec: engine.ROOT_REC, follow: true }, true).rows.finish()
         let shut = NONE_REC
         let seq: u16 = 0
         for i in 0..ix.len() { if std.text.from_utf8_lossy(ix.name(i)) == "System Volume Information" { shut = ix.rec[i]; seq = ix.seq[i] } }
@@ -269,5 +269,225 @@ priv fn long_run(top: str) needs { std.sys.Fs, std.sys.Process, K32, std.tasks.T
         assert denied == 1 && none.len() == 1
         let _ = cmd(["/c", "rmdir", "$top\\loop"])?
         std.sys.Fs.remove_tree("\\\\?\\$top\\a folder with quite a long name number 0")?
+    }
+}
+
+test "only . and .. are dots" {
+    assert dots(b".\0", 0, 2) && dots(b".\0.\0", 0, 4)
+    assert !dots(b"a\0", 0, 2) && !dots(b".\0a\0", 0, 4)
+    // Lengths that no file system gives, ending where the buffer does.
+    assert !dots(b".", 0, 1) && !dots(b".\0.", 0, 3)
+}
+
+test "a folder name from a buffer with an odd length is refused" {
+    assert name_in(b"\x04\0\0\0\\\0y\0") == "y"
+    assert name_in(b"\x08\0\0\0\\\0x\0\\\0y\0") == "y"
+    // The steps back through these would end inside the length, and take a byte of it for the name.
+    assert name_in(b"\x03\0\0\0a\0b") == ""
+    assert name_in(b"\x05\0\0\0a\0b\0c") == ""
+    // Longer than the buffer.
+    assert name_in(b"\x40\0\0\0a\0") == ""
+}
+
+priv fn name_in(b: [u8]) -> str {
+    if last_part(b) is .Some(n) { std.text.from_utf8_lossy(n) } else { "" }
+}
+
+test "a reparse point is a link unless it says it is something else" {
+    // A junction and a symbolic link.
+    assert is_link(0x410, 0xA000_0003) && is_link(0x400, 0xA000_000C)
+    // A cloud folder.
+    assert !is_link(0x410, 0x9000_001A)
+    assert is_link(0x410, 0)
+    assert !is_link(0x10, 0)
+}
+
+test "an id of all zeros or all ones is no id" {
+    let b: [u8; 24] = [0; 24]
+    b[0] = 7
+    assert known_id(b) is .None
+    for i in 8..24u64 { b[i] = 0xFF }
+    assert known_id(b) is .None
+    b[8] = 1
+    assert known_id(b) is .Some(_)
+}
+
+/// A listing with a folder `sub` that has `flags`, and a file.
+priv fn made_up(id: Option<(u64, u64, u64)>, flags: u8) -> Found {
+    let f = Found { rows: engine.Builder.new(), dirs: [0], denied: false, id }
+    let _ = f.rows.add(100, 0, engine.ROOT_REC, engine.F_DIR | flags, 0, 0, b"sub")
+    let _ = f.rows.add(101, 0, engine.ROOT_REC, 0, 0, 0, b"file")
+    f
+}
+
+test "a folder under two names is listed once" {
+    let w = Walk.new("T:")
+    let below: Vec<Dir> = []
+    let dir = Dir { path: std.bytes.of_str("T:\\"), rec: engine.ROOT_REC, follow: true }
+    let same: Option<(u64, u64, u64)> = .Some((1, 2, 3))
+    let first = made_up(same, 0)
+    assert gather(mut w, dir, mut first, false, mut below)
+    let again = made_up(same, 0)
+    assert gather(mut w, dir, mut again, false, mut below)
+    assert w.all.len() == 3 && below.len() == 1
+    // Another folder, and two that can't say which they are.
+    let others: Vec<Option<(u64, u64, u64)>> = [.Some((1, 4, 3)), .None, .None]
+    for id in others {
+        let next = made_up(id, 0)
+        assert gather(mut w, dir, mut next, false, mut below)
+    }
+    assert w.all.len() == 9 && below.len() == 4
+}
+
+test "a reparse folder that is no link is opened as what it stands for" {
+    let w = Walk.new("T:")
+    let below: Vec<Dir> = []
+    let dir = Dir { path: std.bytes.of_str("T:\\"), rec: engine.ROOT_REC, follow: true }
+    let cloud = made_up(.None, engine.F_REPARSE)
+    assert gather(mut w, dir, mut cloud, false, mut below)
+    let plain = made_up(.None, 0)
+    assert gather(mut w, dir, mut plain, false, mut below)
+    assert below.len() == 2 && below[0].follow && !below[1].follow
+}
+
+test "the layers of Windows containers are listed but not entered" {
+    assert is_layers(b"C:\\ProgramData\\Microsoft\\Windows\\Containers\\Layers")
+    assert is_layers(b"d:\\programdata\\MICROSOFT\\windows\\containers\\layers")
+    assert !is_layers(b"C:\\ProgramData\\Microsoft\\Windows\\Containers\\Layer5")
+    assert !is_layers(b"C:\\ProgramData\\Microsoft\\Windows\\Containers")
+    assert !is_layers(b"C:\\x\\ProgramData\\Microsoft\\Windows\\Containers\\Layers")
+    assert !is_layers(b"")
+    for real in [true, false] {
+        let w = Walk.new("C:")
+        let below: Vec<Dir> = []
+        let dir = Dir { path: std.bytes.of_str("C:\\ProgramData\\Microsoft\\Windows\\Containers"), rec: engine.ROOT_REC, follow: false }
+        let f = Found { rows: engine.Builder.new(), dirs: [0, 1], denied: false, id: .None }
+        let _ = f.rows.add(100, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"Layers")
+        let _ = f.rows.add(101, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"Other")
+        assert gather(mut w, dir, mut f, real, mut below)
+        assert w.all.len() == 3 && below.len() == 1
+        assert std.text.from_utf8_lossy(below[0].path) == "C:\\ProgramData\\Microsoft\\Windows\\Containers\\Other"
+    }
+}
+
+test "a scan stops when the index is full" {
+    let w = Walk.new("T:")
+    let below: Vec<Dir> = []
+    let dir = Dir { path: std.bytes.of_str("T:\\"), rec: engine.ROOT_REC, follow: true }
+    w.next_rec = 0xFFFF_FFEF
+    let more = made_up(.None, 0)
+    assert !gather(mut w, dir, mut more, false, mut below)
+    assert w.all.len() == 1 && below.len() == 0
+}
+
+test "a folder that became a junction is not followed, but the root of a scan is" {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try junction_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn listed(path: str, follow: bool, real: bool) -> Found needs { K32 } {
+    list(Dir { path: std.bytes.of_str(path), rec: engine.ROOT_REC, follow }, real)
+}
+
+priv fn junction_run(top: str) needs { std.sys.Fs, std.sys.Process, K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.sys.Nonzero } {
+    {
+        std.sys.Fs.make_dir_all("$top\\target\\sub")?
+        std.sys.Fs.write("$top\\target\\file.txt", b"x".to_vec())?
+        let _ = cmd(["/c", "mklink", "/J", "$top\\to", "$top\\target"])?
+        assert listed("$top\\to", false, true).rows.len() == 0
+        assert listed("$top\\to", true, true).rows.len() == 2
+        assert listed("$top\\target", false, true).rows.len() == 2
+        for real in [true, false] {
+            let (rows, denied) = scan("$top\\to", "T:", real, std.sync.Atomic.new(0u64))
+            assert denied == 0 && rows.len() == 3
+        }
+        // A junction inside the folder leads out of it, and nothing there is listed.
+        std.sys.Fs.make_dir_all("$top\\from")?
+        let _ = cmd(["/c", "mklink", "/J", "$top\\from\\out", "$top\\target"])?
+        for real in [true, false] {
+            let (rows, denied) = scan("$top\\from", "T:", real, std.sync.Atomic.new(0u64))
+            assert denied == 0 && rows.len() == 2
+        }
+        let _ = cmd(["/c", "rmdir", "$top\\from\\out"])?
+        // Two ways to one folder give one id, which only scans without record numbers ask for.
+        let id = listed("$top\\target", true, false).id
+        assert id is .Some(_)
+        assert listed("$top\\to", true, false).id == id
+        assert listed("$top\\target\\sub", true, false).id != id
+        assert listed("$top\\target", true, true).id is .None
+        // FileIdInfo agrees with the older call, so it is read at the right places.
+        let h = K32.create_file(wide_path(std.bytes.of_str("$top\\target")), 0x80, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+        assert h != INVALID
+        let info: [u8; 52] = [0; 52]
+        assert K32.file_info(h, mut info) != 0
+        let _ = K32.close(h)
+        if id is .Some((serial, low, high)) {
+            assert serial & 0xFFFF_FFFF == std.bytes.load_u32_le(info, 28).to_u64()
+            assert low == (std.bytes.load_u32_le(info, 44).to_u64() << 32) | std.bytes.load_u32_le(info, 48).to_u64()
+            assert high == 0
+        }
+        let _ = cmd(["/c", "rmdir", "$top\\to"])?
+    }
+}
+
+test "a scan ends where the deepest path does" {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try depth_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn depth_run(top: str) needs { std.sys.Fs, K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    {
+        // The root is at depth 1, so the 511th folder is at the limit of 512.
+        let last = top.clone()
+        for _ in 0..510u64 { last.push("\\a") }
+        std.sys.Fs.make_dir_all("\\\\?\\$last\\a\\a\\a\\a\\a")?
+        std.sys.Fs.write("\\\\?\\$last\\kept", b"x".to_vec())?
+        std.sys.Fs.write("\\\\?\\$last\\a\\cut", b"x".to_vec())?
+        for real in [true, false] {
+            let (rows, denied) = scan(top, "T:", real, std.sync.Atomic.new(0u64))
+            // The label, 511 folders and one file, and nothing that would be dropped later.
+            assert denied == 0 && rows.len() == 513
+            let ix = rows.finish()
+            assert ix.live() == 513
+        }
+        std.sys.Fs.remove_tree("\\\\?\\$top\\a")?
+    }
+}
+
+test "a level wider than a slice is listed whole" {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try wide_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn wide_run(top: str) needs { std.sys.Fs, K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    {
+        let n = SLICE + 4
+        for i in 0..n { std.sys.Fs.make_dir_all("$top\\${10000 + i}")? }
+        // One below the first slice and one below the second, where the path comes from another place.
+        for i in [0u64, n - 1] {
+            std.sys.Fs.make_dir_all("$top\\${10000 + i}\\in")?
+            std.sys.Fs.write("$top\\${10000 + i}\\in\\file $i", b"x".to_vec())?
+        }
+        let (rows, denied) = scan(top, "T:", true, std.sync.Atomic.new(0u64))
+        assert denied == 0 && rows.len() == 1 + n + 4
+        let ix = rows.finish()
+        let found: u64 = 0
+        for i in 0..ix.len() {
+            let p = ix.path(i)
+            if p == "T:\\10000\\in\\file 0" || p == "T:\\${10000 + n - 1}\\in\\file ${n - 1}" { found += 1 }
+        }
+        assert found == 2
     }
 }

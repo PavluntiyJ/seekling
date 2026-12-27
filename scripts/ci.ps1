@@ -21,6 +21,13 @@ $stages = @(
     @{ Name = 'engine tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine } }
     @{ Name = 'integration tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite native } }
     @{ Name = 'app tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite app } }
+    @{ Name = 'install scripts'; Run = {
+            # They are shipped to users, who may have only Windows PowerShell 5.1.
+            foreach ($shell in 'powershell', 'pwsh') {
+                & $shell -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\install-test.ps1"
+                if ($LASTEXITCODE -ne 0) { throw "install-test.ps1 failed under $shell" }
+            }
+        } }
 )
 if (-not $Quick) {
     $stages += @(

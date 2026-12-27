@@ -12,7 +12,7 @@ foreach ($s in $suites) {
     Invoke-Tool blood @('test', $s, '--all-reaching')
 }
 if ($Seeds -gt 0) {
-    foreach ($k in 'agree with', 'no byte string can crash', 'no contents behind', 'goes unnoticed') { Invoke-Tool blood @('test', 'engine', '-k', $k, '--seeds', "$Seeds") }
+    foreach ($k in 'agree with', 'no byte string can crash', 'no contents behind', 'goes unnoticed', 'cut a file off') { Invoke-Tool blood @('test', 'engine', '-k', $k, '--seeds', "$Seeds") }
     # These change real files, so fewer will do.
     Invoke-Tool blood @('test', 'native', '-k', 'equal to a fresh scan', '--seeds', "$([Math]::Min($Seeds, 40))")
 }

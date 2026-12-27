@@ -217,3 +217,64 @@ test "names that are only in extension records, and what hangs from system folde
     let i = (ix.find(50) ?? 0).to_u64()
     assert ix.path(i) == "C:\\ext only.txt" && ix.size[i] == 77 && ix.mtime[i] == 1000 && ix.seq[i] == 7 && ix.flags[i] & engine.F_HIDDEN != 0
 }
+
+test "names no file can have are left out of the MFT" {
+    let m = Mft.new()
+    feed(mut m, 5, record(3, 0, [std_attr(6), name_attr(5, 3, ".")]))
+    feed(mut m, 20, record(1, 0, [std_attr(0), name_attr(5, 3, ".")]))
+    feed(mut m, 21, record(1, 0, [std_attr(0), name_attr(5, 3, ".."), name_attr(5, 3, "...")]))
+    assert m.bad == 2
+    let ix = m.finish().finish()
+    assert ix.live() == 2 && ix.path((ix.find(21) ?? 0).to_u64()) == "C:\\..."
+}
+
+test "the MFT's own record is checked before it is read" {
+    let good = record(1, 0, [big_data(1)])
+    let whole = good.clone()
+    let found = mft_runs(mut whole.view_of_mut()) ?? []
+    assert found.len() == 1 && found[0].0 == 10 && found[0].1 == 4
+    // An attribute that ends the record, too short to say where its runs are.
+    let short = record(1, 0, [])
+    short.put_u32_le(24, 1024)
+    short.put_u32_le(56, 0x30)
+    short.put_u32_le(60, 944)
+    short.put_u32_le(1000, 0x80)
+    short.put_u32_le(1004, 24)
+    short[1008] = 1
+    assert mft_runs(mut short.view_of_mut()) is .None
+    // A length that no attribute has.
+    let odd = good.clone()
+    odd.put_u32_le(60, 76)
+    assert mft_runs(mut odd.view_of_mut()) is .None
+    // An attribute that starts inside the header. The sector check's number stands for "not resident".
+    let early = record(1, 0, [])
+    early.put_u16_le(20, 40)
+    early.put_u32_le(24, 128)
+    early.put_u32_le(40, 0x80)
+    early.put_u32_le(44, 80)
+    early.put_u16_le(72, 64)
+    early[104] = 0x11
+    early[105] = 4
+    early[106] = 10
+    assert mft_runs(mut early.view_of_mut()) is .None
+}
+
+test "no byte string can crash the reader of the MFT's own record" (seed: u64, mut t: std.Tape) {
+    // Magic and sector check are right, so that the attributes are read. The last one is near the end.
+    let r = record(1, 0, [])
+    let at: u64 = 1024 - 8 * (1 + t.pick(14))
+    r.put_u32_le(24, if t.pick(4) == 0 { t.pick(1100).to_u32() } else { 1024u32 })
+    r.put_u32_le(56, 0x30)
+    r.put_u32_le(60, (at - 56).to_u32())
+    for i in at..1022 { r[i] = if t.pick(2) == 0 { 0u8 } else { t.pick(256).to_u8() } }
+    r.put_u32_le(at, 0x80)
+    if at + 8 <= 1022 { r.put_u32_le(at + 4, if t.pick(2) == 0 { (1024 - at).to_u32() } else { t.pick(100).to_u32() }) }
+    if at + 10 <= 1022 {
+        r[at + 8] = 1
+        r[at + 9] = 0
+    }
+    if at + 34 <= 1022 && t.pick(2) == 0 { r.put_u16_le(at + 32, t.pick(100).to_u16()) }
+    let ok = true
+    if mft_runs(mut r.view_of_mut()) is .Some(found) { for f in found { if f.0 > MAX_CLUSTERS || f.1 > MAX_CLUSTERS { ok = false } } }
+    assert ok
+}

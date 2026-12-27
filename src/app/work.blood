@@ -8,6 +8,8 @@ pub struct Vol {
     pub serial: u64
     pub ntfs: bool
     pub ix: engine.Index
+    /// Which index thread put it here, and so which one changes it or takes it away.
+    pub slow: bool = false
 }
 
 pub struct Db {
@@ -33,22 +35,38 @@ pub struct Found {
 }
 
 pub struct Mail {
-    pub ask: Option<Ask>
-    pub found: Option<Found>
+    pub ask: Option<Ask> = .None
+    pub found: Option<Found> = .None
     /// What each index thread is doing, if anything.
-    pub notes: [str; 2]
-    pub files: u64
-    pub visible: bool
+    pub notes: [str; 2] = ["", ""]
+    /// What each says when it is doing nothing, such as that a drive is waiting for F5.
+    pub waiting: [str; 2] = ["", ""]
+    pub files: u64 = 0
+    pub visible: bool = true
     /// How often each was asked for, so that both threads see every request.
-    pub rebuilds: u64
-    pub rescans: u64
-    /// Goes up when the user asked for either and agreed to scan costly drives too.
-    pub costly: u64
+    pub rebuilds: u64 = 0
+    pub rescans: u64 = 0
+    /// Experimental drives the user agreed to have scanned. The slow thread takes them.
+    pub yes: Vec<Yes> = []
     /// Goes up when a drive lost its journal and the slow thread has to take it over.
-    pub handed: u64
-    pub quit: bool
-    pub skip: Vec<str>
+    pub handed: u64 = 0
+    /// Goes up when Windows says that a device came or went.
+    pub devices: u64 = 0
+    /// The drive each index thread is scanning or bringing up to date, if any.
+    pub busy: [str; 2] = ["", ""]
+    /// Every drive there is, left out or not. Asking Windows can hang on a bad one, so only index threads do.
+    pub drives: Vec<native.Volume> = []
+    /// How many index threads have saved what they had and ended.
+    pub done: u64 = 0
+    pub quit: bool = false
+    /// The drives switched off, and the experimental ones switched on.
+    pub skip: Vec<str> = []
+    pub include: Vec<str> = []
 }
+
+/// A yes to one scan of one experimental drive, this one and no other. `first`, as ticking the drive gives it, is
+/// only for a drive without a saved index.
+pub struct Yes { pub label: str, pub serial: u64, pub first: bool }
 
 pub const M_FOUND: u32 = 0x8001
 pub const M_STATUS: u32 = 0x8002
@@ -61,6 +79,75 @@ pub struct Wires { pub hwnd: u64, pub find: u64, pub index: u64, pub slow: u64 }
 pub fn wake(w: Wires) needs { Win } {
     let _ = Win.set_event(w.index)
     let _ = Win.set_event(w.slow)
+}
+
+/// Whether Windows needs another driver, such as WinBtrfs, to read this file system. Drives like that are
+/// experimental: off until switched on, and never scanned without a yes.
+pub fn foreign(fs: str) -> bool {
+    let f = fs.lower()
+    !(f == "ntfs" || f == "refs" || f == "fat" || f == "fat32" || f == "exfat")
+}
+
+/// Whether a drive is to be indexed. One in both lists is off.
+pub fn wanted(fs: str, label: str, skip: Vec<str>, include: Vec<str>) -> bool { !skip.contains(label) && (!foreign(fs) || include.contains(label)) }
+
+/// Switches a drive on or off, as "Indexed drives" shows it.
+pub fn set_drive(mut s: Settings, fs: str, label: str, on: bool) {
+    if foreign(fs) {
+        s.include.retain { x => x != label }
+        if on {
+            s.include.push(label.clone())
+            s.skip.retain { x => x != label }
+        }
+    } else {
+        s.skip.retain { x => x != label }
+        if !on { s.skip.push(label.clone()) }
+    }
+}
+
+/// Claims `label` for an index thread and lowers its stop, unless the drive is switched off or the program is
+/// ending. Under the same lock as `leave_out` and `quit_all`, so that neither can slip in between.
+pub fn begin(mut m: Mail, stop: std.sync.Atomic<u64>, slot: u64, label: str, foreign: bool) -> bool {
+    if m.quit || m.skip.contains(label) || (foreign && !m.include.contains(label)) { return false }
+    stop.store(0, .Release)
+    m.busy[slot] = label.clone()
+    true
+}
+
+/// Changes which drives are switched off and on, stops what is under way on one that went, and takes back
+/// the yes to scanning it.
+pub fn leave_out(mut m: Mail, skip: Vec<str>, include: Vec<str>, fast: std.sync.Atomic<u64>, slow: std.sync.Atomic<u64>) {
+    let off = skip.clone()
+    for d in m.include { if !include.contains(d) { off.push(d.clone()) } }
+    if off.contains(m.busy[0]) { fast.store(1, .Release) }
+    if off.contains(m.busy[1]) { slow.store(1, .Release) }
+    m.yes.retain { y => !off.contains(y.label) }
+    m.skip = skip.clone()
+    m.include = include.clone()
+}
+
+/// Ends the index threads, and whatever they have under way.
+pub fn quit_all(mut m: Mail, fast: std.sync.Atomic<u64>, slow: std.sync.Atomic<u64>) {
+    m.quit = true
+    fast.store(1, .Release)
+    slow.store(1, .Release)
+}
+
+/// Tells the index threads which drives are off and on now, with the yes that switched one on.
+pub fn apply_choice(d: Data, yes: Vec<Yes>) needs { Win } {
+    d.halt.with { a => d.halt_slow.with { b => d.mail.with_mutex { mut m =>
+        leave_out(mut m, d.settings.skip.clone(), d.settings.include.clone(), a, b)
+        for y in yes { m.yes.push(Yes { label: y.label.clone(), serial: y.serial, first: y.first }) }
+    } } }
+    wake(d.wires)
+}
+
+/// Asks every thread to end.
+pub fn stop_all(mail: std.sync.Shared<std.sync.Mutex<Mail>>, stamp: std.sync.Shared<std.sync.Atomic<u64>>, fast: std.sync.Shared<std.sync.Atomic<u64>>, slow: std.sync.Shared<std.sync.Atomic<u64>>, w: Wires) needs { Win } {
+    fast.with { a => slow.with { b => mail.with_mutex { mut m => quit_all(mut m, a, b) } } }
+    let _ = stamp.with { s => s.fetch_add(1, .AcqRel) }
+    let _ = Win.set_event(w.find)
+    wake(w)
 }
 
 /// Runs searches until told to quit. A newer search makes the current one give up.
@@ -176,15 +263,40 @@ priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>) -> Vec<u32> {
 }
 
 /// What the index thread remembers about a drive.
-/// `live` drives have a change journal.
-priv struct Watch { label: str, serial: u64, live: bool, costly: bool, touched: u64, need: bool }
+/// `live` drives have a change journal, `foreign` ones are experimental. A `broken` one could not be read back
+/// after a scan and is left alone until F5; an `untidy` one is not made anew while the program runs.
+priv struct Watch { label: str, serial: u64, live: bool, foreign: bool, touched: u64, need: bool, broken: bool = false, untidy: bool = false }
 
 /// Saving again is worth it once replaying the journal would take about a second.
 priv const SAVE_AFTER: u64 = 10_000
 
 priv fn say(mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, slow: bool, text: str) needs { Win } {
-    mail.with_mutex { mut m => m.notes[if slow { 1u64 } else { 0u64 }] = text.clone() }
+    mail.with_mutex { mut m =>
+        let i: u64 = if slow { 1 } else { 0 }
+        // With nothing to say, what waits for the user stays.
+        m.notes[i] = if text.len() > 0 { text.clone() } else { m.waiting[i].clone() }
+    }
     let _ = Win.post(w.hwnd, M_STATUS, 0, 0)
+}
+
+/// What to say while drives wait for the user: ones never indexed, or ones whose index was lost.
+priv fn waiting_note(new: Vec<str>, broken: Vec<str>) -> str {
+    if broken.len() > 0 { return "The index of ${std.text.join(broken, ", ")} could not be read back. Press F5 to try again." }
+    if new.len() == 0 { return "" }
+    "${std.text.join(new, ", ")} ${if new.len() == 1 { "is" } else { "are" }} not indexed yet. Press F5 to scan ${if new.len() == 1 { "it" } else { "them" }}."
+}
+
+/// Notes which of a thread's drives wait for the user. The next `say` with nothing else to tell shows it.
+priv fn remind(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, slow: bool, drives: Vec<Watch>) {
+    let new: Vec<str> = []
+    let broken: Vec<str> = []
+    db.with_mutex { mut x =>
+        for d in drives {
+            if d.broken { broken.push(d.label.clone()) }
+            else if d.foreign && !d.need && !x.vols.any({ v => v.label == d.label }) { new.push(d.label.clone()) }
+        }
+    }
+    mail.with_mutex { mut m => m.waiting[if slow { 1u64 } else { 0u64 }] = waiting_note(new, broken) }
 }
 
 priv fn count(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>) {
@@ -196,60 +308,153 @@ priv fn count(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std
     mail.with_mutex { mut m => m.files = n }
 }
 
+/// `begin` for an index thread. False leaves the drive alone.
+priv fn start(mail: std.sync.Shared<std.sync.Mutex<Mail>>, halt: std.sync.Shared<std.sync.Atomic<u64>>, slot: u64, d: Watch) -> bool {
+    halt.with { s => mail.with_mutex { mut m => begin(mut m, s, slot, d.label, d.foreign) } }
+}
+
 /// Copies of a drive share its serial number, so the letter is part of the name.
 priv fn file_of(dir: str, label: str, serial: u64) -> str { "$dir\\${label[0..1]}-${std.text.fmt_hex_u64(serial, 8)}.sfidx" }
 
 /// Loads, builds and updates indexes until told to quit: those of drives with a change
-/// journal, or with `slow` those of all others.
+/// journal, or with `slow` those of all others. `halt` stops the scan or lookup under way.
 pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, halt: std.sync.Shared<std.sync.Atomic<u64>>, w: Wires, dir: str, slow: bool) needs { Win, native.K32, std.sys.Fs, std.tasks.Tasks } {
     let drives: Vec<Watch> = []
     let mask: u32 = 0
     let skip: Vec<str> = []
+    let include: Vec<str> = []
     let first = true
+    // A drive turned out to be another one than it was.
+    let swapped = false
     let seen = (0u64, 0u64, 0u64, 0u64)
+    let slot: u64 = if slow { 1 } else { 0 }
     loop {
-        let (quit, visible, rebuild, rescan, handed, agreed, want) = mail.with_mutex { mut m =>
-            let r = (m.quit, m.visible, m.rebuilds != seen.0, m.rescans != seen.1, slow && m.handed != seen.2, m.costly != seen.3, m.skip.clone())
-            seen = (m.rebuilds, m.rescans, m.handed, m.costly)
+        // The yes to a scan is taken together with the lists, so that the drive it is for is in them.
+        let (quit, visible, rebuild, rescan, handed, plugged, off, on, yes) = mail.with_mutex { mut m =>
+            let r = (m.quit, m.visible, m.rebuilds != seen.0, m.rescans != seen.1, slow && m.handed != seen.2, m.devices != seen.3, m.skip.clone(), m.include.clone(), if slow { std.mem.take(mut m.yes) } else { [] })
+            seen = (m.rebuilds, m.rescans, m.handed, m.devices)
             r
         }
         if quit { break }
         let now_mask = native.K32.drives()
-        if first || handed || now_mask != mask || !same_list(skip, want) {
+        // Another stick under the same letter leaves the mask as it was.
+        let changed = first || handed || plugged || swapped || rebuild || rescan || yes.len() > 0 || now_mask != mask || !same_list(skip, off) || !same_list(include, on)
+        if changed {
             mask = now_mask
-            skip = want.clone()
-            sync_drives(db, mail, w, dir, skip, slow, mut drives)
-            say(mail, w, slow, "")
+            skip = off.clone()
+            include = on.clone()
+            swapped = false
+            sync_drives(db, mail, w, dir, native.volumes(), skip, include, slow, mut drives)
         }
         first = false
+        mark(db, mut drives, rebuild, rescan, yes)
+        if changed {
+            remind(db, mail, slow, drives)
+            say(mail, w, slow, "")
+        }
         for i in 0..drives.len() {
-            if asked(drives[i].live, drives[i].costly, rebuild, rescan, agreed) { drives[i].need = true }
-            if !drives[i].need && drives[i].live { halt.with { s => poll(db, mail, w, visible, s, mut drives[i]) } }
+            if drives[i].need || !drives[i].live || drives[i].broken { continue }
+            if start(mail, halt, slot, drives[i]) {
+                halt.with { s => poll(db, mail, w, visible, s, slow, mut drives[i]) }
+                if !drives[i].need && !drives[i].untidy { tidy(db, w, dir, visible, slow, mut drives[i]) }
+                mail.with_mutex { mut m => m.busy[slot] = "" }
+            }
         }
         if !slow { hand_over(db, mail, w, mut drives) }
         for i in 0..drives.len() {
-            let stop = mail.with_mutex { mut m => m.quit }
-            if stop || !drives[i].need { continue }
+            if !drives[i].need || !start(mail, halt, slot, drives[i]) { continue }
             say(mail, w, slow, "Indexing ${drives[i].label}…")
-            let saved = halt.with { s => make(db, w, dir, s, mut drives[i]) }
+            let made = halt.with { s => make(db, w, dir, s, slow, mut drives[i]) }
+            mail.with_mutex { mut m => m.busy[slot] = "" }
+            if made is .Swapped { swapped = true }
             count(db, mail)
-            say(mail, w, slow, if saved { "" } else { "The index of ${drives[i].label} could not be saved" })
+            remind(db, mail, slow, drives)
+            say(mail, w, slow, if made is .Unsaved { "The index of ${drives[i].label} could not be saved" } else { "" })
         }
         let _ = Win.wait(if slow { w.slow } else { w.index }, if slow { 5000 } else if visible { 400 } else { 2000 })
     }
     for d in drives { if d.touched > SAVE_AFTER { store(db, dir, d.label, d.serial) } }
+    mail.with_mutex { mut m => m.done += 1 }
 }
 
-/// Whether each full scan of a drive with this file system takes kernel memory until Windows restarts.
-pub fn costly(fs: str) -> bool { fs.lower() == "btrfs" }
-
-/// Whether the user asked for a scan of a drive. A costly one also needs a yes to the question in `request`. F5 is for drives without a journal, which are never
-/// scanned again on their own: see "Drives without a journal" in ARCHITECTURE.md.
+/// Whether the user asked for a scan of a drive. A costly one, which is every experimental one, needs a yes for
+/// this very drive: with WinBtrfs each full scan was measured to take kernel memory until Windows restarts. F5 is
+/// for drives without a journal, which are never scanned again on their own: see "Drives without a journal" in
+/// ARCHITECTURE.md.
 priv fn asked(live: bool, costly: bool, rebuild: bool, rescan: bool, agreed: bool) -> bool { if costly { agreed } else { rebuild || (rescan && !live) } }
+
+/// Marks the drives to scan because the user asked.
+priv fn mark(db: std.sync.Shared<std.sync.Mutex<Db>>, mut drives: Vec<Watch>, rebuild: bool, rescan: bool, yes: Vec<Yes>) {
+    for i in 0..drives.len() {
+        let indexed = yes.len() > 0 && db.with_mutex { mut x => x.vols.any({ v => v.label == drives[i].label }) }
+        let agreed = yes.any({ y => y.label == drives[i].label && y.serial == drives[i].serial && !(y.first && indexed) })
+        // F5 also tries a lost index again, journal or not.
+        if asked(drives[i].live && !drives[i].broken, drives[i].foreign, rebuild, rescan, agreed) { drives[i].need = true }
+    }
+}
 
 /// Whether a drive needs a scan although it has a saved index. With a journal the index must have a place in it.
 /// Without one its age doesn't matter, but one from before the journal went is made anew, once.
 priv fn outdated(live: bool, journal: u64) -> bool { live == (journal == 0) }
+
+/// Whether a drive that turns up is scanned without a word. `saved` is the journal its saved index has a place
+/// in, if there is a usable one. An experimental drive waits for a yes.
+priv fn unasked(foreign: bool, live: bool, saved: Option<u64>) -> bool {
+    if foreign { return false }
+    match saved { .Some(journal) => outdated(live, journal), .None => true }
+}
+
+/// Whether the rows added to an index have used so much of the room `load` left for them that it should be
+/// made anew, before the room is gone and every column doubles. That loses the selection on screen, so it
+/// waits longer while somebody can see it.
+priv fn crowded(grown: u64, base: u64, visible: bool) -> bool {
+    let room = base / 32 + 4096
+    grown >= if visible { room / 8 * 7 } else { room / 2 }
+}
+
+/// Saves an index and unpacks the saved bytes, so that what stays has no dead rows and only the room `load`
+/// leaves. The old one is let go first, or both would be in memory. Also says whether the file was written.
+priv fn settle(dir: str, label: str, serial: u64, move ix: engine.Index) -> (Option<engine.Index>, bool) needs { std.sys.Fs, std.tasks.Tasks } {
+    // `save` would compact too, but with the old columns still held.
+    if ix.dead > 0 || ix.base < ix.len() { ix = ix.compact() }
+    let bytes = engine.save(ix)
+    let saved = write(dir, label, serial, bytes)
+    let back: Option<engine.Index> = try engine.load(bytes.view_of())
+    (back, saved)
+}
+
+/// Makes a drive's index anew once it is crowded. Only the drive's own thread changes an index, so what is
+/// copied here is still what is published when the new one is ready. The lock is held only to copy and to
+/// publish: the window takes it while painting.
+priv fn tidy(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, dir: str, visible: bool, slow: bool, mut d: Watch) needs { Win, std.sys.Fs, std.tasks.Tasks } {
+    let copy = db.with_mutex { mut x =>
+        let out: Option<engine.Index> = .None
+        for v in x.vols {
+            if v.label == d.label && v.slow == slow && crowded(v.ix.len() - v.ix.base, v.ix.base, visible) { out = .Some(v.ix.clone()) }
+        }
+        out
+    }
+    if move copy is .Some(ix) {
+        let (back, saved) = settle(dir, d.label, d.serial, move ix)
+        // Without a new one the old one goes on as it is, and is not tried every round.
+        if back is .None { d.untidy = true }
+        if move back is .Some(fresh) {
+            let slot: Option<engine.Index> = .Some(move fresh)
+            db.with_mutex { mut x =>
+                for i in 0..x.vols.len() {
+                    if x.vols[i].label != d.label || x.vols[i].slow != slow { continue }
+                    let taken = std.mem.replace(mut slot, .None)
+                    if move taken is .Some(ix) {
+                        x.vols[i].ix = move ix
+                        x.gen += 1
+                    }
+                }
+            }
+            if saved { d.touched = 0 }
+            let _ = Win.set_event(w.find)
+        }
+    }
+}
 
 priv fn same_list(a: Vec<str>, b: Vec<str>) -> bool { std.text.join(a, ",") == std.text.join(b, ",") }
 
@@ -279,9 +484,10 @@ priv fn read(dir: str, label: str, serial: u64) -> Option<engine.Index> needs { 
 
 /// The saved index of a drive, if there is one and it is this drive's, under the same letter.
 priv fn saved_index(dir: str, label: str, serial: u64) -> Option<engine.Index> needs { std.sys.Fs, std.tasks.Tasks } {
-    // Version 0.1.0 left the letter out of the name.
+    // Version 0.1.0 left the letter out of the name. Renaming replaces what is there, and a newer index must stay.
     let old = "$dir\\${std.text.fmt_hex_u64(serial, 8)}.sfidx"
-    let took: Option<()> = if std.sys.Fs.exists(old) ?? false { try std.sys.Fs.rename(old, file_of(dir, label, serial)) } else { .Some(()) }
+    let new = file_of(dir, label, serial)
+    let took: Option<()> = if (std.sys.Fs.exists(old) ?? false) && !(std.sys.Fs.exists(new) ?? true) { try std.sys.Fs.rename(old, new) } else { .Some(()) }
     // An old index that can't be taken over is made anew.
     if took is .None { return .None }
     let loaded = read(dir, label, serial)
@@ -292,36 +498,44 @@ priv fn saved_index(dir: str, label: str, serial: u64) -> Option<engine.Index> n
     .None
 }
 
-/// Adds drives that appeared and drops those that went. Known drives load from their files.
-priv fn sync_drives(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, dir: str, skip: Vec<str>, slow: bool, mut drives: Vec<Watch>) needs { Win, native.K32, std.sys.Fs, std.tasks.Tasks } {
-    let now = native.volumes().filter { v => !skip.contains(v.label) && v.live != slow }
+/// Adds drives that appeared and drops those that went or were switched off; their files stay. Known drives load
+/// from their files. `all` is every drive there is, as just listed.
+priv fn sync_drives(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, dir: str, all: Vec<native.Volume>, skip: Vec<str>, include: Vec<str>, slow: bool, mut drives: Vec<Watch>) needs { Win, std.sys.Fs, std.tasks.Tasks } {
+    mail.with_mutex { mut m => m.drives = all.clone() }
+    let now = all.filter { v => wanted(v.fs, v.label, skip, include) && v.live != slow }
     let gone: Vec<str> = []
     for d in drives { if !(now.any({ v => v.serial == d.serial && v.label == d.label })) { gone.push(d.label.clone()) } }
     if gone.len() > 0 {
         drives.retain { d => !gone.contains(d.label) }
-        db.with_mutex { mut d =>
-            d.vols.retain { v => !gone.contains(v.label) }
-            d.gen += 1
-        }
+        db.with_mutex { mut d => drop_vols(mut d, gone, slow) }
+        count(db, mail)
         let _ = Win.set_event(w.find)
     }
     for v in now {
         if drives.any({ d => d.label == v.label }) { continue }
         say(mail, w, slow, "Loading ${v.label}…")
-        let d = Watch { label: v.label.clone(), serial: v.serial, live: v.live, costly: costly(v.fs), touched: 0, need: true }
+        let d = Watch { label: v.label.clone(), serial: v.serial, live: v.live, foreign: foreign(v.fs), touched: 0, need: false }
+        d.need = unasked(d.foreign, v.live, .None)
         let loaded = saved_index(dir, v.label, v.serial)
         if move loaded is .Some(ix) {
-            d.need = outdated(v.live, ix.journal)
-            publish(db, w, v, move ix)
+            d.need = unasked(d.foreign, v.live, .Some(ix.journal))
+            publish(db, w, v, slow, move ix)
         }
         drives.push(d)
         count(db, mail)
     }
 }
 
+/// Takes one thread's volumes away. The other thread may just have put one there under the same letter, when
+/// a drive's journal came or went, and that one stays.
+priv fn drop_vols(mut d: Db, gone: Vec<str>, slow: bool) {
+    d.vols.retain { v => v.slow != slow || !gone.contains(v.label) }
+    d.gen += 1
+}
+
 /// Puts an index in place of the volume's old one.
-priv fn publish(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, v: native.Volume, move ix: engine.Index) needs { Win } {
-    let fresh = Vol { label: v.label.clone(), serial: v.serial, ntfs: v.ntfs, ix: move ix }
+priv fn publish(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, v: native.Volume, slow: bool, move ix: engine.Index) needs { Win } {
+    let fresh = Vol { label: v.label.clone(), serial: v.serial, ntfs: v.ntfs, ix: move ix, slow }
     let slot: Option<Vol> = .Some(move fresh)
     db.with_mutex { mut d =>
         d.vols.retain { x => x.label != v.label }
@@ -348,44 +562,53 @@ priv fn hand_over(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared
     }
     if gone.len() == 0 { return }
     drives.retain { d => !gone.contains(d.label) }
-    db.with_mutex { mut d =>
-        d.vols.retain { v => !gone.contains(v.label) }
-        d.gen += 1
-    }
+    db.with_mutex { mut d => drop_vols(mut d, gone, false) }
     mail.with_mutex { mut m => m.handed += 1 }
     let _ = Win.set_event(w.slow)
 }
 
-/// Indexes a drive from scratch, saves the result, then shows it. False when it could not be saved.
-priv fn make(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, dir: str, stop: std.sync.Atomic<u64>, mut d: Watch) -> bool needs { Win, native.K32, std.sys.Fs, std.tasks.Tasks } {
+/// How indexing a drive went. `Swapped`: the letter has another drive now.
+@derive(Copy)
+priv enum Made { Done, Unsaved, Swapped }
+
+/// Indexes a drive from scratch, saves the result, then shows it.
+priv fn make(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, dir: str, stop: std.sync.Atomic<u64>, slow: bool, mut d: Watch) -> Made needs { Win, native.K32, std.sys.Fs, std.tasks.Tasks } {
     d.need = false
-    d.touched = 0
     let .Some(v) = native.volume(d.label) else {
         // Nothing else would try again, so a drive that has no index yet stays on the list.
         d.need = !db.with_mutex { mut x => x.vols.any({ v => v.label == d.label }) }
-        return true
+        return .Done
     }
-    if v.serial != d.serial { return true }
+    if v.serial != d.serial {
+        d.need = true
+        return .Swapped
+    }
     let (ix, _) = native.build(v, stop)
-    if stop.load(.Relaxed) != 0 { return true }
+    if stop.load(.Relaxed) != 0 {
+        // Switched off while it ran, or quitting. A drive ticked again at once is still indexed, but an
+        // experimental one waits for another yes.
+        d.need = !d.foreign
+        return .Done
+    }
+    d.touched = 0
     if ix.journal == 0 { d.live = false }
-    let saved = write(dir, v.label, v.serial, engine.save(ix))
-    // What the file gives back has no spare memory left over from building.
-    let back = read(dir, v.label, v.serial)
-    if move back is .Some(b) { if b.serial == v.serial && b.len() == ix.live() { ix = move b } }
-    publish(db, w, v, move ix)
-    saved
+    let (back, saved) = settle(dir, v.label, v.serial, move ix)
+    // Scanning again would not help, and it would go on for ever.
+    d.broken = back is .None
+    d.untidy = false
+    if move back is .Some(fresh) { publish(db, w, v, slow, move fresh) }
+    if saved { .Done } else { .Unsaved }
 }
 
 /// Applies what the drive's change journal has, looking files up without holding the lock.
-priv fn poll(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, visible: bool, stop: std.sync.Atomic<u64>, mut d: Watch) needs { Win, native.K32 } {
+priv fn poll(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, visible: bool, stop: std.sync.Atomic<u64>, slow: bool, mut d: Watch) needs { Win, native.K32 } {
     let .Some(h) = native.open_journal(d.label) else { d.need = true; return }
     defer { let _ = native.K32.close(h) }
     let any = false
     loop {
         let (id, from) = db.with_mutex { mut x =>
             let r = (0u64, 0u64)
-            for v in x.vols { if v.label == d.label { r = (v.ix.journal, v.ix.next_usn) } }
+            for v in x.vols { if v.label == d.label && v.slow == slow { r = (v.ix.journal, v.ix.next_usn) } }
             r
         }
         match native.changes(h, id, from) {
@@ -401,7 +624,7 @@ priv fn poll(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.
                 let hit = db.with_mutex { mut x =>
                     let hit = false
                     for i in 0..x.vols.len() {
-                        if x.vols[i].label != d.label { continue }
+                        if x.vols[i].label != d.label || x.vols[i].slow != slow { continue }
                         let rows = x.vols[i].ix.apply(news)
                         x.vols[i].ix.next_usn = next
                         d.touched += rows.len()

@@ -103,13 +103,15 @@ pub fn load(d: [u8]) -> Index needs { std.tasks.Tasks } fails { BadFile } {
     ix
 }
 
-/// Whether the names are free of zeros, marked right as ASCII or not, and in order. Looks at every name
-/// twice, so it uses all cores.
+/// Whether no name is empty, "." or "..", or holds a zero, and all are marked right as ASCII or not and
+/// in order. Looks at every name twice, so it uses all cores. `\` and `/` pass: names on drives that
+/// Linux has written can hold them.
 priv fn names_fit(ix: Index) -> bool needs { std.tasks.Tasks } {
     let bad: Vec<u8> = Vec.filled(ix.len() / 16384 + 1, 0u8)
     std.tasks.par_for_chunks_mut(mut bad.view_of_mut(), 1) { c, mut out =>
         for i in c * 16384..std.num.min((c + 1) * 16384, ix.len()) {
             let any: u8 = 0
+            if ix.name(i).len() == 0 || dot_name(ix.name(i)) { out[0] = 1 }
             for b in ix.name(i) {
                 any |= b
                 if b == 0 { out[0] = 1 }

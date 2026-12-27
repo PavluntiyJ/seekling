@@ -1,12 +1,12 @@
 namespace app
 
 test "settings survive a round trip, and nonsense is passed over" {
-    let s = Settings { theme: .Dark, tray: true, hotkey: "ctrl+alt+space", x: -8, y: 40, w: 900, h: 600, sort: 2, desc: true, skip: ["D:", "F:"] }
+    let s = Settings { theme: .Dark, tray: true, hotkey: "ctrl+alt+space", x: -8, y: 40, w: 900, h: 600, sort: 2, desc: true, skip: ["D:", "F:"], include: ["F:", "G:"] }
     s.cols[1] = 333
     let t = Settings.parse(s.text())
-    assert t.text() == s.text()
+    assert t.text() == s.text() && t.skip == ["D:", "F:"] && t.include == ["F:", "G:"]
     assert Settings.parse("").text() == Settings {}.text()
-    let bad = Settings.parse("theme=pink\nskip=1:,::,é:\nw=99999999999999999999\ncols=1,2\nsort=9\nhotkey=space\n=\n==\nskip=nonsense,,\n\u{fffd}")
+    let bad = Settings.parse("theme=pink\nskip=1:,::,é:\nw=99999999999999999999\ncols=1,2\nsort=9\nhotkey=space\n=\n==\nskip=nonsense,,\ninclude=1:,é:,all\n\u{fffd}")
     assert bad.text() == Settings {}.text()
 }
 
@@ -81,11 +81,87 @@ test "results of several drives come out in one order" {
     }
 }
 
-test "drives to skip are drive letters" { assert Settings.parse("skip=c:, F: ,1:,::").skip == ["C:", "F:"] }
+test "drives to skip are drive letters" { assert Settings.parse("skip=c:, F: ,1:,::").skip == ["C:", "F:"] && Settings.parse("include=g:, f: ,GG:,é:").include == ["G:", "F:"] }
 
 test "only full paths on a drive are opened" {
     assert openable("C:\\a.txt") == .Some("C:\\a.txt") && openable("C:") == .Some("C:\\")
     for bad in ["", "C", "cmd.exe", "\\\\server\\share\\x.exe", "C:x.exe", "1:\\x", "https://x", "\\\\?\\C:\\x"] { assert openable(bad) is .None }
+}
+
+test "a path with a part that isn't a name is not opened" {
+    // Parts that lead elsewhere, or are empty.
+    for bad in ["C:\\a\\..\\b", "C:\\..", "C:\\a\\..", "C:\\.\\x", "C:\\.", "C:\\a\\.", "C:\\\\server", "C:\\a\\\\b", "C:\\a\\"] { assert openable(bad) is .None }
+    // Another separator, a stream, and control characters.
+    for bad in ["C:/", "C:/a", "C:\\a/b", "C:\\a\\..\\/b", "C:\\a.txt:x.exe", "C:\\a:\\b", "C:\\:x", "C:\\a\nb", "C:\\a\tb\\c", "C:\\x\\\u{1}", "C:\\\u{1f}"] { assert openable(bad) is .None }
+}
+
+test "names that NTFS can hold are still opened" {
+    for good in ["C:\\", "C:\\a.", "C:\\a \\b", "C:\\...", "C:\\...\\x", "C:\\.. \\x", "C:\\. ", "C:\\..a\\b..", "C:\\.gitignore", "C:\\Program Files (x86)\\x y.exe", "C:\\Ünïcödé\\файл 文.txt", "c:\\é", "C:\\a;b,c&d%e!f'g^h{i}[j]#k~l+m=n@o$$p\u{7f}"] {
+        assert openable(good) == .Some(good.clone())
+    }
+    assert openable("C:") == .Some("C:\\")
+}
+
+test "a column that is not there does not sort" {
+    for col in [-1i32, -2147483648, 5, 6, 2147483647] { assert clicked(col, 0, false) is .None }
+    // Another column, the same one again, and the two that start downwards.
+    assert clicked(1, 0, true) == .Some((1u64, false)) && clicked(1, 1, false) == .Some((1u64, true)) && clicked(1, 1, true) == .Some((1u64, false))
+    assert clicked(2, 0, false) == .Some((2u64, true)) && clicked(4, 0, false) == .Some((4u64, true)) && clicked(0, 4, true) == .Some((0u64, false))
+}
+
+test "kinds of file are remembered only so far" {
+    let kinds: Map<str, (i32, str)> = Map.new()
+    for i in 0..MAX_KINDS * 3 {
+        let key = "e$i"
+        keep_kind(mut kinds, key, (7, key.clone()))
+        // The one just put in can be read back, as the list does at once.
+        assert kinds.lookup(key) == .Some((7i32, key.clone())) && kinds.len() <= MAX_KINDS
+    }
+}
+
+/// `find_rows` done the slow and obvious way.
+priv fn plain_find(rows: Vec<u32>, picked: Vec<u64>, focus: u64) -> (Vec<u64>, i64) {
+    let keep: Vec<u64> = []
+    let at: i64 = -1
+    for i in 0..rows.len() {
+        if rows[i].to_u64() == focus { at = i.to_i64() }
+        if picked.contains(rows[i].to_u64()) { keep.push(i) }
+    }
+    (keep, at)
+}
+
+test "selected and focused rows are found again" {
+    // A result in no order, with ids far enough apart to share places in the table of bits.
+    let rows: Vec<u32> = []
+    for i in 0..5000u64 { rows.push((std.hash.mix64(i) % 3 * 65536 + i).to_u32()) }
+    for seed in 0..60u64 {
+        let picked: Vec<u64> = []
+        for k in 0..seed % 7 * 9 {
+            let r = std.hash.mix64(seed * 1000 + k)
+            // One in four is not in the result.
+            let id = if r % 4 == 0 { rows[r % rows.len()].to_u64() + 65536 * 3 } else { rows[r % rows.len()].to_u64() }
+            if !picked.contains(id) { picked.push(id) }
+        }
+        let focus = if seed % 5 == 0 { std.u64.MAX } else if seed % 5 == 1 && picked.len() > 0 { picked[0] } else { rows[std.hash.mix64(seed) % rows.len()].to_u64() + seed % 3 / 2 * 65536 * 3 }
+        assert find_rows(rows, picked, focus) == plain_find(rows, picked, focus)
+    }
+    // The focused row is selected too, and comes before the other selected one.
+    assert find_rows([4u32, 9, 2], [9u64, 2], 9) == plain_find([4u32, 9, 2], [9u64, 2], 9)
+    assert find_rows([], [1u64], 1) == plain_find([], [1u64], 1)
+}
+
+test "only a deleted row of the same generation counts as gone" {
+    let db = Db { vols: [volume("C:", 1, 5), volume("D:", 2, 5)], gen: 4, watch: .None }
+    let bases: Vec<u64> = [0, db.vols[0].ix.len()]
+    let second = db.vols[1].ix.find(102) ?? 0
+    let id = bases[1] + second.to_u64()
+    assert !gone(db, 4, bases, id)
+    let _ = db.vols[1].ix.apply([engine.Change.Gone { rec: 102 }])
+    assert gone(db, 4, bases, id) && !gone(db, 4, bases, second.to_u64())
+    // Numbers of another generation, past the end of a drive, or of a drive that went.
+    assert !gone(db, 3, bases, id) && !gone(db, 4, bases, id + 1000)
+    db.vols.truncate(1)
+    assert !gone(db, 4, bases, id)
 }
 
 test "filters work with every kind of search" {
@@ -106,10 +182,95 @@ test "a drive without a journal is scanned only when asked" {
     assert !asked(true, false, false, false, false) && !asked(true, false, false, true, false) && asked(true, false, true, false, false)
 }
 
-test "a costly drive is scanned only after a yes" {
-    assert costly("Btrfs") && costly("BTRFS") && !costly("NTFS") && !costly("exFAT") && !costly("FAT32")
+test "only what Windows reads by itself is native" {
+    for fs in ["NTFS", "ntfs", "ReFS", "REFS", "FAT", "FAT32", "fat32", "exFAT", "EXFAT"] { assert !foreign(fs) }
+    for fs in ["Btrfs", "BTRFS", "ext4", "ZFS", "NTFS3", "UDF", ""] { assert foreign(fs) }
+}
+
+test "a drive is indexed unless switched off, an experimental one only when switched on" {
+    let none: Vec<str> = []
+    let f: Vec<str> = ["F:"]
+    // What Windows reads itself: `skip` decides and `include` says nothing.
+    assert wanted("NTFS", "F:", none, none) && wanted("NTFS", "F:", none, f) && !wanted("NTFS", "F:", f, none) && !wanted("NTFS", "F:", f, f)
+    // Experimental: it has to be in `include`, and in both lists it is off.
+    assert !wanted("Btrfs", "F:", none, none) && wanted("Btrfs", "F:", none, f) && !wanted("Btrfs", "F:", f, none) && !wanted("Btrfs", "F:", f, f)
+    // Another drive's place in a list doesn't count.
+    assert !wanted("Btrfs", "G:", none, f) && wanted("NTFS", "G:", f, none)
+}
+
+test "ticking a drive switches it on, in whichever list says so" {
+    let s = Settings { skip: ["C:", "F:"] }
+    set_drive(mut s, "Btrfs", "F:", true)
+    assert s.include == ["F:"] && s.skip == ["C:"]
+    set_drive(mut s, "Btrfs", "F:", false)
+    assert s.include.len() == 0 && s.skip == ["C:"]
+    set_drive(mut s, "NTFS", "C:", true)
+    assert s.skip.len() == 0 && s.include.len() == 0
+    set_drive(mut s, "NTFS", "C:", false)
+    assert s.skip == ["C:"] && s.include.len() == 0
+}
+
+test "an experimental drive is scanned only after a yes" {
     assert !asked(false, true, false, false, false) && !asked(false, true, false, true, false) && !asked(false, true, true, false, false)
     assert asked(false, true, false, true, true) && asked(false, true, true, false, true)
+}
+
+test "a yes scans the drive it names, and no other" {
+    let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
+    let drives: Vec<Watch> = [Watch { label: "F:", serial: 2, live: false, foreign: true, touched: 0, need: false }, Watch { label: "G:", serial: 3, live: false, foreign: true, touched: 0, need: false }, Watch { label: "E:", serial: 4, live: false, foreign: false, touched: 0, need: false }]
+    // F5 and a rebuild by themselves reach only the drive Windows reads itself.
+    mark(db, mut drives, true, true, [])
+    assert !drives[0].need && !drives[1].need && drives[2].need
+    drives[2].need = false
+    // The same letter with another stick in it is another drive.
+    mark(db, mut drives, false, false, [Yes { label: "F:", serial: 9, first: true }])
+    assert !drives[0].need && !drives[1].need
+    mark(db, mut drives, false, false, [Yes { label: "F:", serial: 2, first: true }])
+    assert drives[0].need && !drives[1].need && !drives[2].need
+    drives[0].need = false
+    // Ticking a drive whose saved index was loaded scans nothing. A yes to F5 does.
+    db.with_mutex { mut x => x.vols.push(volume("F:", 2, 1)) }
+    mark(db, mut drives, false, false, [Yes { label: "F:", serial: 2, first: true }])
+    assert !drives[0].need
+    mark(db, mut drives, false, true, [Yes { label: "F:", serial: 2, first: false }])
+    assert drives[0].need && !drives[1].need
+    std.sync.Shared.release_mutex(move db)
+}
+
+test "a switched off drive keeps its index, which is used again without a scan" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        keep_run(tmp.path().clone())
+        tmp.close()?
+    }
+}
+
+priv fn keep_run(dir: str) needs { Win, std.sys.Fs, std.tasks.Tasks, std.test.Asserts } {
+    let ix = volume("Q:", 77, 40).ix
+    ix.serial = 77
+    assert write(dir, "Q:", 77, engine.save(ix))
+    let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
+    let mail = std.sync.Shared.new_mutex(Mail {})
+    let w = Wires { hwnd: 0, find: 0, index: 0, slow: 0 }
+    let there: Vec<native.Volume> = [native.Volume { label: "Q:", fs: "Btrfs", serial: 77, ntfs: false, live: false }]
+    let drives: Vec<Watch> = []
+    // Off until switched on: not even the saved index is loaded. The window's list still has the drive.
+    sync_drives(db, mail, w, dir, there, [], [], true, mut drives)
+    assert drives.len() == 0 && db.with_mutex { mut x => x.vols.len() == 0 } && mail.with_mutex { mut m => m.drives.len() == 1 }
+    sync_drives(db, mail, w, dir, there, [], ["Q:"], true, mut drives)
+    assert drives.len() == 1 && !drives[0].need && db.with_mutex { mut x => x.vols.len() == 1 && x.vols[0].ix.live() == 41 }
+    sync_drives(db, mail, w, dir, there, [], [], true, mut drives)
+    assert drives.len() == 0 && db.with_mutex { mut x => x.vols.len() == 0 } && (std.sys.Fs.exists(file_of(dir, "Q:", 77)) ?? false)
+    // The status bar no longer counts its files.
+    assert mail.with_mutex { mut m => m.files == 0 }
+    sync_drives(db, mail, w, dir, there, [], ["Q:"], true, mut drives)
+    assert drives.len() == 1 && !drives[0].need && db.with_mutex { mut x => x.vols.len() == 1 }
+    // Without a saved index it waits for a yes, where one Windows reads itself is scanned at once.
+    let other: Vec<native.Volume> = [native.Volume { label: "Q:", fs: "Btrfs", serial: 78, ntfs: false, live: false }, native.Volume { label: "R:", fs: "exFAT", serial: 5, ntfs: false, live: false }]
+    sync_drives(db, mail, w, dir, other, [], ["Q:"], true, mut drives)
+    assert drives.len() == 2 && drives[0].serial == 78 && !drives[0].need && drives[1].need && db.with_mutex { mut x => x.vols.len() == 0 }
+    std.sync.Shared.release_mutex(move db)
+    std.sync.Shared.release_mutex(move mail)
 }
 
 test "which saved indexes are good enough" {
@@ -144,4 +305,204 @@ priv fn saved_run(dir: str) needs { std.sys.Fs, std.tasks.Tasks, std.test.Assert
     bytes[bytes.len() / 2] ^= 1
     assert write(dir, "Q:", 77, bytes)
     assert saved_index(dir, "Q:", 77) is .None
+}
+
+test "an experimental drive is not scanned just because it turns up" {
+    // No saved index, one from a journal that is gone, or a good one: never without a yes.
+    assert !unasked(true, false, .None) && !unasked(true, false, .Some(7u64)) && !unasked(true, false, .Some(0u64))
+    // Any other drive is scanned when it has nothing usable.
+    assert unasked(false, false, .None) && unasked(false, true, .None) && unasked(false, true, .Some(0u64)) && unasked(false, false, .Some(7u64))
+    assert !unasked(false, false, .Some(0u64)) && !unasked(false, true, .Some(7u64))
+}
+
+priv fn shown(mail: std.sync.Shared<std.sync.Mutex<Mail>>) -> str { mail.with_mutex { mut m => m.notes[1].clone() } }
+
+test "the note about a drive that waits stays until it is dealt with" {
+    provide { Win } {
+        let db = std.sync.Shared.new_mutex(Db { vols: [volume("C:", 1, 3)], gen: 1, watch: .None })
+        let mail = std.sync.Shared.new_mutex(Mail {})
+        let w = Wires { hwnd: 0, find: 0, index: 0, slow: 0 }
+        let drives: Vec<Watch> = [Watch { label: "F:", serial: 2, live: false, foreign: true, touched: 0, need: false }, Watch { label: "E:", serial: 3, live: false, foreign: false, touched: 0, need: false }]
+        remind(db, mail, true, drives)
+        say(mail, w, true, "")
+        assert shown(mail) == "F: is not indexed yet. Press F5 to scan it."
+        say(mail, w, true, "Indexing E:…")
+        assert shown(mail) == "Indexing E:…"
+        say(mail, w, true, "")
+        assert shown(mail) == "F: is not indexed yet. Press F5 to scan it."
+        // Asked for and about to be scanned, then indexed.
+        drives[0].need = true
+        remind(db, mail, true, drives)
+        say(mail, w, true, "")
+        assert shown(mail) == ""
+        drives[0].need = false
+        db.with_mutex { mut d => d.vols.push(volume("F:", 2, 1)) }
+        remind(db, mail, true, drives)
+        say(mail, w, true, "")
+        assert shown(mail) == ""
+        // One whose index was lost says so, experimental or not.
+        drives[1].broken = true
+        remind(db, mail, true, drives)
+        say(mail, w, true, "")
+        assert shown(mail) == "The index of E: could not be read back. Press F5 to try again."
+        assert waiting_note(["F:", "G:"], []) == "F:, G: are not indexed yet. Press F5 to scan them."
+        std.sync.Shared.release_mutex(move db)
+        std.sync.Shared.release_mutex(move mail)
+    }
+}
+
+test "switching a drive off stops only what is under way on it" {
+    let fast = std.sync.Atomic.new(1u64)
+    let slow = std.sync.Atomic.new(1u64)
+    let m = Mail { skip: ["E:"] }
+    assert begin(mut m, fast, 0, "C:", false) && fast.load(.Relaxed) == 0 && m.busy[0] == "C:"
+    assert begin(mut m, slow, 1, "D:", false) && slow.load(.Relaxed) == 0 && m.busy[1] == "D:"
+    leave_out(mut m, ["E:", "D:"], [], fast, slow)
+    assert fast.load(.Relaxed) == 0 && slow.load(.Relaxed) == 1 && m.skip == ["E:", "D:"]
+    // A drive that is left out is not started, so the stop stays up until another one is.
+    assert !begin(mut m, slow, 1, "D:", false) && slow.load(.Relaxed) == 1
+    // Ticked again, and unticked while the other thread has it.
+    leave_out(mut m, ["C:"], [], fast, slow)
+    assert fast.load(.Relaxed) == 1 && begin(mut m, slow, 1, "D:", false) && slow.load(.Relaxed) == 0
+    fast.store(0, .Release)
+    quit_all(mut m, fast, slow)
+    assert m.quit && fast.load(.Relaxed) == 1 && slow.load(.Relaxed) == 1
+    assert !begin(mut m, slow, 1, "D:", false) && slow.load(.Relaxed) == 1
+}
+
+test "an experimental drive that is unticked is stopped, and its yes taken back" {
+    let fast = std.sync.Atomic.new(0u64)
+    let slow = std.sync.Atomic.new(1u64)
+    let m = Mail {}
+    // Not switched on, so not started.
+    assert !begin(mut m, slow, 1, "F:", true) && slow.load(.Relaxed) == 1
+    leave_out(mut m, [], ["F:", "G:"], fast, slow)
+    assert begin(mut m, slow, 1, "F:", true) && slow.load(.Relaxed) == 0
+    m.yes = [Yes { label: "F:", serial: 2, first: false }, Yes { label: "G:", serial: 3, first: false }]
+    // Unticking takes it out of `include`, not into `skip`.
+    leave_out(mut m, [], ["G:"], fast, slow)
+    assert slow.load(.Relaxed) == 1 && fast.load(.Relaxed) == 0 && m.yes.len() == 1 && m.yes[0].label == "G:"
+    assert !begin(mut m, slow, 1, "F:", true)
+}
+
+test "a thread takes away only the drives it put there" {
+    let one = volume("D:", 1, 1)
+    one.slow = true
+    let d = Db { vols: [volume("C:", 2, 1), move one], gen: 4, watch: .None }
+    // The journal drives' thread lost D:, but the other thread's index of it is already there.
+    drop_vols(mut d, ["D:"], false)
+    assert d.vols.len() == 2 && d.gen == 5
+    drop_vols(mut d, ["C:", "D:"], true)
+    assert d.vols.len() == 1 && d.vols[0].label == "C:"
+    drop_vols(mut d, ["C:"], false)
+    assert d.vols.len() == 0
+}
+
+test "a newer index is not replaced by the one an old version left" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try upgrade_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn upgrade_run(dir: str) needs { std.sys.Fs, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    let newer = volume("Q:", 77, 40).ix
+    newer.serial = 77
+    let older = volume("Q:", 77, 20).ix
+    older.serial = 77
+    assert write(dir, "Q:", 77, engine.save(newer))
+    std.sys.Fs.write_atomic("$dir\\0000004d.sfidx", engine.save(older))?
+    if saved_index(dir, "Q:", 77) is .Some(got) { assert got.live() == 41 } else { assert false }
+}
+
+test "a data folder is the same however it is named" {
+    provide { Win } {
+        let here = full_path(".")
+        assert here.len() > 2 && here.byte(1) == ':'
+        assert folder_key(full_path("data")) == folder_key("$here\\data")
+        assert folder_key(full_path(".\\x\\..\\data\\")) == folder_key("$here\\Data")
+        assert folder_key(full_path("$here/data")) == folder_key(full_path("data"))
+        assert folder_key("C:\\A\\Data\\") == "c:\\a\\data" && folder_key("C:\\") == "c:"
+        assert folder_key("C:\\data") != folder_key("C:\\data2")
+    }
+}
+
+test "an index is made anew before its columns double" {
+    // Room for base / 32 + 4096 rows: half of it when hidden, seven eighths when somebody is looking.
+    assert !crowded(0, 0, false) && !crowded(2047, 0, false) && crowded(2048, 0, false)
+    assert !crowded(3583, 0, true) && crowded(3584, 0, true)
+    assert !crowded(17_672, 1_000_000, false) && crowded(17_673, 1_000_000, false)
+    assert !crowded(30_000, 1_000_000, true) && crowded(31_000, 1_000_000, true)
+}
+
+/// Every live file of an index, however its rows are arranged.
+priv fn files(ix: engine.Index) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..ix.len() { if !ix.is_dead(i) { out.push("${ix.path(i)}|${ix.rec[i]}|${ix.seq[i]}|${ix.size[i]}|${ix.mtime[i]}|${ix.flags[i]}") } }
+    out.sort_by { a, b => a.cmp(b) }
+    out
+}
+
+/// A loaded index of `C:` that `n` files were added to and one was deleted from since.
+priv fn grown_db(n: u32) -> Db needs { std.tasks.Tasks, std.test.Asserts } {
+    let start = volume("C:", 9, 50).ix
+    start.serial = 9
+    start.journal = 42
+    let v = volume("C:", 9, 0)
+    let loaded: Option<engine.Index> = try engine.load(engine.save(start).view_of())
+    assert loaded is .Some(_)
+    if move loaded is .Some(ix) { v.ix = move ix }
+    let news: Vec<engine.Change> = [.Gone(100)]
+    for i in 0..n { news.push(.Set([engine.Row { rec: 1000 + i, seq: 1, parent: 5, flags: 0, size: i.to_u64(), mtime: 7, name: std.bytes.of_str("new $i") }])) }
+    let _ = v.ix.apply(news)
+    v.ix.next_usn = 1234
+    Db { vols: [move v], gen: 1, watch: .None }
+}
+
+test "a crowded index is made anew with every file and its place in the journal" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        tidy_run(tmp.path().clone())
+        tmp.close()?
+    }
+}
+
+priv fn tidy_run(dir: str) needs { Win, std.sys.Fs, std.tasks.Tasks, std.test.Asserts } {
+    let db = std.sync.Shared.new_mutex(grown_db(2100))
+    let w = Wires { hwnd: 0, find: 0, index: 0, slow: 0 }
+    let before = db.with_mutex { mut x => files(x.vols[0].ix) }
+    let d = Watch { label: "C:", serial: 9, live: true, foreign: false, touched: 2101, need: false }
+    // Somebody is looking, and there is room left: nothing happens.
+    tidy(db, w, dir, true, false, mut d)
+    assert db.with_mutex { mut x => x.gen == 1 && x.vols[0].ix.base == 51 }
+    // The other thread's drive is left alone.
+    tidy(db, w, dir, false, true, mut d)
+    assert db.with_mutex { mut x => x.gen == 1 } && d.touched == 2101 && !(std.sys.Fs.exists(file_of(dir, "C:", 9)) ?? true)
+    tidy(db, w, dir, false, false, mut d)
+    let ok = db.with_mutex { mut x =>
+        let ix = x.vols[0].ix
+        x.gen == 2 && ix.dead == 0 && ix.base == ix.len() && ix.len() == before.len() && ix.next_usn == 1234 && ix.journal == 42 && ix.serial == 9 && files(ix) == before
+    }
+    assert ok && d.touched == 0 && !d.untidy
+    if saved_index(dir, "C:", 9) is .Some(got) { assert got.next_usn == 1234 && got.journal == 42 && files(got) == before } else { assert false }
+    std.sync.Shared.release_mutex(move db)
+
+    // When it can't be written it is still made anew, once, and saved at the next chance.
+    let other = std.sync.Shared.new_mutex(grown_db(2100))
+    let e = Watch { label: "C:", serial: 9, live: true, foreign: false, touched: 2101, need: false }
+    tidy(other, w, "$dir\\not there", false, false, mut e)
+    tidy(other, w, "$dir\\not there", false, false, mut e)
+    assert other.with_mutex { mut x => x.gen == 2 && x.vols[0].ix.base == x.vols[0].ix.len() } && e.touched == 2101 && !e.untidy
+    std.sync.Shared.release_mutex(move other)
+
+    // One that can't be read back: the old one stays, and it is not tried every round.
+    let odd = grown_db(2100)
+    let _ = odd.vols[0].ix.apply([.Set([engine.Row { rec: 9000, seq: 1, parent: 5, flags: 0, size: 0, mtime: 0, name: [97u8, 0, 98] }])])
+    let third = std.sync.Shared.new_mutex(move odd)
+    let g = Watch { label: "C:", serial: 9, live: true, foreign: false, touched: 2102, need: false }
+    tidy(third, w, dir, false, false, mut g)
+    assert g.untidy && third.with_mutex { mut x => x.gen == 1 && x.vols[0].ix.base == 51 }
+    std.sync.Shared.release_mutex(move third)
 }

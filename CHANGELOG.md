@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- Only drives that Windows can read by itself (NTFS, ReFS, FAT, FAT32, exFAT) are indexed on their own. Others, such as Btrfs, are experimental and off until ticked under "Indexed drives", with a warning. **A Btrfs drive indexed by 0.1.2 goes off with this version.** Its index is kept, so ticking the drive brings it back without a scan.
+- The scan no longer enters `C:\ProgramData\Microsoft\Windows\Containers\Layers`, where Windows keeps copies of its own files for containers. A scan there cost up to about 290 MB of kernel memory until Windows restarts.
+- Unticking a drive stops its scan at once.
+- Indexes are tidied and saved while the program runs, not only at its end, and at log-off or shutdown too.
+- A folder move read out of order can no longer make two folders contain each other and drop both.
+- The scan of a drive without NTFS can no longer run in circles, and stops at the depth limit.
+- Another stick under the same letter is noticed. A drive whose journal comes or goes no longer drops out of the results.
+- One program per data folder, however the folder is written. Starting again right after quitting waits for the old one to finish.
+- The settings menu and F5 no longer wait for slow drives.
+- An index of 0.1.0 no longer replaces a newer one.
+- Ctrl+Enter and "More options" check a path as opening does, and paths with `..`, streams or control characters are refused.
+- A theme or scale change while the settings menu is open no longer leaves broken fonts and colours. Refreshing a large result with a selection is faster, and remembered file types are limited.
+- `sf sync` and `sf watch` no longer crash on an empty index, nor `sf index` on a damaged first MFT record.
+- The install and uninstall scripts work in Windows PowerShell 5.1 and install to the root of a drive. They take [ and ] in folder names literally; before, the uninstaller could delete the program's files in a neighbouring folder.
+
 ## 0.1.2
 
 - Drives without a change journal (FAT, exFAT, Btrfs) are no longer scanned every 30 minutes, nor at a start because their index is old. They are scanned when they have no usable index, and on F5. With WinBtrfs every full scan costs about 250 MB of kernel memory until Windows restarts.

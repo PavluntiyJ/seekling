@@ -64,6 +64,11 @@ pub linear struct Data {
     pub db: std.sync.Shared<std.sync.Mutex<Db>>
     pub mail: std.sync.Shared<std.sync.Mutex<Mail>>
     pub stamp: std.sync.Shared<std.sync.Atomic<u64>>
+    /// Raised to stop what the thread of the journal drives, or the other one, has under way.
+    pub halt: std.sync.Shared<std.sync.Atomic<u64>>
+    pub halt_slow: std.sync.Shared<std.sync.Atomic<u64>>
+    /// The data folder, for saving the settings when the session ends.
+    pub dir: str
     pub wires: Wires
     pub found: Found
     pub cell: Cell
@@ -128,14 +133,24 @@ pub fn colors(mut l: Look, theme: Theme) needs { Win } {
     l.on_accent = on_accent(l.accent)
 }
 
+/// The object to use from now on: the new one, or the old one if Windows couldn't make another.
+priv fn newer(made: u64, was: u64) -> u64 { if made == 0 { was } else { made } }
+
+/// Deletes an object that a newer one has replaced. Only once nothing is left that holds its handle.
+priv fn retire(was: u64, now: u64) needs { Win } { if was != 0 && was != now { let _ = Win.drop_object(was) } }
+
 /// Gives the native parts the theme's colours.
 pub fn dress(mut l: Look, theme: Theme) needs { Win } {
+    // While a menu was open the dpi or theme may have changed, and the caller's copy is from before.
+    // Writing that back would bring back deleted handles.
+    l = look(l.h) ?? l
     colors(mut l, theme)
-    if l.b_field != 0 { let _ = Win.drop_object(l.b_field) }
-    l.b_field = Win.brush(l.field)
-    if l.b_back != 0 { let _ = Win.drop_object(l.b_back) }
-    l.b_back = Win.brush(l.back)
+    let (field_was, back_was) = (l.b_field, l.b_back)
+    l.b_field = newer(Win.brush(l.field), field_was)
+    l.b_back = newer(Win.brush(l.back), back_was)
     set_look(l)
+    retire(field_was, l.b_field)
+    retire(back_was, l.b_back)
     let on: u32 = if l.dark { 1 } else { 0 }
     let _ = Win.dwm(l.h, 20, mut on, 4)
     // The title bar uses Mica where Windows offers it; the call fails harmlessly elsewhere.
@@ -155,11 +170,11 @@ pub fn dress(mut l: Look, theme: Theme) needs { Win } {
 
 /// Fonts for the current dpi, and the widths that depend on them.
 pub fn fonts(mut l: Look) needs { Win } {
-    for f in [l.font, l.font_big, l.font_icon] { if f != 0 { let _ = Win.drop_object(f) } }
+    let (was, big_was, icon_was) = (l.font, l.font_big, l.font_icon)
     let ui = wide("Segoe UI")
-    l.font = Win.font(-px(l, 12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui)
-    l.font_big = Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui)
-    l.font_icon = Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe Fluent Icons"))
+    l.font = newer(Win.font(-px(l, 12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui), was)
+    l.font_big = newer(Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui), big_was)
+    l.font_icon = newer(Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe Fluent Icons")), icon_was)
     let dc = Win.mem_dc(0)
     let old = Win.select(dc, l.font)
     for i in 0..FILTERS.len() {
@@ -169,12 +184,17 @@ pub fn fonts(mut l: Look) needs { Win } {
     }
     let _ = Win.select(dc, old)
     let _ = Win.drop_dc(dc)
+    // The procedures that the controls call back must find the new fonts.
+    set_look(l)
     let _ = Win.send(l.edit, 0x30, l.font_big, 1)
+    // The list passes its font on to its header.
     for h in [l.list, l.left, l.right] { let _ = Win.send(h, 0x30, l.font, 1) }
+    retire(was, l.font)
+    retire(big_was, l.font_big)
+    retire(icon_was, l.font_icon)
     // An empty image list for item states is what makes rows taller than their icons.
     let old = Win.send(l.list, 0x1003, 2, Win.images(1, px(l, 24), 0, 1, 1).to_i64())
     if old != 0 { let _ = Win.drop_images(old.to_u64()) }
-    set_look(l)
 }
 
 /// The search box, in window coordinates.
@@ -365,6 +385,14 @@ pub fn focus_item(l: Look, i: i64) needs { Win } {
     let _ = Win.send(l.list, 0x1013, i.to_u64(), 0)
 }
 
+/// Whether a row of a result of generation `gen` has died since. `id` is a number as in that result.
+pub fn gone(db: Db, gen: u64, bases: Vec<u64>, id: u64) -> bool {
+    // With another generation the number may mean another row by now.
+    if db.gen != gen { return false }
+    let (v, r) = locate(bases, id.to_u32())
+    v < db.vols.len() && r < db.vols[v].ix.len() && db.vols[v].ix.is_dead(r)
+}
+
 /// Takes the search thread's answer. A refresh keeps the selection and scroll position.
 priv fn show_found(l: Look) needs { Win } {
     let picked = selected(l, 500)
@@ -381,24 +409,25 @@ priv fn show_found(l: Look) needs { Win } {
             let keep: Vec<u64> = []
             if all > 0 { all = if all.to_u64() == d.found.rows.len() { 1 } else { 0 } }
             if again && all == 0 && (picked.len() > 0 || focus >= 0) {
-                let ids: Set<u64> = Set.new()
+                let ids: Vec<u64> = []
                 for i in picked {
                     if i < d.found.rows.len() {
                         let (v, r) = locate(d.found.bases, d.found.rows[i])
-                        if v < f.bases.len() { let _ = ids.insert(f.bases[v] + r) }
+                        if v < f.bases.len() { ids.push(f.bases[v] + r) }
                     }
                 }
                 if focus >= 0 && focus.to_u64() < d.found.rows.len() {
                     let (v, r) = locate(d.found.bases, d.found.rows[focus.to_u64()])
                     if v < f.bases.len() { focus_id = f.bases[v] + r }
                 }
-                let left = ids.len() + if focus_id == std.u64.MAX { 0u64 } else { 1u64 }
-                for i in 0..f.rows.len() {
-                    if left == 0 { break }
-                    let id = f.rows[i].to_u64()
-                    if id == focus_id { focus_at = i.to_i64(); left -= 1 }
-                    if ids.contains(id) { keep.push(i); left -= 1 }
+                // Deleted files are in no result, and looking for one would go through all of it.
+                d.db.with_mutex { mut x =>
+                    ids.retain { id => !gone(x, f.gen, f.bases, id) }
+                    if focus_id != std.u64.MAX && gone(x, f.gen, f.bases, focus_id) { focus_id = std.u64.MAX }
                 }
+                let (held, at) = find_rows(f.rows, ids, focus_id)
+                keep = held.clone()
+                focus_at = at
             }
             got = .Some((f.rows.len(), again, move keep))
             open = d.enter && f.mine == d.stamp.with { s => s.load(.Relaxed) }
@@ -508,7 +537,7 @@ priv fn ready_cell(l: Look, i: u64) needs { Win } {
         u.push(c)
     }
     let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
-        d.kinds.insert(key.clone(), (i32_at(b, 8), std.utf16.utf16_to_utf8_lossy(u)))
+        keep_kind(mut d.kinds, key, (i32_at(b, 8), std.utf16.utf16_to_utf8_lossy(u)))
         let _ = fill_cell(mut d, i)
     }
 }
@@ -586,13 +615,10 @@ priv fn notify(l: Look, lp: i64) -> i64 needs { Win } {
         }
     } else if code == -108 {
         Win.copy_in(mut b, lp, 32)
-        let col = i32_at(b, 28).to_u64()
+        let .Some((col, desc)) = clicked(i32_at(b, 28), l.sort, l.desc) else { return 0 }
         let n = l
-        if col == n.sort { n.desc = !n.desc } else {
-            n.sort = col
-            // The largest and the newest are what people look for first.
-            n.desc = col == 2 || col == 4
-        }
+        n.sort = col
+        n.desc = desc
         set_look(n)
         let _ = Win.invalidate(l.header, 0, 0)
         ask(n)
@@ -705,6 +731,7 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
         }
         0x0219 => {
             let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
+                d.mail.with_mutex { mut m => m.devices += 1 }
                 wake(d.wires)
                 0
             }

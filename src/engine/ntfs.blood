@@ -188,6 +188,11 @@ pub fn Mft.add(mut m: Mft, rec: u32, mut r: [u8], label: str) {
     if base == 0 && names.len() == 0 { m.nameless.insert(rec, Base { seq, flags, size, mtime }) }
     for (up, name) in names {
         if up < FIRST_USER && up != engine.ROOT_REC { continue }
+        // Only a damaged record holds these, and an index with them would not load again.
+        if engine.dot_name(name) {
+            m.bad += 1
+            continue
+        }
         if base == 0 {
             let _ = m.rows.add(rec, seq, up, flags, size, mtime, name)
         } else {
@@ -250,12 +255,14 @@ pub fn mft_runs(mut r: [u8]) -> Option<Vec<(u64, u64)>> {
     if r.len() < 512 || u32_at(r, 0) != 0x454C_4946 || !unfix(mut r) { return .None }
     let used = u32_at(r, 24)
     let at = u16_at(r, 20)
-    if used > r.len() { return .None }
+    if used > r.len() || at < 42 { return .None }
     while at + 8 <= used {
         let kind = u32_at(r, at)
         let len = u32_at(r, at + 4)
-        if kind == 0xFFFF_FFFF || len < 24 || len > used - at { return .None }
+        if kind == 0xFFFF_FFFF || len < 24 || len % 8 != 0 || len > used - at { return .None }
         if kind == 0x80 && r[at + 8] != 0 && r[at + 9] == 0 {
+            // The header of a non-resident attribute takes 64 bytes; a shorter one may end the record.
+            if len < 64 { return .None }
             let from = u16_at(r, at + 32)
             if from < 64 || from >= len { return .None }
             return runs(r[at + from..at + len])

@@ -83,7 +83,7 @@ function Wait-Idle($App, [int]$Seconds = 120) {
         Start-Sleep -Milliseconds 50
     }
 }
-# Presses F5. On an indexed Btrfs drive the app then asks, and gets this answer; without one it must not ask.
+# Presses F5. With an experimental drive switched on the app then asks, and gets this answer; without one it must not ask.
 function Send-F5($App, [string]$Answer = '') {
     [void][Sf.Ui]::PostMessageW($App.Edit, 0x100, 0x74, 0)
     if (-not $Answer) { return }
