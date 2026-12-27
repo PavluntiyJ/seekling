@@ -3,7 +3,7 @@ namespace app
 
 /// The product name, in one place.
 pub const NAME: str = "SwiftFind"
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.1.2"
 
 @derive(Copy, Eq, Show)
 pub enum Theme { System, Light, Dark }
