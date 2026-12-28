@@ -820,8 +820,12 @@ priv fn remember(l: Look) needs { Win } {
 
 priv fn theme_of(l: Look) -> Theme { std.hot.try_with_box<Data, Theme>(l.data) { d => d.settings.theme } ?? .System }
 
+/// Whether the window reads what `lp` points to for this message. Any program can send one that points nowhere.
+priv fn points(m: u32) -> bool { m == 0x0024 || m == 0x002B || m == 0x004E || m == 0x02E0 }
+
 @c_fn("swiftfind_window")
 pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
+    if lp == 0 && points(m) { return Win.def_proc(h, m, w, lp) }
     let .Some(l) = look(h) else { return Win.def_proc(h, m, w, lp) }
     match m {
         0x000F => { paint(l); 0 }
@@ -954,7 +958,7 @@ pub fn list_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, main: u64) -> i64 nee
         let _ = Win.back_color(w, l.field)
         return l.b_field.to_i64()
     }
-    if m == 0x004E {
+    if m == 0x004E && lp != 0 {
         let b: [u8; 80] = [0; 80]
         Win.copy_in(mut b, lp, 24)
         // Nobody can pull a column open that isn't there: neither by dragging its edge nor by a double click on it.

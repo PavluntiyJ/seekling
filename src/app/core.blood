@@ -227,9 +227,18 @@ pub fn split_path(path: str) -> (str, str) {
     ("", path.clone())
 }
 
+/// Whether Windows takes a name such as `con`, `COM1.log` or `nul .x` for a device. The raised digits count too.
+priv fn device_name(name: str) -> bool {
+    let stem = std.text.trim_end(name.split(".")[0]).lower()
+    for d in ["con", "prn", "aux", "nul", "conin$$", "conout$$"] { if stem == d { return true } }
+    if !(stem.starts_with("com") || stem.starts_with("lpt")) { return false }
+    let n = stem[3..]
+    n == "¹" || n == "²" || n == "³" || (n.len() == 1 && n.byte(0) >= '0' && n.byte(0) <= '9')
+}
+
 /// Whether Windows takes every part after `C:\` as it is written: none empty, none ending in a dot or a
-/// space, and none holding `/`, `:` or a control character. Windows would read those as something else:
-/// another folder, a stream of the file, or, for `a.exe.`, the file `a.exe` beside it.
+/// space, none the name of a device, and none holding `/`, `:` or a control character. Windows would read those as
+/// something else: another folder, a stream of the file, a device, or, for `a.exe.`, the file `a.exe` beside it.
 priv fn plain_parts(path: str, top: u64) -> bool {
     if path.len() <= top { return true }
     let from = top
@@ -238,6 +247,7 @@ priv fn plain_parts(path: str, top: u64) -> bool {
         if c == 92 {
             // This covers `.` and `..` too.
             if i == from || path.byte(i - 1) == '.' || path.byte(i - 1) == ' ' { return false }
+            if device_name(path[from..i].clone()) { return false }
             from = i + 1
         } else if c < 32 || c == '/' || c == ':' { return false }
     }
@@ -292,15 +302,7 @@ pub fn bad_name(name: str) -> Option<str> {
     }
     let last = name.byte(name.len() - 1)
     if last == '.' || last == ' ' { return .Some("A name can't end in a dot or a space.") }
-    let stem = name.split(".")[0].trim().lower()
-    let device = false
-    for d in ["con", "prn", "aux", "nul", "conin$$", "conout$$"] { if stem == d { device = true } }
-    if stem.starts_with("com") || stem.starts_with("lpt") {
-        // The raised digits count too.
-        let n = stem[3..]
-        if n == "¹" || n == "²" || n == "³" || (n.len() == 1 && n.byte(0) >= '0' && n.byte(0) <= '9') { device = true }
-    }
-    if device { return .Some("Windows keeps that name for a device.") }
+    if device_name(name.trim().clone()) { return .Some("Windows keeps that name for a device.") }
     .None
 }
 

@@ -521,7 +521,7 @@ pub const HELP: str = """
     path:downloads     anywhere in the full path
     infolder: parent: parents: root: empty:
     len:>10  attrib:H  count:100
-    size:>1gb  size:10kb..2mb  size:tiny|small|large
+    size:>1gb  size:10kb..2mb  size:tiny | size:huge
     dm:today   dm:2026-01..2026-03
     regex:^a.*z$$
     dupe:  sizedupe:  dmdupe:  namepartdupe:  attribdupe:

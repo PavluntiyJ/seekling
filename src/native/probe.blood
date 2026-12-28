@@ -1,6 +1,20 @@
 /// Asks the disk what the index doesn't have: what is in a file, and when it was made or last read.
 namespace native
 
+/// The most files whose contents one search reads.
+pub const MAX_READ: u64 = 100_000
+
+/// Whether `sf` may ask the disk about a path from an index, which may be somebody else's. A path on another computer
+/// makes Windows sign in there as the user, so those wait for `network`. `far` has the drive letters that stand for
+/// servers. Only what plainly starts with a drive or with `\\` is asked at all: after the `\\?\` that Windows is given,
+/// something like `UNC\server\share` would reach a server too.
+pub fn may_ask(path: [u8], far: u32, network: bool) -> bool {
+    if path.len() >= 2 && path[0] == '\\' && path[1] == '\\' { return network }
+    if path.len() < 2 || path[1] != ':' || (path.len() > 2 && path[2] != '\\') { return false }
+    let c = engine.fold(path[0])
+    c >= 'a' && c <= 'z' && (network || far & (1u32 << (c - 'a').to_u32()) == 0)
+}
+
 /// A query's late terms, ready for many files.
 pub struct Probe { asks: Vec<(engine.Late, Option<engine.Needle>)>, pub reads: bool }
 
@@ -78,7 +92,7 @@ pub fn Probe.passes(p: Probe, path: [u8], stamp: std.sync.Atomic<u64>, mine: u64
             // An encoding is asked for to look at the bytes as they are.
             let plain = a.0.ask is .Content { enc: .Auto, .. }
             let found = if plain && engine.is_document(path) { document_holds(path, n, stamp, mine) }
-                else if plain && engine.is_pdf(path) { pdf_holds(path, n, stamp, mine) }
+                else if plain && engine.is_pdf(path) { pdf_holds(path, engine.PDF_MAX_FILE, n, stamp, mine) }
                 else { holds(path, n, stamp, mine) }
             let .Some(hit) = found else { return false }
             if hit == a.0.not { return false }
@@ -136,10 +150,10 @@ priv fn document_holds(path: [u8], n: engine.Needle, stamp: std.sync.Atomic<u64>
 
 /// The same as `holds`, for a PDF file. One where some of the text can't be read is no better than one that can't be opened,
 /// unless the text was found in the rest.
-priv fn pdf_holds(path: [u8], n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { K32 } {
+priv fn pdf_holds(path: [u8], max: u64, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { K32 } {
     let .Some((h, size)) = open_file(path) else { return .None }
     defer { let _ = K32.close(h) }
-    if size == 0 || size > engine.PDF_MAX_FILE { return .None }
+    if size == 0 || size > max { return .None }
     let data: Vec<u8> = Vec.filled(size, 0u8)
     if !read_at(h, 0, mut data.view_of_mut()) { return .None }
     let .Some(got) = engine.pdf_text(data) { stamp.load(.Relaxed) != mine } else { return .None }

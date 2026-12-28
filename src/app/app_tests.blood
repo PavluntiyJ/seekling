@@ -990,3 +990,74 @@ test "results are sorted by dates that only the disk has" {
         assert got == ["b.txt c.txt a.txt", "a.txt c.txt b.txt", "a.txt c.txt", "a.txt", "true"]
     }
 }
+
+test "a path with the name of a device in it is not opened" {
+    for bad in ["C:\\CON", "C:\\con.txt", "C:\\a\\NUL", "C:\\Aux\\b.txt", "c:\\a\\nul .x", "C:\\COM1.log", "C:\\lpt9", "C:\\com¹", "C:\\LPT³.a", "C:\\CONIN$$", "C:\\conout$$.txt", "C:\\prn.tar.gz"] { assert openable(bad, []) is .None }
+    assert openable("\\\\srv\\s\\a\\nul", ["\\\\srv\\s"]) is .None
+    for good in ["C:\\console.txt", "C:\\com10.txt", "C:\\com", "C:\\nul1", "C:\\a.nul", "C:\\lpt10\\a", "C:\\x con", "C:\\conin"] { assert openable(good, []) == .Some(good.clone()) }
+}
+
+test "a table holds no formula, and a file list is left as it is" {
+    for path in ["=1+1", "+1", "-1", "@a", "\ta", "\ra"] {
+        assert list_line(path, false, 1, "", true) == "\"'$path\",1,\r\n" && list_line(path, false, 1, "", false) == "$path\r\n"
+    }
+    assert list_line("=a\"b", false, 1, "", true) == "\"'=a\"\"b\",1,\r\n"
+    assert list_line("C:\\-notes.txt", false, 1, "", true) == "\"C:\\-notes.txt\",1,\r\n"
+    assert engine.efu_line("=1+1", false, 1, 0, 0).starts_with("\"=1+1\"")
+}
+
+test "the help's example of sizes by name finds both" {
+    assert HELP.contains("size:tiny | size:huge")
+    provide { native.K32, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let b = engine.Builder.new()
+        let _ = b.add(5, 5, 5, engine.F_DIR, 0, 0, b"C:")
+        for f in [(100u32, 5u64), (101, 500_000), (102, 50_000_000)] { let _ = b.add(f.0, 1, 5, 0, f.1, 0, b"x") }
+        let db = std.sync.Shared.new_mutex(Db { vols: [Vol { label: "C:", serial: 1, ntfs: true, ix: b.finish() }], gen: 1, watch: .None })
+        let ask = Ask { text: "size:tiny | size:huge", filter: 0, sort: .Name, desc: false, mine: 1 }
+        let f = search(db, ask, std.sync.Atomic.new(1u64), true)
+        std.sync.Shared.release_mutex(move db)
+        if f is .Some(f) { assert f.rows.len() == 2 } else { assert false }
+    }
+}
+
+test "a message that points nowhere is known to need a pointer" {
+    // WM_GETMINMAXINFO, WM_DRAWITEM, WM_NOTIFY and WM_DPICHANGED.
+    for m in [0x24u32, 0x2B, 0x4E, 0x2E0] { assert points(m) }
+    // WM_COMMAND and WM_CONTEXTMENU keep a handle or a point in it.
+    assert !points(0x111) && !points(0x7B)
+}
+
+test "no more files are read than one search may" {
+    provide { native.K32, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let db = std.sync.Shared.new_mutex(Db { vols: [volume("1:", 1, 5)], gen: 1, watch: .None })
+        let stamp = std.sync.Atomic.new(1u64)
+        let notes: Vec<str> = []
+        for most in [4u64, 5] {
+            let ask = Ask { text: "content:x", filter: 0, sort: .Name, desc: false, mine: 1, most }
+            if search(db, ask, stamp, true) is .Some(f) { notes.push("${f.error}|${f.rows.len()}") }
+        }
+        std.sync.Shared.release_mutex(move db)
+        assert Ask { text: "", filter: 0, sort: .Name, desc: false, mine: 1 }.most == 100_000
+        assert notes.len() == 2 && notes[0].starts_with("content: would read 5 files.") && notes[1] == "|0"
+    }
+}
+
+test "a drive that answers nothing is left alone for longer each time" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win, native.K32 } {
+        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
+        let d = Watch { label: "1:", serial: 1, live: true, foreign: false, touched: 0, need: true }
+        let stop = std.sync.Atomic.new(0u64)
+        let waits: Vec<u64> = []
+        for _ in 0..3u64 {
+            d.need = false
+            let from = std.perf.now_ns()
+            let _ = make(db, Wires { hwnd: 0, find: 0, index: 0, slow: 0 }, "", stop, false, mut d)
+            waits.push((d.rest - from) / 1_000_000_000)
+        }
+        std.sync.Shared.release_mutex(move db)
+        // Without an index it stays on the list.
+        assert d.need && waits == [2, 4, 8]
+        for _ in 0..100u64 { put_off(mut d, 0) }
+        assert d.rest == 64_000_000_000
+    }
+}

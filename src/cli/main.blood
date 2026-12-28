@@ -5,10 +5,16 @@ priv const HELP: str = """
 
       sf volumes                      list local volumes
       sf index C: [FILE]              index a volume and save it (default: sf.sfidx)
-      sf search FILE QUERY...         search a saved index
+      sf search [--network] FILE QUERY...
+                                      search a saved index
       sf sync FILE                    bring a saved index up to date and save it
       sf watch FILE [SECONDS]         print the live count as files change
       sf bench ROWS                   time a made-up index of this many rows
+
+    content:, dc: and da: ask the disk about each file the index names. Files on network drives
+    and servers are left out unless --network is given, because an index made by somebody else
+    could name any server, and Windows would sign in there as you. content: reads at most
+    100,000 files.
 
     """
 
@@ -64,9 +70,12 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         let file = engine.save(ix)
         std.sys.Fs.write_atomic(if args.len() > 2 { args[2] } else { "sf.sfidx" }, file)?
         say("saved ${file.len()} bytes in ${ms(t2)}\n")?
-    } else if verb == "search" && args.len() >= 3 {
-        let ix = open(args[1])?
-        let q = native.parse("", std.text.join(args.slice(2, args.len()), " "), std.sys.Clock.wall().ns / 1_000_000_000)?
+    } else if verb == "search" && args.len() >= 3 && (args[1] != "--network" || args.len() >= 4) {
+        // Only before the file name, so that it can still be searched for.
+        let network = args[1] == "--network"
+        let at: u64 = if network { 2 } else { 1 }
+        let ix = open(args[at])?
+        let q = native.parse("", std.text.join(args.slice(at + 1, args.len()), " "), std.sys.Clock.wall().ns / 1_000_000_000)?
         let t = std.perf.now_ns()
         let stamp = std.sync.Atomic.new(1u64)
         let bits = engine.find_bits(ix, q, stamp, 1)
@@ -76,14 +85,24 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         if q.late.len() > 0 {
             let probe = native.Probe.new(q)
             let paths: Vec<Vec<u8>> = []
+            let asked: Vec<u32> = []
+            let far = native.far_letters()
             for r in rows {
                 let p: Vec<u8> = []
                 ix.path_into(r.to_u64(), mut p)
+                if !native.may_ask(p.view_of(), far, network) { continue }
                 paths.push(p)
+                asked.push(r)
+            }
+            let left = rows.len() - paths.len()
+            if left > 0 { std.sys.Stdio.eprintln("$left files were left out: they are on a network drive or a server, or have no full path.${if network { "" } else { " --network asks network drives and servers too." }}") }
+            if probe.reads && paths.len() > native.MAX_READ {
+                std.sys.Stdio.eprintln("content: would read ${paths.len()} files. Narrow it down to ${native.MAX_READ}, for example with ext: or path:")
+                return 2
             }
             let yes = std.tasks.par_map_dynamic(paths.view_of(), 4) { p => probe.passes(p, stamp, 1) }
             let kept: Vec<u32> = []
-            for i in 0..yes.len() { if yes[i] { kept.push(rows[i]) } }
+            for i in 0..yes.len() { if yes[i] { kept.push(asked[i]) } }
             rows = if q.dupe != 0 { pairs(ix, kept, q.dupe) } else { kept }
         }
         if q.limit > 0 { rows.truncate(std.num.min(rows.len(), q.limit)) }
