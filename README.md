@@ -87,7 +87,10 @@ scripts\ci.ps1
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 
-Nothing here uses the network except `bootstrap.ps1`. There is no hosted CI: the checks run on your own machine.
+Of all the scripts, only `bootstrap.ps1` and `update-toolchain.ps1` use the network, to download the compilers. GitHub Actions runs
+`ci.ps1 -Quick` and a release build on every pull request and every push to `main`; the checks that drive the real window run on your own machine.
+
+`experiments/` is an archive of early prototypes; CI does not build or test it.
 
 ## Known limits
 
@@ -109,8 +112,17 @@ Nothing here uses the network except `bootstrap.ps1`. There is no hosted CI: the
 
 ## Compared with Everything
 
-[Everything](https://www.voidtools.com) is older, tested by far more people, and can do more. What differs, going by measurements in [PERFORMANCE.md](PERFORMANCE.md), its
-[FAQ](https://www.voidtools.com/faq/) and [documentation](https://www.voidtools.com/support/everything/) in December 2026:
+[Everything](https://www.voidtools.com) is older, tested by far more people, and can do more. It also has many more columns and optional HTTP and FTP servers,
+uses a little less memory for each file, lists the files that only administrators may see, and was faster at `ext:exe`.
+
+The table compares with Everything 1.4 only, going by measurements in [PERFORMANCE.md](PERFORMANCE.md), its
+[FAQ](https://www.voidtools.com/faq/) and [documentation](https://www.voidtools.com/support/everything/) in December 2026. The numbers are not an
+equal match:
+
+- The times were measured in different ways. SwiftFind's search time is the one it shows in its status bar; Everything's is timed from outside, from
+  sending the search to getting the first 50 results back.
+- The number of files differs: 1.71 million for SwiftFind, 1.93 million for Everything.
+- Everything ran first, so some of the drive may have been cached for SwiftFind.
 
 | | SwiftFind | Everything |
 |---|---|---|
@@ -127,21 +139,17 @@ Nothing here uses the network except `bootstrap.ps1`. There is no hosted CI: the
 | Lists of files as a source, such as for drives that are away | yes, `.efu` | yes |
 | Columns | name, path, size, type, dates; all but type can be sorted by | many more |
 | HTTP and FTP servers, update check | none, on purpose | optional |
-| Memory, drive C: of one computer | 158 MB for 1.71 million files | 171 MB for 1.93 million, which includes those only administrators may see |
-| First index of that drive | 3.0 to 5.9 s | 8.6 to 12.2 s |
-| Nine searches there, median of 15 each | faster in eight, 1.1 to 8.7 ms | faster in `ext:exe`, 1.5 to 44 ms in all |
+| Private memory, drive C: of one computer | 158 MB for 1.71 million files | 171 MB for 1.93 million, which includes those only administrators may see |
+| The same for each million files | about 92 MB | about 89 MB |
+| First index of that drive | 3.0 and 4.4 s (5.9 s in another run) | 8.6 and 12.2 s, with more files |
+| Nine searches there, median of 15 each (timed differently, see above) | 0.7 to 8.7 ms; faster in eight | 1.5 to 44 ms; faster in `ext:exe` |
 | License | MIT, with the source | an MIT-style licence; its site and licence text do not mention the source |
 
-## How memory is looked after
+## Memory
 
-A program that sits in memory all day must not grow, so this is checked and not just hoped for:
-
-- Blood's ownership checks refuse use after free and forgotten resources at compile time, and bounds checks stay on in release builds. Calls to Windows are
-  kept to a few files, since the compiler can't check those.
-- `actions.ps1` and `ui.ps1` repeat renames, searches, file changes and scale changes in the real window, and fail if handles, drawing objects or private memory grow.
-- Tests open and close a drive watch 300 times, and feed random bytes to every reader of outside data: indexes, journal records, MFT records and change reports. 900 damaged copies of real PDF files were searched without a crash, in at most 54 MB.
-- `mutants.ps1` checks the tests themselves by planting bugs.
-- Kernel memory that a third-party driver keeps was tracked down and measured; [ARCHITECTURE.md](ARCHITECTURE.md) tells the story.
+A program that sits in memory all day must not grow. Scripts drive the real window over and over and fail if handles, drawing objects or private memory
+grow. What is read from disk, such as indexes and documents, is treated as untrusted. Some drivers for other file systems make Windows keep memory until
+it restarts, which is why such drives are off by default. [ARCHITECTURE.md](ARCHITECTURE.md) has the details, and [PERFORMANCE.md](PERFORMANCE.md) the numbers.
 
 ## License
 

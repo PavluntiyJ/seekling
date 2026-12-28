@@ -5,6 +5,8 @@ Times SwiftFind and an installed Everything 1.4 on drive C:, one after the other
 Everything runs as an instance of its own with settings and a database in a temporary folder, so the one in daily use is left
 alone. It answers through its documented IPC. SwiftFind's times are those in its status bar. Both sort by name.
 Only numbers are printed, no file names.
+The two are not measured alike: Everything's time is a round trip over IPC to its first 50 results, SwiftFind's leaves that out. Everything, run with its
+service, also lists files that only administrators may see.
 .PARAMETER Everything
 Where Everything.exe is.
 .PARAMETER Rounds

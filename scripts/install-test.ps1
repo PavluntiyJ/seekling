@@ -104,6 +104,10 @@ try {
         New-Dummy "$to\data\C-1.sfidx"
         [IO.File]::WriteAllText("$to\portable.txt", '')
         [IO.File]::SetAttributes("$to\portable.txt", 'Hidden')
+        Invoke-Uninstall @{ From = $to; KeepData = $true }
+        Assert (Test-There "$to\portable.txt") '-KeepData removed portable.txt'
+        Assert (Test-There "$to\data\C-1.sfidx") '-KeepData did not keep the index'
+        Invoke-Install @{ To = $to; NoShortcut = $true }
         Invoke-Uninstall @{ From = $to }
         Assert (-not (Test-There $to)) 'the folder stayed'
         Invoke-Install @{ To = $to; NoShortcut = $true }
