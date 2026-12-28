@@ -62,7 +62,7 @@ priv fn ask_where(l: Look) -> Option<str> needs { Win } {
     let first = wide("list.csv")
     for i in 0..first.len() { name[i] = first[i] }
     let room = Win.alloc(0, ROOM * 2)
-    let kinds = wide_static("Table (*.csv)\0*.csv\0Everything file list (*.efu)\0*.efu\0Paths (*.txt)\0*.txt\0")
+    let kinds = wide_static("Table (*.csv)\0*.csv\0File list (*.efu)\0*.efu\0Paths (*.txt)\0*.txt\0")
     let ending = wide_static("csv")
     let b: Vec<u8> = Vec.filled(152, 0u8)
     b.put_u32_le(0, 152)
@@ -94,7 +94,7 @@ priv fn ask_where(l: Look) -> Option<str> needs { Win } {
     .Some(std.utf16.utf16_to_utf8_lossy(units))
 }
 
-/// Saves every result on screen: `.efu` as an Everything file list, `.csv` as a table, otherwise one path to a line.
+/// Saves every result on screen: `.efu` as a file list, `.csv` as a table, otherwise one path to a line.
 pub fn save_list(l: Look) needs { Win, native.K32 } {
     let .Some(path) = ask_where(l) else { return }
     // Counted now, because the list went on changing while the question was open.

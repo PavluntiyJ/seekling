@@ -2,7 +2,6 @@
 
 Finds files and folders by name on Windows 11, as fast as you can type. It is native, works entirely
 offline, and is written in [Blood](https://github.com/anomalyco/blood), a young systems language with ownership checks and no garbage collector.
-The project is not connected with voidtools or Everything, which inspired it.
 
 - Indexes every local drive that Windows can read by itself (NTFS, ReFS, FAT, FAT32, exFAT). On the development machine a drive with 1.7 million files takes 4 to 8 seconds the first time.
 - Opens with results in about a sixth of a second after that.
@@ -10,7 +9,7 @@ The project is not connected with voidtools or Everything, which inspired it.
   and then watched while the program runs, which needs no further scan. USB drives are not watched, so that you can eject them.
 - Renames, deletes, copies and cuts files, and drags them to other programs, with Windows' own questions and recycle bin.
 - Searches in file contents, also of Office documents and PDFs, for duplicates, and by the dates files were made or last read, only when you ask for it.
-- Network drives, single folders (also on a server) and Everything's `.efu` file lists can be added in the gear menu. Drives and folders on a server are scanned when you
+- Network drives, single folders (also on a server) and `.efu` file lists can be added in the gear menu. Drives and folders on a server are scanned when you
   add them or press F5, and followed while the program runs if the server reports changes.
 - Drives that need another driver, such as Btrfs, are experimental and off. The gear menu switches them on.
 - Needs no administrator rights, installs no service, and sends nothing anywhere.
@@ -35,7 +34,7 @@ part of Windows.
 | Ctrl+Enter | open the containing folder |
 | Ctrl+C, Ctrl+X | copy or cut the files, to paste them in Explorer; pasted as text they give their paths |
 | Ctrl+Shift+C | copy the paths |
-| Ctrl+S | save the whole list as a table (`.csv`), an Everything file list (`.efu`), or plain paths (`.txt`) |
+| Ctrl+S | save the whole list as a table (`.csv`), a file list (`.efu`), or plain paths (`.txt`) |
 | F2 | rename in the list; an existing file is never replaced |
 | Delete, Shift+Delete | to the recycle bin, for good (Windows asks first) |
 | Alt+Enter | properties |
@@ -82,7 +81,6 @@ scripts\ci.ps1
 | `actions.ps1` | checks renaming, deleting, a watched drive, a folder and a file list, 15 starts at once, and that handles and memory do not grow |
 | `headless.ps1` | runs one of these scripts on a hidden desktop at low priority, so that no window gets in your way |
 | `install-test.ps1` | checks `install.ps1` and `uninstall.ps1` with stand-in files, under the PowerShell that runs it |
-| `compare.ps1` | times the same searches here and in an installed Everything 1.4, which runs as a separate instance |
 | `mutants.ps1` | puts 237 bugs into copies of the source, one at a time, and checks that the tests notice |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
@@ -109,41 +107,6 @@ Of all the scripts, only `bootstrap.ps1` and `update-toolchain.ps1` use the netw
 - Menus are light even in the dark theme, because Windows has no documented way to change that.
 - "More options" shows Explorer's own menu for the selected files; for files of several folders it is shorter. Submenus such as Send to can be empty.
 - The rest is in [ROADMAP.md](ROADMAP.md).
-
-## Compared with Everything
-
-[Everything](https://www.voidtools.com) is older, tested by far more people, and can do more. It also has many more columns and optional HTTP and FTP servers,
-uses a little less memory for each file, lists the files that only administrators may see, and was faster at `ext:exe`.
-
-The table compares with Everything 1.4 only, going by measurements in [PERFORMANCE.md](PERFORMANCE.md), its
-[FAQ](https://www.voidtools.com/faq/) and [documentation](https://www.voidtools.com/support/everything/) in December 2026. The numbers are not an
-equal match:
-
-- The times were measured in different ways. Seekling's search time is the one it shows in its status bar; Everything's is timed from outside, from
-  sending the search to getting the first 50 results back.
-- The number of files differs: 1.71 million for Seekling, 1.93 million for Everything.
-- Everything ran first, so some of the drive may have been cached for Seekling.
-
-| | Seekling | Everything |
-|---|---|---|
-| NTFS without administrator rights or a service | yes, through the unprivileged journal call; the first scan lists folders, so it takes seconds | needs its service or administrator rights |
-| Names, paths, sizes, dates, wildcards, regular expressions, groups | yes | yes |
-| Rename, delete, copy, cut, drag, Explorer's menu | yes | yes |
-| Hidden folders, saved and recent searches, type words such as `video:` | yes | yes |
-| Search in file contents, duplicates, created and accessed dates, filters of your own | yes; created and accessed dates are read from the disk when asked for | yes |
-| Network drives | yes, when switched on; followed while the program runs, no timer | yes |
-| One folder instead of a whole drive | yes, also on a server | yes |
-| Text in Word, Excel, PowerPoint, OpenDocument and EPUB files | yes, built in | through filters that are installed in Windows |
-| Text in `.pdf` | yes, built in; no scanned pages | through a filter that is installed in Windows |
-| Saving the results as a list | `.csv`, `.efu` and `.txt` | yes |
-| Lists of files as a source, such as for drives that are away | yes, `.efu` | yes |
-| Columns | name, path, size, type, dates; all but type can be sorted by | many more |
-| HTTP and FTP servers, update check | none, on purpose | optional |
-| Private memory, drive C: of one computer | 158 MB for 1.71 million files | 171 MB for 1.93 million, which includes those only administrators may see |
-| The same for each million files | about 92 MB | about 89 MB |
-| First index of that drive | 3.0 and 4.4 s (5.9 s in another run) | 8.6 and 12.2 s, with more files |
-| Nine searches there, median of 15 each (timed differently, see above) | 0.7 to 8.7 ms; faster in eight | 1.5 to 44 ms; faster in `ext:exe` |
-| License | MIT, with the source | an MIT-style licence; its site and licence text do not mention the source |
 
 ## Memory
 

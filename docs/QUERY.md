@@ -1,7 +1,6 @@
 # Searching
 
-Results update as you type. Capitals matter only after `case:`. This is Seekling's own syntax: it looks like
-Everything's, but it is not fully compatible with it.
+Results update as you type. Capitals matter only after `case:`.
 
 | You type | It finds |
 |---|---|

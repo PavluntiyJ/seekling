@@ -659,7 +659,7 @@ priv fn parse_size(s: str) -> (u64, u64) fails { std.Malformed } {
     ((v * mul.to_f64()).to_u64(), step)
 }
 
-/// The inclusive range of sizes a comparison accepts. Named constants match Everything (`empty`, `tiny`,
+/// The inclusive range of sizes a comparison accepts, including named sizes (`empty`, `tiny`,
 /// `small`, `medium`, `large`, `huge`, `gigantic`). `size:1mb` means 1 MB up to just under 2 MB.
 pub fn size_range(op: str, text: str) -> (u64, u64) fails { std.Malformed } {
     if op == "" {

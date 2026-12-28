@@ -1,4 +1,4 @@
-/// File lists as Everything writes them: `.efu` files, which are tables of paths with their sizes, dates and attributes.
+/// `.efu` file lists: CSV tables of paths with their sizes, dates and attributes.
 /// A list can come from anywhere, so every field in it is checked here.
 namespace engine
 
