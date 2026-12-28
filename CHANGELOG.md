@@ -2,32 +2,38 @@
 
 ## Unreleased
 
-- The program counts how often each file is opened from its list. The gear menu, under View, has a column for it; a click on its heading puts the most opened first. `runcount:` finds what was opened before, `runcount:>5` what was opened more than five times.
-- The counts are in `runs.txt` in the data folder: up to 2,000 paths, without times. The same menu switches counting off and forgets them.
-- Switching a column on narrows the paths if there is no room for it.
+- **Times Opened** tracks how often you open files from results. Enable the column under **View** and click its heading to put frequently opened files first. Search for `runcount:` or narrow it to `runcount:>5`.
+- Counts stay in `runs.txt` in the data folder, with up to 2,000 paths and no timestamps. Under **View**, turn off **Count what I open** or clear the counts with **Forget what I opened**.
+- The path column shrinks to make room when you enable another column.
 
 ## 0.2.1
 
-- The program is now called Seekling; it was SwiftFind up to 0.2.0. It keeps its data in `%LOCALAPPDATA%\Seekling` and does not take over the old folder or the entry for starting with Windows.
-- `content:` no longer follows symbolic links. One that leads to a foreign server made Windows sign in there.
-- A damaged PDF, or `ansicontent:` with a character that the encoding doesn't have, could end the program.
-- A small document that claims to hold endless text no longer keeps a search busy: over 512 MB of text it is not read.
-- Dates and contents of files on a network drive are no longer asked for because a file list from elsewhere names them.
-- A file list in `settings.ini` has to be a full path in a real folder. Some others switched off the check of servers.
-- After deleting files in a folder on a server the program asked a wrong server whether they are gone.
-- A PDF could make a `content:` search do far more work than its limit allows, and a search inside a large page could not be cancelled at once.
-- A PDF whose fonts or packing can't be read is no longer counted as not having the text.
-- `infolder:` takes whole folder names: `infolder:C:\src` no longer finds what is in `C:\src_backup`, and a part of a name, such as `infolder:sr`, finds nothing.
-- `sf search` with `content:`, `dc:` or `da:` leaves out files on network drives and servers unless `--network` is given, and reads at most 100,000 files.
-- A saved `.csv` puts `'` before a path that a spreadsheet would take for a formula.
-- A path that ends in the name of a device, such as `C:\nul`, is not opened.
-- An index file can no longer make `sf sync` and `sf watch` reach a server by the name of its drive.
-- Opening an `.efu` list with very deep folders takes much less memory.
-- A drive that answers nothing is no longer asked several times a second.
-- `case:README` no longer makes `readme` bold, and the F1 example for sizes by name now works.
-- `uninstall.ps1 -KeepData` keeps the `portable.txt` of a portable copy.
-- `bootstrap.ps1` also downloads the library in `package.lock`. Without it the first build on a new computer failed.
-- `bootstrap.ps1` works in a folder with Cyrillic letters or square brackets in its name.
+**SwiftFind is now Seekling.** This release makes document searches more reliable and limits when a search can contact a server.
+
+> [!IMPORTANT]
+> **Upgrading from SwiftFind 0.2.0 or earlier?** Seekling starts with a new data folder at `%LOCALAPPDATA%\Seekling`.
+> It leaves your old data and startup entry in place. If you enabled **Start with Windows** in SwiftFind,
+> turn it off there before enabling it in Seekling.
+
+### Search and documents
+
+- **Folder names match exactly.** `infolder:C:\src` includes subfolders of `src` and excludes `src_backup`. Partial names such as `infolder:sr` no longer match `src`.
+- **PDF searches stop sooner** when you change the query, even on large pages. Seekling limits processing work and skips documents that expand beyond 512 MB of text.
+- A damaged PDF or a character that `ansicontent:` cannot encode no longer crashes the app. Unreadable PDF fonts or compressed data no longer count as proof that text is absent.
+- `case:README` highlights only matches with the right capitalization. The named size example in **F1** now works.
+
+### Files and network access
+
+- `content:` skips symbolic links, which could trigger Windows authentication on a remote server.
+- Imported file lists no longer trigger remote date or content lookups. File lists in `settings.ini` require a full path in a real folder. After a network deletion, Seekling checks the correct server.
+- `sf search` reads up to 100,000 files for `content:`, `dc:` and `da:`. These searches skip network locations unless you pass `--network`. An index can no longer redirect `sf sync` or `sf watch` to a server.
+- CSV exports prefix possible spreadsheet formulas with an apostrophe. Seekling refuses to open paths ending in reserved device names such as `C:\nul`.
+
+### Performance and setup
+
+- Deeply nested `.efu` lists use less memory. Seekling retries unresponsive drives less often.
+- `uninstall.ps1 -KeepData` preserves `portable.txt` so portable copies can find their data again.
+- `bootstrap.ps1` fetches the dependency in `package.lock` on a fresh setup and supports paths containing Cyrillic letters or square brackets.
 
 ## 0.2.0
 
@@ -35,10 +41,10 @@
 - **Ctrl+C now copies the files themselves**, for pasting in Explorer; pasted as text they still give their paths. Ctrl+X cuts them. Ctrl+Shift+C copies the paths. Copying only names is in the menu.
 - Results can be dragged to other programs, and "More options" is for all selected files.
 - Folders can be hidden from the results, one by one or every folder of a name, from the right-click menu. The gear menu shows them again.
-- Single folders, also on a server, and Everything's `.efu` file lists can be indexed, from the gear menu.
+- Single folders, also on a server, and `.efu` file lists can be indexed, from the gear menu.
 - What was searched for is bold in the names. Columns for the dates files were created and last read can be switched on, and sorted by.
 - New search words: `infolder:`, `parent:`, `parents:`, `root:`, `empty:`, `len:`, `attrib:`, `filelist:`, `filelistfilename:`, `count:`, `startwith:`, `endwith:`, `ww:`, `dmdupe:`, `namepartdupe:`, `attribdupe:`, sizes in words, and characters written out such as `&lt:`.
-- Ctrl+S saves the results as a table, as an Everything file list or as plain paths.
+- Ctrl+S saves the results as a table, as a `.efu` file list or as plain paths.
 - `content:` searches in files, also in Word, Excel, PowerPoint, OpenDocument, EPUB and PDF documents and in older text files, `dupe:` and `sizedupe:` find duplicates, `dc:` and `da:` go by the dates files were created and last read. None of it makes the index larger.
 - Filters of your own: type `work:=path:projects !tmp`, press Ctrl+H, and `work:` stands for that search.
 - Network drives can be switched on under "Indexed drives", and are followed while the program runs. One that went away is found again by itself. If the server goes away during a scan, the old index stays.

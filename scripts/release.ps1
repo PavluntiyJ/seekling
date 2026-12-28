@@ -21,7 +21,15 @@ $name = "Seekling-$Version-x64"
 $stage = Join-Path $dist $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item "$Bin\Seekling.exe", "$Bin\sf.exe", "$Root\README.md", "$Root\CHANGELOG.md", "$Root\docs\QUERY.md", "$PSScriptRoot\install.ps1", "$PSScriptRoot\uninstall.ps1" $stage
+Copy-Item "$Bin\Seekling.exe", "$Bin\sf.exe", "$Root\CHANGELOG.md", "$Root\docs\QUERY.md", "$PSScriptRoot\install.ps1", "$PSScriptRoot\uninstall.ps1" $stage
+# The ZIP and per-user install keep the guides together and omit the GitHub banner.
+$readme = Get-Content -Raw -LiteralPath "$Root\README.md"
+$readme = $readme -replace '^# !\[.*?\]\(docs/seekling\.svg\)', "# Seekling $Version"
+$readme = $readme.Replace('docs/QUERY.md', 'QUERY.md').Replace('](LICENSE)', '](LICENSE.txt)')
+foreach ($page in 'PERFORMANCE.md', 'ARCHITECTURE.md', 'ROADMAP.md', 'CONTRIBUTING.md', 'SECURITY.md') {
+    $readme = $readme.Replace($page, "https://github.com/PavluntiyJ/seekling/blob/v$Version/$page")
+}
+Set-Content -LiteralPath "$stage\README.md" -Value $readme -NoNewline
 Copy-Item "$Tools\$($Pins[0].Dir)\THIRD-PARTY-NOTICES.md" "$stage\THIRD-PARTY-NOTICES.md"
 Copy-Item "$Tools\$($Pins[0].Dir)\LICENSE" "$stage\BLOOD-LICENSE.txt"
 Copy-Item "$Tools\$($Pins[0].Dir)\UNICODE-LICENSE.txt" "$stage\UNICODE-LICENSE.txt"
