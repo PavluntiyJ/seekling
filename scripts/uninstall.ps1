@@ -2,7 +2,7 @@
 .SYNOPSIS
 Removes SwiftFind, its Start menu entry, its settings and its indexes.
 .PARAMETER KeepData
-Keeps the settings and indexes.
+Keeps the settings and indexes, and the portable.txt that makes a portable copy find them again.
 .PARAMETER Data
 The data folder, if it is neither the usual one nor that of a portable copy.
 #>
@@ -44,7 +44,7 @@ if (-not $KeepData -and (Test-Path -LiteralPath $Data)) {
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 $portable = [IO.Path]::Combine($From, 'portable.txt')
-if ((Test-Path -LiteralPath $portable) -and (Get-Item -LiteralPath $portable -Force).Length -eq 0) { Remove-Item -LiteralPath $portable -Force }
+if (-not $KeepData -and (Test-Path -LiteralPath $portable) -and (Get-Item -LiteralPath $portable -Force).Length -eq 0) { Remove-Item -LiteralPath $portable -Force }
 foreach ($d in $Data, $From) {
     # The root of a drive stays.
     if ($d -eq [IO.Path]::GetPathRoot($d) -or -not (Test-Path -LiteralPath $d) -or (Get-ChildItem -LiteralPath $d -Force)) { continue }

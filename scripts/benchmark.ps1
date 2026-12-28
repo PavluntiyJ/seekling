@@ -10,18 +10,23 @@ param([ValidateRange(1, 100000000)][long[]]$Rows = @(100000, 1000000, 5000000, 1
 . "$PSScriptRoot\common.ps1"
 New-Item -ItemType Directory -Force $Reports | Out-Null
 $all = [ordered]@{}
-foreach ($n in $Rows) {
-    "`n$n rows"
-    $out = $null | & "$Bin\sf.exe" bench $n
-    if ($LASTEXITCODE -ne 0) { throw "the benchmark failed at $n rows" }
-    $r = [ordered]@{}
-    foreach ($line in $out) {
-        $line
-        $w = $line -split ' '
-        $r[$w[0]] = [double]$w[1]
+# sf writes UTF-8. PowerShell reads it in the code page of the console, which garbled the query in Cyrillic letters.
+$encoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    foreach ($n in $Rows) {
+        "`n$n rows"
+        $out = $null | & "$Bin\sf.exe" bench $n
+        if ($LASTEXITCODE -ne 0) { throw "the benchmark failed at $n rows" }
+        $r = [ordered]@{}
+        foreach ($line in $out) {
+            $line
+            $w = $line -split ' '
+            $r[$w[0]] = [double]$w[1]
+        }
+        $all["$n"] = $r
     }
-    $all["$n"] = $r
-}
+} finally { [Console]::OutputEncoding = $encoding }
 $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
 $report = [ordered]@{ version = $Version; when = (Get-Date).ToString('s'); cpu = $cpu; units = 'ms, or KB for file, columns and memory'; results = $all }
 $report | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Reports 'benchmark.json')
@@ -45,4 +50,4 @@ foreach ($n in $all.Keys) {
     }
 }
 if ($worse) { throw "$worse results are worse than the baseline" }
-"`nno result is worse than the baseline (limit: $Slack times)"
+"`nno result is worse than the baseline from $($old.cpu) (limit: $Slack times)"

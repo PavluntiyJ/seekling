@@ -6,6 +6,15 @@ Thanks for looking. SwiftFind is a small project: a bug report with steps to rep
 
 Building and running tests requires 64-bit Windows 11 (x64 with AVX2), PowerShell 7, the MSVC 2022 build tools with a Windows SDK, and Node 22.15 or later (used only to unpack LLVM). Documentation-only changes (`README.md`, `docs/`, `CHANGELOG.md`, templates) can be edited and sent as a PR from any operating system.
 
+The build scripts are for PowerShell 7 (`pwsh`), not Windows PowerShell 5.1. If the execution policy refuses to run them, for example in a copy downloaded as a zip,
+start them like this, which changes no setting:
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
+```
+
+If you keep the repository deep in your folders, let Git use long paths: `git config core.longpaths true` in the clone, or `git clone -c core.longpaths=true`.
+
 ```powershell
 scripts\bootstrap.ps1 -Hooks
 ```
@@ -20,6 +29,8 @@ That downloads the pinned compiler into `.toolchain`, checks its SHA-256 hash ag
 2. If you changed tests or code they cover, run `scripts\mutants.ps1`. It puts one bug at a time into a copy of the source and fails if no test notices. Add a mutant or two for new code.
 3. If you changed the window, run `scripts\headless.ps1 ui.ps1` and `scripts\headless.ps1 actions.ps1`. They drive the real window on a hidden desktop.
 4. Note user-visible changes in `CHANGELOG.md`, and in `docs/QUERY.md` if the search syntax changed.
+
+GitHub Actions runs `scripts\ci.ps1 -Quick` and a release build on the pull request.
 
 [AGENTS.md](AGENTS.md) has the rules that hold for everybody, people and coding agents alike, and what is worth knowing about Blood.
 [ARCHITECTURE.md](ARCHITECTURE.md) explains why things are the way they are.

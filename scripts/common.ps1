@@ -7,7 +7,7 @@ $Reports = Join-Path $Root 'reports'
 $Bin = Join-Path $Root 'build\bin'
 
 # Pinned downloads loaded from scripts\toolchain.json. bootstrap.ps1 refuses anything with another hash.
-$ToolchainConfig = Get-Content -Raw (Join-Path $PSScriptRoot 'toolchain.json') | ConvertFrom-Json
+$ToolchainConfig = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'toolchain.json') | ConvertFrom-Json
 $Pins = @(
     @{
         Name = 'blood'; Version = $ToolchainConfig.blood.version; Dir = $ToolchainConfig.blood.dir; Probe = $ToolchainConfig.blood.probe
@@ -21,11 +21,11 @@ $Pins = @(
 
 $env:PATH = "$Tools\$($Pins[0].Dir)\bin;$Tools\$($Pins[1].Dir)\bin;$env:PATH"
 $env:BLOOD_CC = ("$Tools\$($Pins[1].Dir)\bin\clang.exe" -replace '\\', '/')
-$Version = (Get-Content -Raw (Join-Path $Root 'VERSION')).Trim()
+$Version = (Get-Content -Raw -LiteralPath (Join-Path $Root 'VERSION')).Trim()
 
 # Runs a program with stdin closed, shows its output, and throws if it fails.
 function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
-    Push-Location $Root
+    Push-Location -LiteralPath $Root
     try {
         $null | & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch 'unprepared|same as above' } | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
@@ -34,7 +34,7 @@ function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
 
 function Assert-Toolchain {
     foreach ($p in $Pins) {
-        if (-not (Test-Path (Join-Path $Tools "$($p.Dir)\$($p.Probe)"))) { throw "$($p.Name) $($p.Version) is missing. Run scripts\bootstrap.ps1." }
+        if (-not (Test-Path -LiteralPath (Join-Path $Tools "$($p.Dir)\$($p.Probe)"))) { throw "$($p.Name) $($p.Version) is missing. Run scripts\bootstrap.ps1." }
     }
     $found = "$($null | & blood -V 2>&1)"
     if ($found -notmatch [regex]::Escape($Pins[0].Version)) { throw "Expected Blood $($Pins[0].Version), found: $found" }

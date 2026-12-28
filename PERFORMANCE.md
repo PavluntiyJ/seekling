@@ -35,8 +35,15 @@ PDFs on that drive (123 files), peak memory with the loaded index 313 MB: `ext:p
 ## Next to Everything
 
 `scripts\compare.ps1` on 2026-12-28, same machine, Everything 1.4.1.1032 with its service, drive C: only, second of two runs. Each search 15 times with another one in between; medians in ms.
-Everything answers over its IPC with the first 50 results, SwiftFind's time is the one in its status bar, and Everything came first, so some of the drive may have been cached for SwiftFind.
-Everything also has the files that only administrators may see, 13% more in all, and more under `C:\Windows`.
+This is not an equal match:
+
+- The times were measured in different ways. Everything's is timed from outside, from sending the search over its IPC to getting the first 50 results back.
+  SwiftFind's is the one in its status bar, which does not include that round trip.
+- Everything also has the files that only administrators may see, so it has more files: 1.93 million against 1.71 million (13% more), and more under `C:\Windows`.
+- Everything came first, so some of the drive may have been cached for SwiftFind.
+- Only Everything 1.4 was measured.
+
+Everything used less private memory for each file, was faster at `ext:exe`, and covers more of the drive.
 
 | Search | SwiftFind | Results | Everything | Results |
 |---|---|---|---|---|
@@ -55,6 +62,8 @@ Everything also has the files that only administrators may see, 13% more in all,
 | First index, two runs | 4.4 s, 3.0 s | 12.2 s, 8.6 s |
 | Ready with a saved index | 0.13 s | 0.30 s |
 | Private memory, working set | 158 MB, 145 MB | 171 MB, 182 MB |
+| Files | 1.71 million | 1.93 million |
+| Private memory for each million files | about 92 MB | about 89 MB |
 
 ## Goals
 
@@ -118,4 +127,5 @@ This memory is not the program's own and comes back only when Windows restarts. 
 - Inserting changed rows by binary search: renaming 1000 folders in 1M files went from 40 ms to about 4 ms.
 - Loading through a file mapping with tight columns: private memory for 3.96M files went from 401 MB to 290 MB.
 
-`ci.ps1` compares 100k and 1M runs with `bench\baseline.json`, which only means something on the machine that made it.
+`ci.ps1` compares 100k and 1M runs with `bench\baseline.json`. The numbers in it mean something only on the machine that made them: on another processor
+`benchmark.ps1` says which one the baseline is from and compares nothing.

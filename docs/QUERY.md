@@ -50,9 +50,9 @@ Characters that mean something can be written out, and then mean only themselves
 The index knows names, sizes and the dates of the last change. For `content:`, `dc:` and `da:` the program asks the disk about every file that passes the rest of the
 search. So put something with them that leaves few files, such as `ext:` or `path:`.
 
-- `content:` finds text in any case, written as UTF-8, as UTF-16, in the code page of the system or in Windows-1251.
-- `utf8content:`, `utf16content:`, `utf16becontent:` and `ansicontent:` look for the text in that encoding only, in the bytes as they are on the disk, also in documents.
-- In `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub` and their variants with macros or as templates it looks at the text and not at the packed bytes. White space counts as one space. A document with a part over 32 MB packed or 128 MB unpacked, or with more than 512 MB of text, is not read.
+- `content:` finds text in any case, written as UTF-8, as UTF-16LE (little-endian), in the code page of the system or in Windows-1251. It does not try UTF-16BE; use `utf16becontent:` for that.
+- `utf8content:`, `utf16content:` or `utf16lecontent:` (UTF-16LE), `utf16becontent:` and `ansicontent:` look for the text in that encoding only, in the bytes as they are on the disk, also in documents.
+- In `.docx`, `.docm`, `.dotx`, `.dotm`, `.xlsx`, `.xlsm`, `.xltx`, `.pptx`, `.pptm`, `.ppsx`, `.potx`, `.odt`, `.ods`, `.odp` and `.epub` files it looks at the text and not at the packed bytes. White space counts as one space. A document with a part over 32 MB packed or 128 MB unpacked, or with more than 512 MB of text, is not read.
 - In `.pdf` it reads the text page by page, also in drawings used on a page. Not read are files over 64 MB, locked ones, and scanned pages, which are pictures. Some files don't say which letters their shapes stand for; if text is missing for such a reason and the search finds nothing in the rest, the file is in no result, with or without `!`.
 - Text in the older binary `.doc` and `.xls`, and in archives such as `.zip`, is not found.
 - It reads at most 100,000 files for one search, and says so if there are more. Files that are only in a cloud are left out, because reading would download them. So are symbolic links; the file they lead to is found by itself.
