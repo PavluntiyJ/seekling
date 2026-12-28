@@ -398,3 +398,31 @@ test "names no file can have are refused" { provide { std.tasks.Tasks.Determinis
     // Odd ones that there can be. Linux can put the separators of Windows in a name.
     for name in ["...", ".a", "a.", " ", "a\\b", "a/b", "\\", "/"] { assert refused(holding(name)) == "accepted" }
 } }
+
+/// Why a file is refused.
+priv fn why_not(d: [u8]) -> str needs { std.tasks.Tasks } {
+    try { let _ = load(d)?; "accepted" } catch { BadFile { why } => why }
+}
+
+/// Puts the right checksum on a changed file, as anyone can.
+priv fn resum(mut d: Vec<u8>) { d.put_u64_le(56, std.hash.wyhash(d.view_of()[64..], std.hash.wyhash(d.view_of()[0..56], 0))) }
+
+test "an index file with more after its columns is refused" { provide { std.tasks.Tasks.Deterministic } {
+    let d = save(sample())
+    d.push(0u8)
+    resum(mut d)
+    assert why_not(d) == "the file is cut short"
+} }
+
+test "counts that no index can have are refused before anything is sized by them" { provide { std.tasks.Tasks.Deterministic } {
+    // The offsets of the row count, the name bytes and the order rows in the header.
+    let d = save(sample())
+    d.put_u64_le(32, 0xFFFF_FFF0)
+    d.put_u64_le(48, 0xFFFF_FFF0)
+    resum(mut d)
+    assert why_not(d) == "bad counts"
+    d = save(sample())
+    d.put_u64_le(40, 0xFFFF_FFFF)
+    resum(mut d)
+    assert why_not(d) == "bad counts"
+} }

@@ -122,3 +122,55 @@ test "a limit and a word that is one letter too long" {
         assert (bad.clone(), q is .None) == (bad.clone(), true)
     }
 }
+
+/// How many rows of `ix` each search finds.
+priv fn counts(ix: Index, cases: Vec<(str, u64)>) needs { std.tasks.Tasks } fails { BadQuery } {
+    for (text, want) in cases {
+        let q = parse(text, Now { unix: 0, offset: 0 })?
+        let got = count_bits(find_bits(ix, q, std.sync.Atomic.new(1u64), 1))
+        assert (text.clone(), got) == (text.clone(), want)
+    }
+}
+
+/// A drive or share with these folders and files, each given as record, parent, name and whether it is a folder.
+priv fn drive(root: str, rows: Vec<(u32, u32, str, bool)>) -> Index {
+    let b = Builder.new()
+    let _ = b.add(5, 5, 5, F_DIR, 0, 0, std.bytes.of_str(root))
+    for (rec, parent, name, dir) in rows { let _ = b.add(rec, 1, parent, if dir { F_DIR } else { 0 }, 1, 1, std.bytes.of_str(name)) }
+    b.finish()
+}
+
+test "infolder: takes whole folder names, at any depth below them" { provide { std.tasks.Tasks.Deterministic } {
+    let ix = drive("C:", [
+        // A child can have a lower record than its folder.
+        (8, 40, "low.txt", false),
+        (10, 5, "src", true), (11, 10, "a.txt", false), (12, 10, "deep", true), (13, 12, "er", true), (14, 13, "d.txt", false),
+        (20, 5, "src_backup", true), (21, 20, "b.txt", false),
+        (30, 5, "mysrc", true), (31, 30, "c.txt", false),
+        (40, 5, "proj", true), (41, 40, "src", true), (42, 41, "e.txt", false),
+        (50, 5, "Проект", true), (51, 50, "f.txt", false),
+    ])
+    counts(ix, [
+        ("infolder:C:\\src", 4), ("infolder:c:/SRC/", 4), ("infolder:C:\\src\\\\", 4),
+        // The folder `proj\src` is one named `src` too.
+        ("infolder:src", 5), ("infolder:\\src", 5),
+        ("infolder:proj\\src", 1), ("infolder:\\proj\\src\\", 1), ("infolder:roj\\src", 0), ("infolder:proj\\sr", 0),
+        ("infolder:sr", 0), ("infolder:rc", 0), ("infolder::\\src", 0),
+        ("infolder:src\\deep", 2), ("infolder:C:\\src\\deep\\er", 1), ("infolder:ПРОЕКТ", 1), ("infolder:C:\\проект", 1),
+        ("infolder:C:", 15), ("infolder:C:\\", 15), ("infolder:D:", 0), ("infolder:a.txt", 0),
+        ("!infolder:C:\\src", 12),
+    ])?
+    // A share is one name with separators in it, and so is the root of a folder index.
+    counts(drive("\\\\srv\\share", [(10, 5, "dir", true), (11, 10, "y.txt", false)]), [
+        ("infolder:\\\\srv\\share", 2), ("infolder:\\\\SRV\\share\\", 2), ("infolder:\\\\srv", 2), ("infolder:share", 2), ("infolder:share\\dir", 1),
+        ("infolder:\\\\srv\\share\\dir", 1), ("infolder:\\\\srv\\sha", 0), ("infolder:hare", 0),
+    ])?
+    counts(drive("D:\\data", [(10, 5, "dir", true), (11, 10, "y.txt", false)]), [
+        ("infolder:D:", 2), ("infolder:D:\\data", 2), ("infolder:data\\dir", 1), ("infolder:D:\\dat", 0), ("infolder:dir", 1),
+    ])?
+} }
+
+test "ww: needs the word to start as well as to end" { provide { std.tasks.Tasks.Deterministic } {
+    let ix = drive("C:", [(10, 5, "art", false), (11, 5, "start", false), (12, 5, "my art.txt", false), (13, 5, "artist", false), (14, 5, "Zart", false)])
+    counts(ix, [("ww:art", 2), ("wholeword:ART", 2)])?
+} }

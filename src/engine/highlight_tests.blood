@@ -23,3 +23,22 @@ test "highlight terms skip negated branches" {
     for t in terms { names.push(std.text.from_utf8_lossy(t.0)) }
     assert names.contains("foo") && names.contains("baz") && names.contains("qux") && !names.contains("bar")
 }
+
+/// The bold parts of a name after a search.
+priv fn bold(query: str, name: str) -> Vec<(u64, u64)> fails { BadQuery } {
+    let q = parse(query, Now { unix: 0, offset: 0 })?
+    highlight_spans(std.bytes.of_str(name), highlight_terms(q))
+}
+
+test "case: makes bold only what has its capitals" {
+    let name = "README_readme.txt"
+    assert bold("case:README", name)? == [(0u64, 6u64)]
+    assert bold("case:readme", name)? == [(7u64, 13u64)]
+    // Terms without `case:` still take any capitals, wherever they stand.
+    for q in ["readme case:README", "case:README readme", "<case:README> <readme | zz>"] { assert bold(q, name)? == [(0u64, 6u64), (7u64, 13u64)] }
+    assert bold("txt case:README", name)? == [(0u64, 6u64), (14u64, 17u64)]
+    assert bold("case:README | case:txt", name)? == [(0u64, 6u64), (14u64, 17u64)]
+    assert bold("!case:README", name)?.len() == 0
+    // Beyond ASCII `case:` is a term of its own, and what comes before it stays.
+    assert bold("éa case:Éb", "éa Éb")? == [(0u64, 3u64), (4u64, 7u64)]
+}

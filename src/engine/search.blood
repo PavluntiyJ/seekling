@@ -404,7 +404,7 @@ pub fn find_bits_in(ix: Index, q: Query, source: [u8], stamp: std.sync.Atomic<u6
     for l in q.leaves {
         ups.push(match l {
             .Path(text) => folders(ix, text, stamp, mine),
-            .InFolder(text) => folders(ix, text, stamp, mine),
+            .InFolder(text) => inside_folders(ix, text, stamp, mine),
             .Parent(text) => exact_folders(ix, text, stamp, mine),
             .Empty => empty_flags(ix),
             _ => [],

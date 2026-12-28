@@ -12,7 +12,12 @@ pub fn highlight_terms(q: Query) -> Vec<(Vec<u8>, bool)> {
 priv fn collect_terms(q: Query, at: u32, neg: bool, mut out: Vec<(Vec<u8>, bool)>) {
     if at.to_u64() >= q.nodes.len() || out.len() >= 32 { return }
     match q.nodes[at.to_u64()] {
-        .And { a, b } | .Or { a, b } => {
+        .And { a, b } => {
+            // The name term before an ASCII `case:` only makes the search quicker: bold with any capitals it would not be.
+            if !quick_scan(q, b) { collect_terms(q, a, neg, mut out) }
+            collect_terms(q, b, neg, mut out)
+        }
+        .Or { a, b } => {
             collect_terms(q, a, neg, mut out)
             collect_terms(q, b, neg, mut out)
         }
@@ -36,6 +41,15 @@ priv fn collect_terms(q: Query, at: u32, neg: bool, mut out: Vec<(Vec<u8>, bool)
             }
         }
     }
+}
+
+/// Whether node `at` is the exact half of the pair that `case:` with ASCII text becomes. Typed terms never have this
+/// place: such a `case:` is a group of its own.
+priv fn quick_scan(q: Query, at: u32) -> bool {
+    if at.to_u64() >= q.nodes.len() { return false }
+    let .Leaf(ix) = q.nodes[at.to_u64()] else { return false }
+    if ix.to_u64() >= q.leaves.len() { return false }
+    match q.leaves[ix.to_u64()] { .Case(w) => !has_wide(w), _ => false }
 }
 
 /// Finds sorted, merged, non-overlapping byte spans `(start, end)` inside `text` matching any term.
