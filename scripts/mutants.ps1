@@ -14,7 +14,7 @@ param([string]$Only, [int]$Jobs = 8)
 Assert-Toolchain
 $ix = 'src\engine\index.blood'; $file = 'src\engine\file.blood'; $q = 'src\engine\query.blood'
 $s = 'src\engine\search.blood'; $mft = 'src\engine\ntfs.blood'; $vol = 'src\native\volume.blood'; $wa = 'src\native\watch.blood'
-$fo = 'src\engine\follow.blood'; $hi = 'src\engine\hide.blood'
+$fo = 'src\engine\follow.blood'; $hi = 'src\engine\hide.blood'; $sf = 'src\engine\search_fast.blood'
 $pdf = 'src\engine\pdf.blood'; $efu = 'src\engine\filelist.blood'; $work = 'src\app\work.blood'
 # File, suite, what the bug is, the code, and what it becomes.
 $all = @(
@@ -55,6 +55,12 @@ $all = @(
     , @($s, 'engine', 'the dotted I is missed', "b == 'i' || b == 'k'", "b == 'k'")
     , @($s, 'engine', 'endings compare only ASCII', 'if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); ends(buf, tail) } else { ends(ix.name(i), tail) }', 'ends(ix.name(i), tail)')
     , @($s, 'engine', 'a changed size is not noticed', '.Size { .. } | .Date { .. } => true,', '.Size { .. } | .Date { .. } => want == false,')
+    , @($s, 'engine', 'ww: takes the end of a word', 'let left_ok = i == 0 || !is_word_byte(hay[i - 1])', 'let left_ok = true')
+    , @($s, 'engine', 'infolder: takes any part of a path', '.InFolder(text) => inside_folders(ix, text, stamp, mine),', '.InFolder(text) => folders(ix, text, stamp, mine),')
+    , @($sf, 'engine', 'infolder: takes the end of a longer name', '(at == 0 || needle[0] == 92 || path[at - 1] == 92) && ', '')
+    , @($sf, 'engine', 'infolder: stops at the folder itself', 'out[chain[n].to_u64()] = up', 'out[chain[n].to_u64()] = 0')
+    , @($file, 'engine', 'an index may have more after its columns', 'need(d.len() == HEAD + text + n * (ROW + 4) + 4,', 'need(d.len() >= HEAD + text + n * (ROW + 4) + 4,')
+    , @($file, 'engine', 'an index may claim any number of rows', 'need(n < 0xFFFF_FFF0 && text < 0xFFFF_FFFF && live == n,', 'need(live == n,')
     , @($ix, 'engine', 'taken records keep the old file', '.Taken { rec, seq } => if last.lookup(rec) == .Some(i.to_u32()) {', '.Taken { rec, seq } => if last.lookup(rec) == .None && seq == 0 {')
     , @($vol, 'native', 'a lookup that fails is forgotten', 'out.push(resolve(h, t, mut scratch) ?? engine.Change.Taken { rec: t.rec, seq: t.seq })', 'if resolve(h, t, mut scratch) is .Some(c) { out.push(c.clone()) }')
     , @($vol, 'native', 'a lookup never stops', 'if stop.load(.Relaxed) != 0 { break }', 'let _ = stop.load(.Relaxed)')
@@ -168,8 +174,13 @@ $all = @(
     , @($efu, 'engine', 'a quote that never ends is no damage', 'if !closed { return .None }', '')
     , @($efu, 'engine', 'dates in a list start in 1970', '(unix.to_u64() + FILETIME_EPOCH_DIFF) * 10_000_000', 'unix.to_u64() * 10_000_000')
     , @($efu, 'engine', 'the 31st of February is a day', 'if day >= end { return 0 }', '')
+    , @($efu, 'engine', 'a list may have a root for every share', 'if k >= 256 { continue }', '')
+    , @($efu, 'engine', 'a list may have any number of columns', 'if fields.len() >= 64 { return .None }', '')
+    , @($efu, 'engine', 'a list may be of any size', ' || data.len() > max { return .None }', ' { return .None }')
+    , @($efu, 'engine', 'folders of a list are kept by whole paths', 'let key = "$up\\${names[i].lower()}"', 'let key = std.text.join(names[0..i + 1].to_vec(), "\\").lower()')
     , @('src\engine\highlight.blood', 'engine', 'what must not be there is bold', 'if neg || ix.to_u64()', 'if ix.to_u64()')
     , @('src\engine\highlight.blood', 'engine', 'bold parts overlap', 'if spans[i].0 <= merged[last].1 {', 'if false {')
+    , @('src\engine\highlight.blood', 'engine', 'case: makes any capitals bold', 'if !quick_scan(q, b) {', 'if true {')
     , @($q, 'engine', 'half of a pair counts as a character', ' || (v >= 0xD800 && v < 0xE000)', '')
     , @($q, 'engine', 'the end of a word is taken for a character', 'if i == at && at > 0 && is_word_byte(s[at - 1]) { return .None }', '')
     , @('src\app\core.blood', 'app', 'a folder can be added twice', ' || s.folders.any({ f => f.lower() == p.lower() }) {', ' {')

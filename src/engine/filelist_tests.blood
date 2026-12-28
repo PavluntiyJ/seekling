@@ -62,3 +62,24 @@ test "damage in a list is survived" {
     }
     assert done == good.len() * 6
 }
+
+test "a list makes indexes for no more than 256 drives and shares" {
+    let text = "Filename\n"
+    for i in 0..300u64 { text.push("\\\\s\\t$i\\f\n") }
+    let .Some(all) = read_efu(std.bytes.of_str(text), "") else { assert false; return }
+    assert all.len() == 256
+}
+
+test "a list with more than 64 columns is refused" {
+    // The name is the first of them.
+    assert listed("Filename${",x".repeat(63)}\nC:\\a\n", "") == ["C:\\a 0 0"]
+    assert listed("Filename${",x".repeat(64)}\nC:\\a\n", "") == ["refused"]
+    assert listed("Filename\nC:\\a${",x".repeat(64)}\n", "") == ["refused"]
+}
+
+test "a list over the size limit is refused" {
+    let data = std.bytes.of_str("Filename\nC:\\a\n")
+    assert EFU_MAX_FILE == 536_870_912
+    assert read_capped(data, "", data.len()) is .Some(_)
+    assert read_capped(data, "", data.len() - 1) is .None
+}

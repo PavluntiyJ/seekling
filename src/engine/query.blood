@@ -33,7 +33,7 @@ pub enum Leaf {
     EndWith { text: Vec<u8> }
     /// The name contains this whole word (bounded by non-word characters).
     WholeWord { text: Vec<u8>, exact_case: bool }
-    /// Inside a folder whose path contains this folded text (at any depth below it).
+    /// At any depth below a folder whose path ends in these folded whole names.
     InFolder { text: Vec<u8> }
     /// Direct child of a folder whose path contains this folded text.
     Parent { text: Vec<u8> }

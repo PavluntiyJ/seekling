@@ -174,10 +174,22 @@ priv fn efu_split(path: str, base: str) -> Option<(str, Vec<str>)> {
 }
 
 /// The rows of one drive or share while a list is read. The record of a row is its number and 15.
-priv struct Tree { root: str, b: Builder, dirs: Map<str, u32>, full: bool = false }
+///
+/// A folder is found by the record above it and its own name in lower case. Whole paths as keys would take memory with
+/// the square of the depth.
+priv struct Tree {
+    root: str
+    b: Builder
+    dirs: Map<str, u32>
+    /// The folders of the row before, as written: lists are mostly in order, and those need no lookup.
+    last: Vec<(str, u32)>
+    /// Bytes of all the keys, which tests watch.
+    keyed: u64 = 0
+    full: bool = false
+}
 
 priv fn Tree.new(root: str) -> Tree {
-    let t = Tree { root: root.clone(), b: Builder.new(), dirs: Map.new() }
+    let t = Tree { root: root.clone(), b: Builder.new(), dirs: Map.new(), last: [] }
     if !t.b.add(ROOT_REC, 5, ROOT_REC, F_DIR, 0, 0, std.bytes.of_str(root)) { t.full = true }
     t
 }
@@ -190,17 +202,23 @@ priv fn Tree.add(mut t: Tree, parent: u32, flags: u8, size: u64, mtime: u32, nam
 
 /// The record of the folder with the first `n` names, made with those above it where the list has no row for them.
 priv fn Tree.folder(mut t: Tree, names: Vec<str>, n: u64) -> u32 {
-    if n == 0 { return ROOT_REC }
-    let whole = std.text.join(names[0..n].to_vec(), "\\").lower()
-    if t.dirs.lookup(whole) is .Some(rec) { return rec }
     let up = ROOT_REC
-    let path = ""
-    for i in 0..n {
-        if i > 0 { path.push("\\") }
-        path.push(names[i].lower())
-        if t.dirs.lookup(path) is .Some(rec) { up = rec; continue }
-        up = t.add(up, F_DIR, 0, 0, names[i])
-        t.dirs.insert(path.clone(), up)
+    let i: u64 = 0
+    while i < n && i < t.last.len() && t.last[i].0 == names[i] {
+        up = t.last[i].1
+        i += 1
+    }
+    if i == n { return up }
+    t.last.truncate(i)
+    while i < n {
+        let key = "$up\\${names[i].lower()}"
+        if t.dirs.lookup(key) is .Some(rec) { up = rec } else {
+            up = t.add(up, F_DIR, 0, 0, names[i])
+            t.keyed += key.len()
+            t.dirs.insert(key, up)
+        }
+        t.last.push((names[i].clone(), up))
+        i += 1
     }
     up
 }
@@ -223,8 +241,11 @@ priv fn Tree.put(mut t: Tree, names: Vec<str>, e: Entry, dir: bool) {
 
 /// An index for every drive and share in a list. `base` is the folder the list is in. Nothing if it is too large, has no
 /// column with names, or ends in the middle of a field.
-pub fn read_efu(data: [u8], base: str) -> Option<Vec<(str, Index)>> {
-    if data.len() == 0 || data.len() > EFU_MAX_FILE { return .None }
+pub fn read_efu(data: [u8], base: str) -> Option<Vec<(str, Index)>> { read_capped(data, base, EFU_MAX_FILE) }
+
+/// `read_efu` with the largest size given, so that a test needs no list of that size.
+priv fn read_capped(data: [u8], base: str, max: u64) -> Option<Vec<(str, Index)>> {
+    if data.len() == 0 || data.len() > max { return .None }
     let at: u64 = if data.len() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF { 3 } else { 0 }
     let .Some(head) = csv_row(data, mut at) else { return .None }
     // Name, size, date and attributes. Of two columns with one name the last counts.
@@ -263,4 +284,26 @@ pub fn read_efu(data: [u8], base: str) -> Option<Vec<(str, Index)>> {
         out.push((root, (move b).finish()))
     }
     .Some(out)
+}
+
+/// Here because only this file can call the methods of `Tree`.
+test "the folders of a deep list take memory in step with its length" {
+    let names: Vec<str> = []
+    let written: u64 = 0
+    for i in 0..500u64 {
+        let n = "Folder$i"
+        written += n.len() + 1
+        names.push(n)
+    }
+    let t = Tree.new("C:")
+    let top = t.folder(names, names.len())
+    // A few bytes more than the name for each folder.
+    assert t.b.len() == 501 && t.keyed < 2 * written
+    // The same folders in other capitals are found again, and so are those on the way after another branch.
+    let upper: Vec<str> = []
+    for n in names { upper.push(n.upper()) }
+    assert t.folder(upper, upper.len()) == top
+    let other: Vec<str> = ["x", "y"]
+    let y = t.folder(other, 2)
+    assert t.folder(names, names.len()) == top && t.folder(other, 2) == y && t.b.len() == 503
 }
