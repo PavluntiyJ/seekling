@@ -447,3 +447,34 @@ test "a map of codes that can't be read makes the text doubtful" {
         assert (entry.clone(), read_pdf(pdf)) == (entry.clone(), want.clone())
     }
 }
+
+test "how a stream is packed is read or it counts as unreadable" {
+    // Rows of four bytes, each after the number of its predictor.
+    let rows = obj("\0(hi)\0 Tj ")
+    let hex = obj("28686929546A>")
+    let plain = obj("(hi) Tj")
+    let parms = "<< /Predictor 12 /Columns 4 >>"
+    for (entry, body, want) in [
+        ("/Filter null", plain.clone(), "hi"),
+        ("/Filter []", plain.clone(), "hi"),
+        ("/Filter [ /ASCIIHexDecode ]", hex.clone(), "hi"),
+        ("/Filter 7 0 R", hex.clone(), "part: "),
+        ("/Filter [7 0 R]", hex.clone(), "part: "),
+        ("/Filter [/ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode /ASCIIHexDecode ]", hex.clone(), "part: "),
+        ("/Filter /FlateDecode /DecodeParms $parms", zlib_stored(rows), "hi"),
+        ("/Filter [/FlateDecode] /DecodeParms [$parms]", zlib_stored(rows), "hi"),
+        ("/Filter [/FlateDecode] /DecodeParms [ null $parms ]", zlib_stored(plain), "hi"),
+        ("/Filter [/FlateDecode] /DecodeParms []", zlib_stored(plain), "hi"),
+        ("/Filter /FlateDecode /DecodeParms null", zlib_stored(plain), "hi"),
+        ("/Filter /FlateDecode /DecodeParms 7 0 R", zlib_stored(rows), "part: "),
+        ("/Filter [/FlateDecode] /DecodeParms [7 0 R]", zlib_stored(rows), "part: "),
+    ] {
+        let pdf = make_pdf([(1, obj("<< /Type /Catalog /Pages 2 0 R >>")), (2, obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")), (3, obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")), (4, stream_obj(entry, body))])
+        assert (entry.clone(), read_pdf(pdf)) == (entry.clone(), want.clone())
+    }
+    // The second filter has the second settings.
+    let twice: Vec<u8> = []
+    for c in zlib_stored(rows) { twice.push_bytes(std.bytes.of_str(std.text.fmt_hex_u64(c.to_u64(), 2))) }
+    let pdf = make_pdf([(3, obj("<< /Type /Page /Contents 4 0 R >>")), (4, stream_obj("/Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null $parms]", twice))])
+    assert read_pdf(pdf) == "hi"
+}

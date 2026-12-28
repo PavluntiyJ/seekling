@@ -655,22 +655,44 @@ priv fn paeth(a: u32, b: u32, c: u32) -> u32 {
     if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
 }
 
-/// Reads the filter list from a stream dictionary.
-priv fn read_filters(b: [u8], dict_at: u64, dict_lim: u64) -> Vec<Vec<u8>> {
+/// The names of what a stream is packed with, in order. Nothing if that can't be told, such as when it is in another
+/// object: the packed bytes must not pass for text.
+priv fn read_filters(b: [u8], dict_at: u64, dict_lim: u64) -> Option<Vec<Vec<u8>>> {
     let out: Vec<Vec<u8>> = []
-    let .Some((fs, fe)) = dict_get(b, dict_at, dict_lim, b"Filter") else { return out }
+    let .Some((fs, fe)) = dict_get(b, dict_at, dict_lim, b"Filter") else { return .Some(out) }
     let p = skip_ws(b, fs, fe)
+    if b[p..fe].eq(b"null") { return .Some(out) }
     if p < fe && b[p] == '/' {
-        if read_name(b, mut p, fe) is .Some(n) { out.push(n) }
-    } else if p < fe && b[p] == '[' {
-        p += 1
-        while p < fe && out.len() < 8 {
-            p = skip_ws(b, p, fe)
-            if p >= fe || b[p] == ']' { break }
-            if read_name(b, mut p, fe) is .Some(n) { out.push(n) } else { break }
-        }
+        out.push(read_name(b, mut p, fe)?)
+        return .Some(out)
     }
-    out
+    if p >= fe || b[p] != '[' { return .None }
+    p += 1
+    loop {
+        p = skip_ws(b, p, fe)
+        if p >= fe { return .None }
+        if b[p] == ']' { return .Some(out) }
+        if out.len() >= 8 { return .None }
+        out.push(read_name(b, mut p, fe)?)
+    }
+}
+
+/// Where the settings of filter number `n` are: one dictionary, or a list with one for each filter. An empty place if there
+/// are none, and nothing if they can't be read.
+priv fn filter_parms(b: [u8], dict_at: u64, dict_lim: u64, n: u64) -> Option<(u64, u64)> {
+    let .Some((ps, pe)) = dict_get(b, dict_at, dict_lim, b"DecodeParms") else { return .Some((0, 0)) }
+    let (at, end) = (ps, pe)
+    if at < end && b[at] == '[' {
+        at = skip_ws(b, at + 1, pe)
+        for _ in 0..n {
+            if at >= pe || b[at] == ']' { break }
+            at = skip_ws(b, skip_value(b, at, pe, 0), pe)
+        }
+        if at < pe && b[at] == ']' { return .Some((0, 0)) }
+        end = skip_value(b, at, pe, 0)
+    }
+    if at < end && b[at] == '<' { return .Some((at, end)) }
+    if b[at..end].eq(b"null") { .Some((0, 0)) } else { .None }
 }
 
 /// The unpacked bytes of a stream.
@@ -708,14 +730,14 @@ priv fn PdfDoc.unpack(doc: PdfDoc, obj: PdfObj, room: u64, mut used: u64) -> Opt
         while send > sdata && (b[send - 1] == '\n' || b[send - 1] == '\r') { send -= 1 }
     }
     if send - sdata > PDF_MAX_STREAM { return .None }
-    let filters = read_filters(b, dstart, dend)
+    let .Some(filters) = read_filters(b, dstart, dend) else { return .None }
     let cur: Vec<u8> = b[sdata..send].to_vec()
     if filters.len() == 0 {
         used += cur.len()
         return .Some(cur)
     }
-    for f in filters {
-        let fv = f.view_of()
+    for n in 0..filters.len() {
+        let fv = filters[n].view_of()
         let next: Vec<u8> = []
         let flate = fv.eq(b"FlateDecode") || fv.eq(b"Fl")
         let ok = if flate {
@@ -732,7 +754,8 @@ priv fn PdfDoc.unpack(doc: PdfDoc, obj: PdfObj, room: u64, mut used: u64) -> Opt
         cur = move next
         if !flate { continue }
         // Check PNG predictor in /DecodeParms.
-        if dict_get(b, dstart, dend, b"DecodeParms") is .Some((ps, pe)) {
+        let .Some((ps, pe)) = filter_parms(b, dstart, dend, n) else { return .None }
+        if pe > ps {
             if dict_get(b, ps, pe, b"Predictor") is .Some((prs, pre)) {
                 let pred = doc.resolve_int(b, prs, pre) ?? 1
                 if pred >= 10 && pred <= 15 {

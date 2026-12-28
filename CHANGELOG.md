@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - The program is now called Seekling; it was SwiftFind up to 0.2.0. It keeps its data in `%LOCALAPPDATA%\Seekling` and does not take over the old folder or the entry for starting with Windows.
 - `content:` no longer follows symbolic links. One that leads to a foreign server made Windows sign in there.
@@ -9,6 +9,8 @@
 - Dates and contents of files on a network drive are no longer asked for because a file list from elsewhere names them.
 - A file list in `settings.ini` has to be a full path in a real folder. Some others switched off the check of servers.
 - After deleting files in a folder on a server the program asked a wrong server whether they are gone.
+- A PDF could make a `content:` search do far more work than its limit allows, and a search inside a large page could not be cancelled at once.
+- A PDF whose fonts or packing can't be read is no longer counted as not having the text.
 - `infolder:` takes whole folder names: `infolder:C:\src` no longer finds what is in `C:\src_backup`, and a part of a name, such as `infolder:sr`, finds nothing.
 - `sf search` with `content:`, `dc:` or `da:` leaves out files on network drives and servers unless `--network` is given, and reads at most 100,000 files.
 - A saved `.csv` puts `'` before a path that a spreadsheet would take for a formula.

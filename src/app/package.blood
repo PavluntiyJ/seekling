@@ -1,7 +1,7 @@
 /// Seekling's window: a thin Win32 front end over `engine` and `native`.
 Package {
     name: "app"
-    version: "0.2.0"
+    version: "0.2.1"
     entry: "app.main"
     deps: [Dep { name: "engine" }, Dep { name: "native", allow_ffi: true }]
     windows: Windows {
