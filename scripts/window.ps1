@@ -11,7 +11,20 @@ Add-Type -Namespace Sf -Name Ui -MemberDefinition @'
 [DllImport("user32")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint how);
 [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
 [DllImport("user32")] public static extern bool UpdateWindow(IntPtr h);
-[DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32")] public static extern int GetWindowLongW(IntPtr h, int i);
+// Whether the window is switched on. IsWindowVisible says no for every window on a window station without a screen.
+static bool Shown(IntPtr h) { return (GetWindowLongW(h, -16) & 0x10000000) != 0; }
+[DllImport("user32")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+[DllImport("user32")] static extern bool GetKeyboardState(byte[] b);
+[DllImport("user32")] static extern bool SetKeyboardState(byte[] b);
+[DllImport("kernel32")] static extern uint GetCurrentThreadId();
+// Attaching and detaching both reset the keys, so the two threads stay together while a key is held.
+public static void Hold(IntPtr h, int key, bool down) {
+    uint p, t = GetWindowThreadProcessId(h, out p), me = GetCurrentThreadId();
+    if (down && !AttachThreadInput(me, t, true)) throw new System.InvalidOperationException("cannot share the keys");
+    var b = new byte[256]; GetKeyboardState(b); b[key] = (byte)(down ? 0x80 : 0); SetKeyboardState(b);
+    if (!down) AttachThreadInput(me, t, false);
+}
 public delegate bool Each(IntPtr h, IntPtr l);
 [DllImport("user32")] public static extern bool EnumWindows(Each f, IntPtr l);
 [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -22,7 +35,18 @@ public static IntPtr Box(uint pid) {
     EnumWindows((h, l) => {
         uint p; GetWindowThreadProcessId(h, out p);
         var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64);
-        if (p == pid && s.ToString() == "#32770" && IsWindowVisible(h)) { found = h; return false; }
+        if (p == pid && s.ToString() == "#32770" && Shown(h)) { found = h; return false; }
+        return true;
+    }, IntPtr.Zero);
+    return found;
+}
+// The menu a program has open.
+public static IntPtr Menu(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+        uint p; GetWindowThreadProcessId(h, out p);
+        var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64);
+        if (p == pid && s.ToString() == "#32768" && Shown(h)) { found = h; return false; }
         return true;
     }, IntPtr.Zero);
     return found;
@@ -32,7 +56,7 @@ public static IntPtr Find(uint pid) {
     EnumWindows((h, l) => {
         uint p; GetWindowThreadProcessId(h, out p);
         var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64);
-        if (p == pid && s.ToString().StartsWith("SwiftFind-") && IsWindowVisible(h)) { found = h; return false; }
+        if (p == pid && s.ToString().StartsWith("SwiftFind-") && Shown(h)) { found = h; return false; }
         return true;
     }, IntPtr.Zero);
     return found;
@@ -83,6 +107,46 @@ function Wait-Idle($App, [int]$Seconds = 120) {
         Start-Sleep -Milliseconds 50
     }
 }
+# Presses a key in the list, as if Shift or Ctrl were held if $With says so (0x10, 0x11). The state belongs to the
+# app's own input queue, so nobody else's keyboard notices.
+function Send-Key($App, [int]$Key, [int]$With = 0) {
+    if ($With) { [Sf.Ui]::Hold($App.Window, $With, $true) }
+    try {
+        [void][Sf.Ui]::PostMessageW($App.List, 0x100, $Key, 0)
+        Start-Sleep -Milliseconds 150
+    } finally { if ($With) { [Sf.Ui]::Hold($App.Window, $With, $false) } }
+}
+# The question the app has open, with its text.
+function Wait-Box($App, [int]$Seconds = 5) {
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while (($box = [Sf.Ui]::Box($App.Process.Id)) -eq [IntPtr]::Zero) {
+        if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw 'the app did not show a box' }
+        Start-Sleep -Milliseconds 20
+    }
+    $box
+}
+# Takes an entry of the open menu, counted from 1, as the arrow keys and Enter do. Separators don't count.
+function Select-Entry($App, [int]$Entry) {
+    $c = [Diagnostics.Stopwatch]::StartNew()
+    while (($menu = [Sf.Ui]::Menu($App.Process.Id)) -eq [IntPtr]::Zero) {
+        if ($c.Elapsed.TotalSeconds -gt 5) { throw 'the app did not show a menu' }
+        Start-Sleep -Milliseconds 20
+    }
+    # The window is there a moment before it takes keys.
+    Start-Sleep -Milliseconds 100
+    foreach ($i in 1..$Entry) { [void][Sf.Ui]::PostMessageW($menu, 0x100, 0x28, 0) }
+    [void][Sf.Ui]::PostMessageW($menu, 0x100, 0x0D, 0)
+    while ([Sf.Ui]::Menu($App.Process.Id) -ne [IntPtr]::Zero) {
+        if ($c.Elapsed.TotalSeconds -gt 5) { throw 'the menu stayed open' }
+        Start-Sleep -Milliseconds 20
+    }
+    Start-Sleep -Milliseconds 100
+}
+function Get-Query($App) {
+    $s = [Text.StringBuilder]::new(512)
+    [void][Sf.Ui]::ReadText($App.Edit, 0x0D, 512, $s)
+    "$s"
+}
 # Presses F5. With an experimental drive switched on the app then asks, and gets this answer; without one it must not ask.
 function Send-F5($App, [string]$Answer = '') {
     [void][Sf.Ui]::PostMessageW($App.Edit, 0x100, 0x74, 0)
@@ -125,6 +189,11 @@ function Save-Picture($App, [string]$Path) {
 }
 function Stop-App($App) {
     [void][Sf.Ui]::PostMessageW($App.Window, 0x10, 0, 0)
-    if (-not $App.Process.WaitForExit(15000)) { $App.Process.Kill(); throw 'the app did not close' }
+    if (-not $App.Process.WaitForExit(15000)) {
+        $box = [Sf.Ui]::Box($App.Process.Id); $s = [Text.StringBuilder]::new(512)
+        if ($box -ne [IntPtr]::Zero) { [void][Sf.Ui]::ReadText([Sf.Ui]::GetDlgItem($box, 0xFFFF), 0x0D, 512, $s) }
+        $App.Process.Kill(); $App.Process.WaitForExit()
+        throw "the app did not close$(if ($box -ne [IntPtr]::Zero) { ": it shows '$s'" })$(if ($Error.Count) { "; before that: $($Error[0])" })"
+    }
     if ($App.Process.ExitCode -ne 0) { throw "the app closed with code $($App.Process.ExitCode)" }
 }

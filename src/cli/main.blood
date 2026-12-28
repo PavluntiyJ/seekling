@@ -28,6 +28,16 @@ priv fn open(path: str) -> engine.Index needs { std.sys.Fs, std.sys.Stdio, std.t
 
 priv fn label_of(ix: engine.Index) -> str { std.text.from_utf8_lossy(ix.name(ix.root().to_u64())) }
 
+/// The rows that share their name or size with another one of them.
+priv fn pairs(ix: engine.Index, rows: Vec<u32>, how: u32) -> Vec<u32> {
+    let keys: Vec<u64> = []
+    for r in rows { keys.push(ix.twin_key(r.to_u64(), how)) }
+    let two = engine.twins(keys)
+    let out: Vec<u32> = []
+    for i in 0..two.len() { if two[i] { out.push(rows[i]) } }
+    out
+}
+
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, native.K32, std.tasks.Tasks } fails { std.sys.IoError, engine.BadFile, engine.BadQuery } {
     let verb = if args.len() > 0 { args[0].clone() } else { "" }
     if verb == "volumes" {
@@ -62,6 +72,22 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         let bits = engine.find_bits(ix, q, stamp, 1)
         let n = engine.count_bits(bits)
         let rows = engine.pick(bits, ix, n, stamp, 1)
+        if q.dupe != 0 { rows = pairs(ix, rows, q.dupe) }
+        if q.late.len() > 0 {
+            let probe = native.Probe.new(q)
+            let paths: Vec<Vec<u8>> = []
+            for r in rows {
+                let p: Vec<u8> = []
+                ix.path_into(r.to_u64(), mut p)
+                paths.push(p)
+            }
+            let yes = std.tasks.par_map_dynamic(paths.view_of(), 4) { p => probe.passes(p, stamp, 1) }
+            let kept: Vec<u32> = []
+            for i in 0..yes.len() { if yes[i] { kept.push(rows[i]) } }
+            rows = if q.dupe != 0 { pairs(ix, kept, q.dupe) } else { kept }
+        }
+        if q.limit > 0 { rows.truncate(std.num.min(rows.len(), q.limit)) }
+        n = rows.len()
         let took = ms(t)
         let out = std.bytes.Bytes.new()
         for i in 0..std.num.min(n, 50u64) {

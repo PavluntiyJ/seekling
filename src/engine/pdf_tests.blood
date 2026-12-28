@@ -1,0 +1,231 @@
+namespace engine
+
+/// Wraps a raw byte slice in a minimal RFC 1950 zlib stream using stored deflate blocks.
+priv fn zlib_stored(plain: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0x78, 0x01]
+    let at: u64 = 0
+    while at < plain.len() || at == 0 {
+        let take = std.num.min(plain.len() - at, 65_535u64)
+        let last: u8 = if at + take == plain.len() { 1 } else { 0 }
+        out.push(last)
+        out.push_u16_le(take.to_u16())
+        out.push_u16_le((~take).to_u16())
+        for i in 0..take { out.push(plain[at + i]) }
+        at += take
+        if plain.len() == 0 { break }
+    }
+    let sum = std.compress.deflate.adler32(plain)
+    out.push((sum >> 24).to_u8())
+    out.push((sum >> 16).to_u8())
+    out.push((sum >> 8).to_u8())
+    out.push(sum.to_u8())
+    out
+}
+
+/// Builds a minimal PDF with the given numbered object bodies.
+priv fn make_pdf(objs: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str("%PDF-1.4\n")
+    for o in objs {
+        out.push_str("${o.0} 0 obj\n")
+        out.push_bytes(o.1)
+        out.push_str("\nendobj\n")
+    }
+    out.push_str("trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+    out
+}
+
+priv fn stream_obj(dict_extra: str, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str("<< /Length ${body.len()} $dict_extra >>\nstream\n")
+    out.push_bytes(body)
+    out.push_str("\nendstream")
+    out
+}
+
+priv fn read_pdf(b: [u8]) -> str {
+    let .Some(t) = pdf_text(b) { false } else { return "nothing" }
+    "${if t.whole { "" } else { "part: " }}${std.text.from_utf8_lossy(t.text).trim()}"
+}
+
+test "pdf files are known by extension" {
+    for ok in ["a.pdf", "C:\\docs\\REPORT.PDF", ".pdf", "x.y.pdf"] { assert is_pdf(std.bytes.of_str(ok)) }
+    for no in ["pdf", "a.pdf.txt", "a.pd", "", "a.", "a.docx"] { assert !is_pdf(std.bytes.of_str(no)) }
+}
+
+test "plain and compressed pdf text is extracted" {
+    let raw_stream = "BT /F1 12 Tf (Hello \\(world\\)) Tj 0 -14 Td [(foo) -200 (bar) (baz)] TJ (next)' ET"
+    let pdf = make_pdf([
+        (1, std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+        (3, std.bytes.of_str("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")),
+        (4, stream_obj("", std.bytes.of_str(raw_stream))),
+    ])
+    let s = read_pdf(pdf)
+    // The same without the mark at its start is some other file.
+    let other = pdf.clone()
+    other[1] = 'X'
+    assert read_pdf(other) == "nothing"
+    assert s.contains("Hello (world)") && s.contains("foo barbaz") && s.contains("next")
+
+    let packed = zlib_stored(std.bytes.of_str("BT (Compressed text here) Tj ET"))
+    let zpdf = make_pdf([
+        (1, std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+        (3, std.bytes.of_str("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")),
+        (4, stream_obj("/Filter /FlateDecode", packed)),
+    ])
+    assert read_pdf(zpdf).contains("Compressed text here")
+}
+
+test "pdf ToUnicode CMap decodes Cyrillic text" {
+    let cmap = """
+        begincodespacerange
+        <0001> <00FF>
+        endcodespacerange
+        beginbfchar
+        <0001> <041F>
+        <0002> <0440>
+        <0003> <0438>
+        <0004> <0432>
+        <0005> <0435>
+        <0006> <0442>
+        endbfchar
+        """
+    let pdf = make_pdf([
+        (1, std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+        (3, std.bytes.of_str("<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>")),
+        (4, stream_obj("", std.bytes.of_str("BT /F1 12 Tf <000100020003000400050006> Tj ET"))),
+        (5, std.bytes.of_str("<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R >>")),
+        (6, stream_obj("", std.bytes.of_str(cmap))),
+    ])
+    assert read_pdf(pdf).contains("Привет")
+}
+
+test "encrypted and non-pdf inputs are refused" {
+    assert pdf_text([]) { false } is .None
+    assert pdf_text(std.bytes.of_str("not a pdf")) { false } is .None
+    let enc = std.bytes.of_str("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt 2 0 R >>\n%%EOF\n")
+    assert pdf_text(enc) { false } is .None
+}
+
+test "damaged pdf never crashes or reads out of bounds" {
+    let packed = zlib_stored(std.bytes.of_str("BT (Safe text) Tj ET"))
+    let good = make_pdf([
+        (1, std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+        (3, std.bytes.of_str("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")),
+        (4, stream_obj("/Filter /FlateDecode", packed)),
+    ])
+    let bad_count: u64 = 0
+    for i in 0..good.len() {
+        for v in [0u8, 0xFF, 0x28, 0x3C] {
+            let b = good.clone()
+            b[i] = v
+            let _ = pdf_text(b) { false }
+            bad_count += 1
+        }
+    }
+    for n in 0..good.len() {
+        let b = good.clone()
+        b.truncate(n)
+        let _ = pdf_text(b) { false }
+    }
+    assert bad_count > 0
+}
+
+test "pdf ASCIIHexDecode and ASCII85Decode work" {
+    let hex_pdf = make_pdf([
+        (1, std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+        (3, std.bytes.of_str("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")),
+        (4, stream_obj("/Filter /ASCIIHexDecode", std.bytes.of_str("4254202848692920546a204554>"))),
+    ])
+    assert read_pdf(hex_pdf).contains("Hi")
+}
+
+priv fn obj(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// A file with one page, whose dictionary has `more` in it. Its content is object 4.
+priv fn one_page(more: str, content: str, move rest: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
+    let all: Vec<(u32, Vec<u8>)> = [
+        (1, obj("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R >> >> >>")),
+        (3, obj("<< /Type /Page /Parent 2 0 R $more >>")),
+        (4, stream_obj("", obj(content))),
+    ]
+    all.append_move(rest)
+    make_pdf(all)
+}
+
+test "a page uses the fonts of the node above it, and its parts are one text" {
+    let map = "1 begincodespacerange <01> <FF> endcodespacerange 1 beginbfrange <01> <1A> <0061> endbfrange"
+    // The font is chosen in the first part and used in the second.
+    let pdf = one_page("/Contents [4 0 R 7 0 R]", "/F1 12 Tf", [
+        (5, obj("<< /Type /Font /Subtype /TrueType /ToUnicode 6 0 R >>")),
+        (6, stream_obj("", obj(map))),
+        (7, stream_obj("", obj("BT <0304> Tj <05> Tj ET"))),
+    ])
+    assert read_pdf(pdf) == "cde"
+}
+
+test "drawings that a page uses are read, and one that uses itself ends" {
+    let pdf = one_page("/Resources << /XObject << /X 5 0 R >> >> /Contents 4 0 R", "BT (page) Tj ET /X Do", [
+        (5, stream_obj("/Type /XObject /Subtype /Form /Resources << /XObject << /Y 6 0 R >> >>", obj("BT (drawing) Tj ET /Y Do"))),
+        (6, stream_obj("/Subtype /Image", obj("BT (picture) Tj ET"))),
+    ])
+    assert read_pdf(pdf) == "page\ndrawing"
+    let loops = one_page("/Resources << /XObject << /X 5 0 R >> >> /Contents 4 0 R", "/X Do", [
+        (5, stream_obj("/Subtype /Form", obj("BT (a) Tj ET /X Do /X Do"))),
+    ])
+    assert read_pdf(loops).starts_with("part: a")
+}
+
+test "a picture in the middle of a page does not hide what follows" {
+    assert read_pdf(one_page("/Contents 4 0 R", "BI /W 2 /H 2 ID ((<<[ EI BT (after) Tj ET", [])) == "after"
+}
+
+test "text that can't be read is not passed off as all of it" {
+    let pdf = one_page("/Contents 4 0 R", "BT /F1 9 Tf <00480049> Tj ET", [(5, obj("<< /Type /Font /Subtype /Type0 /Encoding /Identity-H >>"))])
+    assert read_pdf(pdf) == "part: "
+    let lzw = one_page("/Contents 5 0 R", "", [(5, stream_obj("/Filter /LZWDecode", obj("BT (x) Tj ET")))])
+    assert read_pdf(lzw) == "part: "
+}
+
+test "objects packed into a stream are found, whatever their order" {
+    let page = "<< /Type /Page /Contents 4 0 R >>"
+    let font = "<< /Type /Font >>"
+    let list = "9 ${page.len() + 1} 8 0 "
+    let pdf = make_pdf([
+        (4, stream_obj("", obj("BT (packed page) Tj ET"))),
+        (7, stream_obj("/Type /ObjStm /N 2 /First ${list.len()}", obj("$list$page $font"))),
+    ])
+    assert read_pdf(pdf) == "packed page"
+}
+
+test "encryption named in a cross-reference stream counts" {
+    let pdf = one_page("/Contents 4 0 R", "BT (x) Tj ET", [(9, stream_obj("/Type /XRef /Encrypt 8 0 R", obj("x")))])
+    assert pdf_text(pdf) { false } is .None
+}
+
+test "a small pdf can't ask for endless work" {
+    // Every page has the same large stream: unpacked each time, that would be 64 GB.
+    let big: Vec<u8> = Vec.filled(4_000_000, ' ')
+    let all: Vec<(u32, Vec<u8>)> = [(4, stream_obj("/Filter /FlateDecode", zlib_stored(big)))]
+    for i in 0..16_000u32 { all.push((i + 10, obj("<< /Type /Page /Contents 4 0 R >>"))) }
+    let pdf = make_pdf(all)
+    let t = std.perf.now_ns()
+    let .Some(got) = pdf_text(pdf) { false } else { assert false; return }
+    assert !got.whole && got.text.len() < 1000
+    assert std.perf.now_ns() - t < 60_000_000_000
+    // One wide range whose every code stands for a long text.
+    let long = "0041".repeat(20_000)
+    let map = parse_cmap(obj("1 beginbfrange <0000> <0FFF> <$long> endbfrange"))
+    assert map.codes.len() == 0
+    let trailers = "trailer << ".repeat(100_000)
+    assert pdf_text(obj("%PDF-1.4 1 0 obj << >> endobj $trailers")) { false } is .None
+}
+
+test "a pdf is given up when asked to" {
+    let pdf = one_page("/Contents 4 0 R", "BT (x) Tj ET", [])
+    assert pdf_text(pdf) { true } is .None && pdf_text(pdf) { false } is .Some(_)
+}

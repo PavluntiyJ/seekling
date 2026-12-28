@@ -1,7 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+- F2 renames a file in the list and never replaces another. Delete moves the selected files to the recycle bin, Shift+Delete deletes them for good; Windows asks before anything is gone for good.
+- **Ctrl+C now copies the files themselves**, for pasting in Explorer; pasted as text they still give their paths. Ctrl+X cuts them. Ctrl+Shift+C copies the paths. Copying only names is in the menu.
+- Results can be dragged to other programs, and "More options" is for all selected files.
+- Folders can be hidden from the results, one by one or every folder of a name, from the right-click menu. The gear menu shows them again.
+- Single folders, also on a server, and Everything's `.efu` file lists can be indexed, from the gear menu.
+- What was searched for is bold in the names. Columns for the dates files were created and last read can be switched on, and sorted by.
+- New search words: `infolder:`, `parent:`, `parents:`, `root:`, `empty:`, `len:`, `attrib:`, `filelist:`, `filelistfilename:`, `count:`, `startwith:`, `endwith:`, `ww:`, `dmdupe:`, `namepartdupe:`, `attribdupe:`, sizes in words, and characters written out such as `&lt:`.
+- Ctrl+S saves the results as a table, as an Everything file list or as plain paths.
+- `content:` searches in files, also in Word, Excel, PowerPoint, OpenDocument, EPUB and PDF documents and in older text files, `dupe:` and `sizedupe:` find duplicates, `dc:` and `da:` go by the dates files were created and last read. None of it makes the index larger.
+- Filters of your own: type `work:=path:projects !tmp`, press Ctrl+H, and `work:` stands for that search.
+- Network drives can be switched on under "Indexed drives", and are followed while the program runs. One that went away is found again by itself. If the server goes away during a scan, the old index stays.
+- Ctrl+H saves searches and brings back saved and recent ones. Recent ones are never written to the disk.
+- `case:` for searches where capitals matter, and `audio:`, `video:`, `pic:`, `doc:`, `zip:` and `exe:` for kinds of files.
+- F5 also starts watching a drive again whose watch had ended.
+- Released under the MIT license; the licence texts of the program, of Blood and of the Unicode data are in the archive.
+- Drives without a change journal stay current while the program runs, without a scan. USB drives are left alone so that they can be ejected.
+- "Start with Windows" in the gear menu. Off unless ticked. A second start by Windows ends silently.
+- Sorting a million results by size or date takes about 15 ms instead of about 80.
+- If the window was closed while Windows ran a message loop of its own, such as during a drag, the program can no longer go on without a window.
 - A file or folder whose name ends in a dot or a space is no longer opened, because Windows would drop that and could open another file: `x.exe` instead of `x.exe.`. A message says so.
 
 ## 0.1.3

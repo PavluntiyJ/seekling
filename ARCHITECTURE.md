@@ -59,7 +59,7 @@ Drives without a journal have their own thread, so that a long scan never holds 
 ### Drives without a journal
 
 Those that Windows can read by itself (ReFS, FAT, FAT32, exFAT) are scanned when there is no usable saved index (none, a damaged one, or one of another
-drive), when the user presses F5, and when the user rebuilds the index. Nothing else scans them: a saved index is loaded whatever its age, and there is no timer. A drive that loses its journal is scanned
+drive), when the user presses F5, and when the user rebuilds the index. Nothing else scans a whole drive: a saved index is loaded whatever its age, and there is no timer. A drive that loses its journal is scanned
 once more, because its index has a place in a journal that is gone, and then follows the same rule.
 
 Up to 0.1.1 they were scanned every 30 minutes. That turned out to be expensive with WinBtrfs (btrfs.sys 1.9.0, Windows 11 build 26300): each full pass over a
@@ -69,6 +69,16 @@ the contexts when it drops its cache, but that has not been proven with a debugg
 Plain listings by other programs cost the same, about one context and 1 KB a folder. So drives with any other file system are experimental: they
 are off until ticked under "Indexed drives", and are never scanned without a yes to a question. Ticking one asks, and scans it once if it has no saved index; F5 and
 a rebuild ask each time, and "No" goes on with the other drives. The index file of a drive that is switched off stays, so ticking it again needs no scan.
+
+### Watching them
+
+While the program runs, `ReadDirectoryChangesW` reports what happens on such a drive (`src/native/watch.blood`). Windows writes into the 1 MB buffer on its own, so that memory
+is freed only after the call was cancelled and Windows said it is done with it. The reports are taken as hints (`src/engine/follow.blood`): each path is looked up on the disk once, outside the lock, and only what is
+there counts. Folders that moved are the exception, since nothing is said about what is in them; their row is hung elsewhere. A folder that is new is listed by itself.
+A random test compares the result with a fresh scan.
+
+When the buffer overflows, a note asks for F5. When the watch of a drive in this computer ends with an error, it stays off until the user scans the drive again. Neither starts a scan or a retry.
+Drives on USB, FireWire and card readers are not watched, because an open handle keeps them from being ejected. For those the program tells the index at least what it did itself.
 
 ## Window
 
@@ -87,8 +97,55 @@ briefly; a nested call finds it taken and falls through to the default, or for n
 
 The status bar is two standard text controls, so that screen readers can read it.
 
+## Hidden folders
+
+Their files stay in the index. Each volume has one bit a row for what is in a hidden folder, and a search takes those away from its matches. A change updates the bits of the rows it touched;
+only a folder that was renamed or moved has them worked out again.
+
 ## Choices
 
 - **No elevated helper.** Reading the MFT needs administrator rights, a UAC prompt and secured IPC. The normal scan takes 2 to 5 seconds per million files, inside the 10 second goal.
 - **A mutex, not copies.** Changes hold it for a few milliseconds. Lookups, file writes and sorting happen outside it; a search itself holds it.
 - **Refreshes rest** for thirty times as long as they take, so a busy disk with a large result on screen stays cheap. Typing never waits.
+
+## Terms that only the disk can answer
+
+`content:`, `dc:` and `da:` are no part of the index. Two more dates would cost 8 bytes per file for everybody, for something few searches need.
+The parser puts such terms off (`Query.late`), and leaves something in their place that lets every row of the right kind through. After the ordinary search the search thread
+takes the results 2,048 at a time: paths under the lock, disk without it. Every file and every megabyte checks whether a newer search has started. Because the terms are applied last, they must
+all hold, which is why `|` and a negated group are refused with them and not answered wrongly.
+
+Documents that are ZIP archives of XML are read part by part: the end of the file, the list of parts, then one part with text at a time. So pictures and videos in a presentation are never read,
+and memory is bounded by the largest part allowed. Windows has filters for this (`IFilter`), but they would run the code of other programs on untrusted files inside this one.
+
+Such results are not refreshed when files change: a search that reads thousands of files would run over and over while anything at all happens on the drive.
+
+Duplicates are found by a 64-bit hash of the folded name, the size, or both. With terms that ask the disk they are looked for twice: before, so that
+fewer files are asked, and after, because a file whose twin was ruled out is no duplicate any more.
+
+## Network drives
+
+`volumes` never asks a server anything, since one that is away can take a minute to answer and the thread that asks also keeps other drives current. A network drive is told
+from another under the same letter by a hash of its server and share, which Windows knows locally. It counts as experimental: off until switched on, scanned only after a yes. After a scan the
+top folder is opened once more; if that fails, half an index is thrown away and the old one stays.
+It is watched like other drives, with a buffer of 64 KB because servers refuse larger ones. When the watch ends because the server went away, the program tries
+to open the folder after 30 seconds, then after ever longer pauses up to 32 minutes, and scans it once when that works. The pauses start anew only after a watch that lasted an hour, so a
+connection that comes and goes can't keep it scanning. The same goes for single folders.
+
+## Folders and file lists
+
+A folder in the settings gets an index of its own, just as a drive does, unless it is on an indexed drive or in another such folder. Its index file is named after a hash of the path,
+and is deleted when the folder is taken out of the settings. A folder that can't be reached keeps the index it had.
+
+A list is read again when its size or date changed, which is looked at every few seconds at most. It gives one index for each root in it. Those are labelled with the
+list and the root, because a list may hold paths of a `C:` that has nothing to do with the one in this computer. They are never saved.
+
+## PDF
+
+`src/engine/pdf.blood` doesn't use the table of objects at the end of a file, which is often damaged, but looks for the objects themselves. From the pages it follows only what text needs: the
+content, fonts with their `ToUnicode` maps, and drawings used on the page. The result says whether it is whole. If not, only a hit counts, since "not in there" can't be known.
+
+## Dates on the screen
+
+The Created and Accessed columns are not in the index. The window asks for them row by row as they are drawn, a thread of their own fetches them, and the cells are drawn again. So a slow
+disk never holds up the window. Sorting by them asks for all results, at most 100,000, on the search thread, and is not repeated when files change. Bold parts of a name are drawn by the program itself; a name that is selected, under the mouse or too long for its column is left to Windows.

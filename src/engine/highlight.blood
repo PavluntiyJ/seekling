@@ -1,0 +1,109 @@
+/// Computes character/byte ranges to highlight in search results (bold matching terms).
+namespace engine
+
+/// Extracts positive text terms to highlight from a query.
+/// Negated (`!`) subtrees are skipped so excluded words are never highlighted.
+pub fn highlight_terms(q: Query) -> Vec<(Vec<u8>, bool)> {
+    let out: Vec<(Vec<u8>, bool)> = []
+    collect_terms(q, q.root, false, mut out)
+    out
+}
+
+priv fn collect_terms(q: Query, at: u32, neg: bool, mut out: Vec<(Vec<u8>, bool)>) {
+    if at.to_u64() >= q.nodes.len() || out.len() >= 32 { return }
+    match q.nodes[at.to_u64()] {
+        .And { a, b } | .Or { a, b } => {
+            collect_terms(q, a, neg, mut out)
+            collect_terms(q, b, neg, mut out)
+        }
+        .Not(a) => collect_terms(q, a, !neg, mut out),
+        .Leaf(ix) => {
+            if neg || ix.to_u64() >= q.leaves.len() { return }
+            match q.leaves[ix.to_u64()] {
+                .Name { text, .. } => if text.len() > 0 { out.push((text.clone(), false)) },
+                .StartWith(text) => if text.len() > 0 { out.push((text.clone(), false)) },
+                .EndWith(text) => if text.len() > 0 { out.push((text.clone(), false)) },
+                .WholeWord { text, exact_case } => if text.len() > 0 { out.push((text.clone(), exact_case)) },
+                .Exact(text) => if text.len() > 0 { out.push((text.clone(), false)) },
+                .Ends(text) => if text.len() > 1 { out.push((text.view_of()[0..text.len() - 1].to_vec(), false)) },
+                .Case(text) => if text.len() > 0 { out.push((text.clone(), true)) },
+                .Path(text) => {
+                    let cut = last_slash(text)
+                    let tail = if cut < text.len() { text.view_of()[cut + 1..].to_vec() } else { text.clone() }
+                    if tail.len() > 0 { out.push((tail, false)) }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Finds sorted, merged, non-overlapping byte spans `(start, end)` inside `text` matching any term.
+/// Respects UTF-8 character boundaries when folding non-ASCII text.
+pub fn highlight_spans(text: [u8], terms: Vec<(Vec<u8>, bool)>) -> Vec<(u64, u64)> {
+    if text.len() == 0 || terms.len() == 0 { return [] }
+    let spans: Vec<(u64, u64)> = []
+    let wide = has_wide(text)
+    let folded: Vec<u8> = []
+    let map: Vec<u64> = []
+    if wide {
+        let i: u64 = 0
+        while i < text.len() {
+            let next = i + char_len(text, i)
+            let chunk = text[i..next]
+            let low = fold_text(chunk)
+            for b in low {
+                folded.push(b)
+                map.push(i)
+            }
+            i = next
+        }
+        map.push(text.len())
+    }
+    for (needle, exact_case) in terms {
+        let n = needle.len()
+        if n == 0 { continue }
+        if exact_case {
+            if n > text.len() { continue }
+            let i: u64 = 0
+            while i + n <= text.len() {
+                if text[i..i + n].eq(needle) {
+                    spans.push((i, i + n))
+                    i += n
+                } else { i += 1 }
+            }
+        } else if !wide {
+            if n > text.len() { continue }
+            let i: u64 = 0
+            while i + n <= text.len() {
+                let ok = for k in 0..n { if fold(text[i + k]) != needle[k] { break false } } else { true }
+                if ok {
+                    spans.push((i, i + n))
+                    i += n
+                } else { i += 1 }
+            }
+        } else {
+            let hay = folded.view_of()
+            if n > hay.len() { continue }
+            let i: u64 = 0
+            while i + n <= hay.len() {
+                if hay[i..i + n].eq(needle) {
+                    spans.push((map[i], map[i + n]))
+                    i += n
+                } else { i += 1 }
+            }
+        }
+    }
+    if spans.len() <= 1 { return spans }
+    spans.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
+    let merged: Vec<(u64, u64)> = [spans[0]]
+    for i in 1..spans.len() {
+        let last = merged.len() - 1
+        if spans[i].0 <= merged[last].1 {
+            if spans[i].1 > merged[last].1 { merged[last].1 = spans[i].1 }
+        } else {
+            merged.push(spans[i])
+        }
+    }
+    merged
+}

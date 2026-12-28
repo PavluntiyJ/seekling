@@ -6,7 +6,7 @@ Index sizes. 10,000,000 rows need about 3 GB of memory.
 .PARAMETER Update
 Makes these results the new baseline.
 #>
-param([long[]]$Rows = @(100000, 1000000, 5000000, 10000000), [switch]$Update, [double]$Slack = 1.6)
+param([ValidateRange(1, 100000000)][long[]]$Rows = @(100000, 1000000, 5000000, 10000000), [switch]$Update, [double]$Slack = 1.6)
 . "$PSScriptRoot\common.ps1"
 New-Item -ItemType Directory -Force $Reports | Out-Null
 $all = [ordered]@{}

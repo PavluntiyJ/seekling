@@ -1,0 +1,266 @@
+/// File lists as Everything writes them: `.efu` files, which are tables of paths with their sizes, dates and attributes.
+/// A list can come from anywhere, so every field in it is checked here.
+namespace engine
+
+pub const EFU_HEADER: str = "Filename,Size,Date Modified,Date Created,Attributes\r\n"
+pub const EFU_MAX_FILE: u64 = 536_870_912
+/// Windows has no longer paths.
+priv const EFU_MAX_FIELD: u64 = 32_768 * 3
+priv const FILETIME_EPOCH_DIFF: u64 = 11_644_473_600
+
+/// One row of a list.
+priv struct Entry { path: str, size: u64, mtime: u32, attrs: u32 }
+
+pub fn is_efu(path: [u8]) -> bool {
+    let n = path.len()
+    n >= 4 && path[n - 4] == '.' && fold(path[n - 3]) == 'e' && fold(path[n - 2]) == 'f' && fold(path[n - 1]) == 'u'
+}
+
+/// Unix seconds as the 100 ns since 1601 that a list has. Zero means unknown and stays that way.
+priv fn unix_to_filetime(unix: u32) -> u64 {
+    if unix == 0 { 0 } else { (unix.to_u64() + FILETIME_EPOCH_DIFF) * 10_000_000 }
+}
+
+/// One line of a list. When a file was made is not in the index, so that column stays empty.
+pub fn efu_line(path: str, dir: bool, size: u64, mtime: u32, attrs: u32) -> str {
+    let sz = if dir { "" } else { "$size" }
+    let dm = if mtime == 0 { "" } else { "${unix_to_filetime(mtime)}" }
+    "\"${path.replace("\"", "\"\"")}\",$sz,$dm,,$attrs\r\n"
+}
+
+/// Parses one CSV row from `data` starting at `at`, advancing `at` past the line break.
+/// Returns `.None` if input ends before any field is read or a quoted field is malformed.
+priv fn csv_row(data: [u8], mut at: u64) -> Option<Vec<str>> {
+    let n = data.len()
+    if at >= n { return .None }
+    let fields: Vec<str> = []
+    loop {
+        if fields.len() >= 64 { return .None }
+        let buf: Vec<u8> = []
+        if at < n && data[at] == '"' {
+            at += 1
+            let closed = false
+            while at < n {
+                let c = data[at]
+                at += 1
+                if c == '"' {
+                    if at < n && data[at] == '"' {
+                        if buf.len() < EFU_MAX_FIELD { buf.push('"') }
+                        at += 1
+                    } else {
+                        closed = true
+                        break
+                    }
+                } else if c != 0 && buf.len() < EFU_MAX_FIELD {
+                    buf.push(c)
+                }
+            }
+            if !closed { return .None }
+            while at < n && data[at] != ',' && data[at] != '\r' && data[at] != '\n' { at += 1 }
+        } else {
+            while at < n && data[at] != ',' && data[at] != '\r' && data[at] != '\n' {
+                if data[at] != 0 && buf.len() < EFU_MAX_FIELD { buf.push(data[at]) }
+                at += 1
+            }
+        }
+        fields.push(std.bytes.Bytes.from_vec(move buf).into_str_lossy())
+        if at >= n { break }
+        if data[at] == ',' {
+            at += 1
+            continue
+        }
+        if data[at] == '\r' { at += 1 }
+        if at < n && data[at] == '\n' { at += 1 }
+        break
+    }
+    .Some(fields)
+}
+
+/// Parses a decimal unsigned integer, treating empty as zero and invalid text as zero.
+priv fn parse_dec_u64(s: str) -> u64 {
+    let t = s.trim()
+    if t.len() == 0 || t.len() > 20 { return 0 }
+    let v: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return 0 }
+        let d = (c - '0').to_u64()
+        if v > (std.u64.MAX - d) / 10 { return 0 }
+        v = v * 10 + d
+    }
+    v
+}
+
+priv fn parse_two(s: str, at: u64) -> Option<i64> {
+    if at + 2 > s.len() { return .None }
+    let a = s.byte(at)
+    let b = s.byte(at + 1)
+    if a < '0' || a > '9' || b < '0' || b > '9' { return .None }
+    .Some(((a - '0') * 10 + (b - '0')).to_i64())
+}
+
+/// Parses an EFU date field: either decimal Windows FILETIME or ISO-8601 `YYYY-MM-DDThh:mm:ss`.
+priv fn parse_efu_date(s: str) -> u32 {
+    let t = s.trim()
+    if t.len() == 0 { return 0 }
+    let iso = for i in 0..t.len() { if t.byte(i) == '-' || t.byte(i) == 'T' { break true } } else { false }
+    if !iso {
+        let ft = parse_dec_u64(t)
+        return if ft == 0 { 0 } else { ntfs.unix_time(ft) }
+    }
+    // ISO 8601: YYYY-MM-DD or YYYY-MM-DDThh:mm:ss
+    if t.len() < 10 || t.byte(4) != '-' || t.byte(7) != '-' { return 0 }
+    let y = parse_dec_u64(t[0..4]).to_i64()
+    let .Some(m) = parse_two(t, 5) else { return 0 }
+    let .Some(d) = parse_two(t, 8) else { return 0 }
+    if y < 1970 || y > 2105 || m < 1 || m > 12 || d < 1 || d > 31 { return 0 }
+    let end = if m == 12 { days_from(y + 1, 1, 1) } else { days_from(y, m + 1, 1) }
+    let day = days_from(y, m, d)
+    if day >= end { return 0 }
+    let sec: i64 = 0
+    if t.len() >= 19 && (t.byte(10) == 'T' || t.byte(10) == ' ') && t.byte(13) == ':' && t.byte(16) == ':' {
+        let .Some(hh) = parse_two(t, 11) else { return 0 }
+        let .Some(mm) = parse_two(t, 14) else { return 0 }
+        let .Some(ss) = parse_two(t, 17) else { return 0 }
+        if hh > 23 || mm > 59 || ss > 59 { return 0 }
+        sec = hh * 3600 + mm * 60 + ss
+    }
+    let total = day * 86400 + sec
+    if total <= 0 || total >= 0xFFFF_FFFF { 0 } else { total.to_u32() }
+}
+
+/// Windows attributes, as a decimal number or a hexadecimal one after `0x`.
+priv fn parse_attrs(s: str) -> u32 {
+    let t = s.trim().lower()
+    if !t.starts_with("0x") {
+        let v = parse_dec_u64(t)
+        return if v > 0xFFFF_FFFF { 0 } else { v.to_u32() }
+    }
+    if t.len() > 10 { return 0 }
+    let v: u64 = 0
+    for i in 2..t.len() {
+        let d = hex_val(t.byte(i))
+        if d < 0 { return 0 }
+        v = v << 4 | d.to_u64()
+    }
+    v.to_u32()
+}
+
+/// A drive or share, and the names below it. `base` is the folder of the list, for paths that don't start at a drive.
+/// Nothing for what is no path in the file system, such as the address of a web page.
+priv fn efu_split(path: str, base: str) -> Option<(str, Vec<str>)> {
+    let p = path.replace("/", "\\")
+    let whole = p.len() >= 2 && (p.byte(1) == ':' || p.starts_with("\\\\"))
+    if !whole {
+        if path.contains("://") { return .None }
+        p = "$base\\$p"
+    }
+    let share = p.starts_with("\\\\")
+    let names: Vec<str> = []
+    for n in p.split("\\") {
+        if n.len() == 0 || n == "." { continue }
+        if n == ".." {
+            if names.len() > if share { 2 } else { 1 } { names.truncate(names.len() - 1) }
+        } else { names.push(n.clone()) }
+    }
+    // The index gives up on anything deeper.
+    if names.len() >= MAX_DEPTH { return .None }
+    if share {
+        if names.len() < 2 { return .None }
+        return .Some(("\\\\${names[0]}\\${names[1]}", names[2..].to_vec()))
+    }
+    if names.len() == 0 || names[0].len() != 2 || names[0].byte(1) != ':' || fold(names[0].byte(0)) < 'a' || fold(names[0].byte(0)) > 'z' { return .None }
+    .Some((names[0].upper(), names[1..].to_vec()))
+}
+
+/// The rows of one drive or share while a list is read. The record of a row is its number and 15.
+priv struct Tree { root: str, b: Builder, dirs: Map<str, u32>, full: bool = false }
+
+priv fn Tree.new(root: str) -> Tree {
+    let t = Tree { root: root.clone(), b: Builder.new(), dirs: Map.new() }
+    if !t.b.add(ROOT_REC, 5, ROOT_REC, F_DIR, 0, 0, std.bytes.of_str(root)) { t.full = true }
+    t
+}
+
+priv fn Tree.add(mut t: Tree, parent: u32, flags: u8, size: u64, mtime: u32, name: str) -> u32 {
+    let rec = t.b.len().to_u32() + 15
+    if !t.b.add(rec, 1, parent, flags, size, mtime, std.bytes.of_str(name)) { t.full = true }
+    rec
+}
+
+/// The record of the folder with the first `n` names, made with those above it where the list has no row for them.
+priv fn Tree.folder(mut t: Tree, names: Vec<str>, n: u64) -> u32 {
+    if n == 0 { return ROOT_REC }
+    let whole = std.text.join(names[0..n].to_vec(), "\\").lower()
+    if t.dirs.lookup(whole) is .Some(rec) { return rec }
+    let up = ROOT_REC
+    let path = ""
+    for i in 0..n {
+        if i > 0 { path.push("\\") }
+        path.push(names[i].lower())
+        if t.dirs.lookup(path) is .Some(rec) { up = rec; continue }
+        up = t.add(up, F_DIR, 0, 0, names[i])
+        t.dirs.insert(path.clone(), up)
+    }
+    up
+}
+
+priv fn Tree.put(mut t: Tree, names: Vec<str>, e: Entry, dir: bool) {
+    if names.len() == 0 { return }
+    let flags = ntfs.flags_of(e.attrs)
+    if !dir {
+        let up = t.folder(names, names.len() - 1)
+        let _ = t.add(up, flags & ~F_DIR, e.size, e.mtime, names[names.len() - 1])
+        return
+    }
+    // It may be there already, because of a file in it that the list has first.
+    let rec = t.folder(names, names.len())
+    let row = rec.to_u64() - 15
+    if row >= t.b.len() { return }
+    t.b.flags[row] = (t.b.flags[row] & F_WIDE) | flags | F_DIR
+    t.b.mtime[row] = e.mtime
+}
+
+/// An index for every drive and share in a list. `base` is the folder the list is in. Nothing if it is too large, has no
+/// column with names, or ends in the middle of a field.
+pub fn read_efu(data: [u8], base: str) -> Option<Vec<(str, Index)>> {
+    if data.len() == 0 || data.len() > EFU_MAX_FILE { return .None }
+    let at: u64 = if data.len() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF { 3 } else { 0 }
+    let .Some(head) = csv_row(data, mut at) else { return .None }
+    // Name, size, date and attributes. Of two columns with one name the last counts.
+    let cols: [u64; 4] = [std.u64.MAX; 4]
+    for i in 0..head.len() {
+        let h = head[i].trim().lower()
+        if h == "filename" { cols[0] = i } else if h == "size" { cols[1] = i } else if h == "date modified" { cols[2] = i } else if h == "attributes" { cols[3] = i }
+    }
+    if cols[0] == std.u64.MAX { return .None }
+    let trees: Vec<Tree> = []
+    let at_root: Map<str, u64> = Map.new()
+    while at < data.len() {
+        let .Some(row) = csv_row(data, mut at) else { return .None }
+        if cols[0] >= row.len() || row[cols[0]].len() == 0 { continue }
+        let e = Entry {
+            path: row[cols[0]].clone(),
+            size: if cols[1] < row.len() { parse_dec_u64(row[cols[1]]) } else { 0 },
+            mtime: if cols[2] < row.len() { parse_efu_date(row[cols[2]]) } else { 0 },
+            attrs: if cols[3] < row.len() { parse_attrs(row[cols[3]]) } else { 0 },
+        }
+        let .Some((root, names)) = efu_split(e.path, base) else { continue }
+        let key = root.lower()
+        let k = at_root.lookup(key) ?? trees.len()
+        if k == trees.len() {
+            // No computer has this many, and each costs an index.
+            if k >= 256 { continue }
+            at_root.insert(key, k)
+            trees.push(Tree.new(root))
+        }
+        trees[k].put(names, e, e.attrs & 0x10 != 0 || e.path.ends_with("\\") || e.path.ends_with("/"))
+        if trees[k].full { return .None }
+    }
+    let out: Vec<(str, Index)> = []
+    for t in move trees {
+        let Tree { root, b, .. } = move t
+        out.push((root, (move b).finish()))
+    }
+    .Some(out)
+}

@@ -3,8 +3,8 @@ namespace app
 
 priv const EDIT_STYLE: u32 = 0x5001_0080
 priv const BUTTON_STYLE: u32 = 0x5001_000B
-/// Report view, owner data, always show the selection, shared image lists.
-priv const LIST_STYLE: u32 = 0x5001_1049
+/// Report view, owner data, always show the selection, shared image lists, names that can be edited.
+priv const LIST_STYLE: u32 = 0x5001_1249
 
 /// Where the index and settings live: `--data`, or a `data` folder beside a portable copy, or the
 /// user's own local application data.
@@ -38,13 +38,15 @@ priv fn folder_key(path: str) -> str {
 
 /// Makes this the one instance of its data folder, or shows the one there is and returns the exit code. A first
 /// instance has no window while it starts, or while it saves on its way out, so the window alone says too
-/// little. The mutex is never closed: it is held until the process ends, when everything is saved.
-priv fn claim(cls: str) -> Option<u8> needs { Win, native.K32 } {
+/// little. The mutex is never closed: it is held until the process ends, when everything is saved. When Windows
+/// itself starts a second one (`quiet`), that ends without showing anything.
+priv fn claim(cls: str, quiet: bool) -> Option<u8> needs { Win, native.K32 } {
     let held = Win.mutex(0, 0, wide("Local\\$cls"))
     for _ in 0..100u64 {
         let got = Win.wait(held, 100)
         // Also one of a version that had no mutex.
         let other = Win.find(wide(cls), 0)
+        if other != 0 && quiet { return .Some(0) }
         if other != 0 {
             let _ = Win.allow_foreground(0xFFFF_FFFF)
             let _ = Win.post(other, M_SHOW, 0, 0)
@@ -55,6 +57,7 @@ priv fn claim(cls: str) -> Option<u8> needs { Win, native.K32 } {
         // The wait itself failed, so it took no time.
         if got == 0xFFFF_FFFF { native.K32.sleep(100) }
     }
+    if quiet { return .Some(1) }
     let _ = Win.message_box(0, wide("$NAME is already running but does not answer."), wide(NAME), 0x10)
     .Some(1)
 }
@@ -103,7 +106,7 @@ priv fn build(cls: str, s: Settings, dpi: i32) -> Look needs { Win, Procs } {
     let small = Win.icon(inst, 1, 1, dpi / 6, dpi / 6, 0x8000)
     let c = WndClass { size: 80, style: 0, proc: Procs.window(), cls_extra: 0, wnd_extra: 8, inst, icon, cursor: Win.cursor(0, 32512), brush: 0, menu: 0, name: wide_static(cls), icon_sm: small }
     let _ = Win.register(c)
-    let l = Look { dpi, sort: s.sort, desc: s.desc }
+    let l = Look { dpi, sort: if (s.sort == 5 && !s.show_created) || (s.sort == 6 && !s.show_accessed) { 0 } else { s.sort }, desc: s.desc, highlight: s.highlight, show_created: s.show_created, show_accessed: s.show_accessed }
     let r = Rect { l: s.x.to_i32(), t: s.y.to_i32(), r: (s.x + s.w).to_i32(), b: (s.y + s.h).to_i32() }
     // A remembered place may be on a screen that is gone.
     let known = s.w > 0 && Win.on_screen(r, 0) != 0
@@ -128,13 +131,14 @@ priv fn build(cls: str, s: Settings, dpi: i32) -> Look needs { Win, Procs } {
     l.left = Win.create(0, wide("STATIC"), wide(""), 0x5000_4280, 0, 0, 10, 10, l.h, ID_LEFT, inst, 0)
     l.right = Win.create(0, wide("STATIC"), wide(""), 0x5000_4282, 0, 0, 10, 10, l.h, ID_RIGHT, inst, 0)
     l.header = Win.send(l.list, 0x101F, 0, 0).to_u64()
-    for i in 0..5u64 {
+    for i in 0..7u64 {
         let title = wide_static(HEADS[i])
         // LVCOLUMN: format, width and text.
+        let wide = if i < 5 { s.cols[i].to_i32() } else if extra_column(l, i) { DATE_WIDTH } else { 0 }
         let b: Vec<u8> = Vec.filled(56, 0u8)
         b.put_u32_le(0, 7)
         b.put_u32_le(4, if i == 2 { 1 } else { 0 })
-        b.put_u32_le(8, px(l, s.cols[i].to_i32()).to_u32())
+        b.put_u32_le(8, px(l, wide).to_u32())
         b.put_u64_le(16, title)
         let _ = Win.send_bytes(l.list, 0x1061, i, mut b.view_of_mut())
         let _ = Win.free(title)
@@ -152,7 +156,7 @@ priv fn is_pill(l: Look, h: u64) -> bool {
 }
 
 /// Handles a key before the focused control sees it. False lets the control have it.
-priv fn key(l: Look, m: Msg) -> bool needs { Win, native.K32 } {
+priv fn key(l: Look, m: Msg) -> bool needs { Win, Com, native.K32 } {
     if m.message == 0x0102 {
         // Typing in the list goes on in the search box.
         if m.hwnd == l.list && m.wp > 32 && Win.key_state(0x11) >= 0 {
@@ -186,9 +190,14 @@ priv fn key(l: Look, m: Msg) -> bool needs { Win, native.K32 } {
         if Win.send(l.list, 0x100C, std.u64.MAX, 2) < 0 { focus_item(l, 0) }
     }
     else if m.hwnd == l.list && k == 0x26 && !shift && Win.send(l.list, 0x100C, std.u64.MAX, 1) <= 0 { let _ = Win.focus(l.edit) }
-    else if ctrl && k == 'C' && m.hwnd == l.list { copy_selected(l, shift) }
+    else if ctrl && k == 'C' && m.hwnd == l.list { if shift { copy_text(l, false) } else { copy_files(l, false) } }
+    else if ctrl && k == 'X' && m.hwnd == l.list { copy_files(l, true) }
+    else if k == 0x2E && m.hwnd == l.list && !ctrl && !alt { delete_selected(l, shift) }
+    else if k == 0x71 && m.hwnd == l.list { start_rename(l) }
     else if ctrl && k == 'A' && m.hwnd == l.list { focus_all(l) }
     else if ctrl && !alt && k >= '1' && k <= '8' { set_filter(l, k - '1') }
+    else if ctrl && !alt && k == 'H' { saved_menu(l) }
+    else if ctrl && !alt && !shift && k == 'S' { save_list(l) }
     else if k == 0x74 { request(l, false) }
     else if k == 0x70 { help(l) }
     else { return false }
@@ -205,10 +214,16 @@ priv fn focus_all(l: Look) needs { Win } {
 priv fn pump(h: u64) needs { Win, Com, native.K32 } {
     let m = Msg { hwnd: 0, message: 0, pad: 0, wp: 0, lp: 0, time: 0, x: 0, y: 0, extra: 0 }
     while Win.get_message(mut m, 0, 0, 0) > 0 {
-        let .Some(l) = look(h) else { let _ = Win.dispatch(m); continue }
+        let .Some(l) = look(h) else { return }
         if m.hwnd == h && m.message == M_MENU { if m.wp == 1 { open_selected(l) } else { result_menu(l, m.lp) } }
         else if m.hwnd == h && (m.message == M_GEAR || m.message == M_TRAY_MENU) {
             if gear_menu(l, m.message == M_TRAY_MENU) { let _ = Win.destroy(h) }
+        }
+        else if m.hwnd == h && m.message == M_DRAG { drag_selected(l) }
+        else if l.list != 0 && m.message >= 0x0100 && m.message <= 0x0108 && Win.send(l.list, 0x1018, 0, 0) == m.hwnd.to_i64() {
+            // The box a name is edited in handles Enter and Escape itself.
+            let _ = Win.translate(m)
+            let _ = Win.dispatch(m)
         }
         else if key(l, m) {}
         else if m.message == 0x0100 && m.wp == 9 && Win.dialog_message(h, m) != 0 {}
@@ -216,6 +231,11 @@ priv fn pump(h: u64) needs { Win, Com, native.K32 } {
             let _ = Win.translate(m)
             let _ = Win.dispatch(m)
         }
+        // After any message, because a menu or a question that was open may have taken the one meant for this.
+        finish_rename(l)
+        // Dragging and starting files run message loops of their own. One of those may have closed the window and taken
+        // the message that ends this loop, and the program would go on without a window.
+        if Win.is_window(h) == 0 { return }
     }
 }
 
@@ -238,32 +258,38 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         let dir = full_path(data_dir(args, exe))
         // One window per data folder: a second start shows the first.
         let cls = "$NAME-${std.text.fmt_hex_u64(std.hash.wyhash(folder_key(dir), 0), 16)}"
-        if claim(cls) is .Some(code) { return code }
+        if claim(cls, args.contains("--hidden")) is .Some(code) { return code }
         let made = try std.sys.Fs.make_dir_all(dir)
         if made is .Err(_) {
             let _ = Win.message_box(0, wide("$NAME can't use its data folder:\n$dir"), wide(NAME), 0x10)
             return 1
         }
         let s = Settings.parse(std.sys.Fs.read_text("$dir\\settings.ini") ?? "")
-        let _ = Win.co_init(0, 2)
+        // COM too, and what dragging files needs on top of it.
+        let _ = Win.ole_init(0)
         let _ = Win.init_controls([8, 0, 0, 0, 0xFF, 0, 0, 0])
         let l = build(cls, s, Win.system_dpi().to_i32())
         if l.h == 0 {
             let _ = Win.message_box(0, wide("$NAME could not open its window."), wide(NAME), 0x10)
-            Win.co_uninit()
+            Win.ole_uninit()
             return 1
         }
-        let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0) }
-        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
+        let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0), dates: Win.event(0, 0, 0, 0) }
+        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide) })
         // Started in the notification area, nobody is looking until the window is asked for.
-        let hidden = args.contains("--hidden") && s.tray
-        let mail = std.sync.Shared.new_mutex(Mail { visible: !hidden, skip: s.skip.clone(), include: s.include.clone() })
+        // Without the icon there, the window waits as a button in the taskbar.
+        let quiet = args.contains("--hidden")
+        let hidden = quiet && s.tray
+        // Copies with a data folder of their own start with Windows side by side.
+        let own = args.contains("--data") || dir != full_path(data_dir([], exe))
+        let run = Start { name: if own { cls.clone() } else { NAME.clone() }, line: start_line(exe, if own { .Some(dir.clone()) } else { .None }) }
+        let mail = std.sync.Shared.new_mutex(Mail { visible: !quiet, skip: s.skip.clone(), include: s.include.clone(), folders: s.folders.clone(), lists: s.lists.clone() })
         let stamp = std.sync.Shared.new_atomic<u64>(0)
         let halt = std.sync.Shared.new_atomic<u64>(0)
         let halt_slow = std.sync.Shared.new_atomic<u64>(0)
         let empty = Found { gen: 0, mine: 0, bases: [], rows: [], ns: 0, error: "", again: false }
         let cell = Cell { id: std.u64.MAX, name: "", folder: "", size: "", kind: "", date: "", icon: 0 }
-        let boxed = std.hot.try_box_new<Data>(Data { db: db.share(), mail: mail.share(), stamp: stamp.share(), halt: halt.share(), halt_slow: halt_slow.share(), dir: dir.clone(), wires: w, found: empty, cell, said: ("", ""), enter: false, kinds: Map.new(), settings: s.clone() })
+        let boxed = std.hot.try_box_new<Data>(Data { db: db.share(), mail: mail.share(), stamp: stamp.share(), halt: halt.share(), halt_slow: halt_slow.share(), dir: dir.clone(), wires: w, found: empty, cell, said: ("", ""), enter: false, kinds: Map.new(), settings: s.clone(), run, editing: .None, renamed: .None, recent: [] })
         l.data = match move boxed { .Ok(id) => id, .Err(d) => { let _ = release(move d); 0 } }
         let look_box = std.hot.box_new<Look>(l)
         let _ = Win.set_long(l.h, 0, look_box)
@@ -277,8 +303,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             let finding = fork { searcher(db, mail, stamp, w) }
             let indexing = fork { indexer(db, mail, halt, w, dir, false) }
             let scanning = fork { indexer(db, mail, halt_slow, w, dir, true) }
+            let dating = fork { dater(mail, w) }
             if s.tray { set_tray(l, true) }
-            if !hidden {
+            if quiet && !hidden { let _ = Win.show(l.h, 7) }
+            else if !hidden {
                 let _ = Win.show(l.h, if s.max { 3 } else { 5 })
                 let _ = Win.focus(l.edit)
             }
@@ -288,6 +316,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             finding.join_ok()
             indexing.join_ok()
             scanning.join_ok()
+            dating.join_ok()
         }
         let settings = release(std.hot.box_into_inner<Data>(l.data))
         std.hot.box_drop<Look>(look_box)
@@ -296,7 +325,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         std.sync.Shared.release_atomic(move stamp)
         std.sync.Shared.release_atomic(move halt)
         std.sync.Shared.release_atomic(move halt_slow)
-        Win.co_uninit()
+        Win.ole_uninit()
         let kept = try std.sys.Fs.write_atomic("$dir\\settings.ini", settings.text())
         if kept is .Err(_) { 1 } else { 0 }
     } }

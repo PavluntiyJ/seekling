@@ -13,7 +13,12 @@ pub struct Volume {
     pub ntfs: bool
     /// It has a change journal this user can read.
     pub live: bool
+    /// A network drive. Nothing about it was asked, since a server that is away can take a minute to say so.
+    pub net: bool = false
 }
+
+/// What `Volume.fs` says for a network drive.
+pub const NETWORK: str = "network"
 
 pub fn volumes() -> Vec<Volume> needs { K32 } {
     let out: Vec<Volume> = []
@@ -27,10 +32,34 @@ pub fn volumes() -> Vec<Volume> needs { K32 } {
     out
 }
 
-/// Describes a local drive such as `C:`; network and optical drives give `.None`.
+/// What tells one share from another: its server and name, from what Windows says a drive letter stands for, such as
+/// `\Device\LanmanRedirector\;Z:00000000000a1b2c\server\share`. The number in it is another one after each sign-in.
+priv fn share_id(device: str) -> u64 {
+    let at = device.find(";") ?? 0
+    let rest = device[at..].clone()
+    let cut = rest.find("\\") ?? 0
+    std.hash.wyhash(engine.fold_text(std.bytes.of_str(rest[cut..].clone())), 0) & 0xFFFF_FFFF
+}
+
+/// Whether the top folder of a drive can be opened at this moment.
+pub fn reachable(label: str) -> bool needs { K32 } {
+    let h = K32.create_file(wide_path(std.bytes.of_str("$label\\")), 1, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+    if h == INVALID { return false }
+    let _ = K32.close(h)
+    true
+}
+
+/// Describes a drive such as `C:`; optical drives give `.None`.
 pub fn volume(label: str) -> Option<Volume> needs { K32 } {
     let root = std.sys.utf8_to_utf16_nul("$label\\")
     let kind = K32.drive_type(root)
+    if kind == 4 {
+        let b: [u16; 1024] = [0; 1024]
+        let n: u64 = 0
+        if K32.dos_device(std.sys.utf8_to_utf16_nul(label), mut b, 1024) == 0 { return .None }
+        while n < 1024 && b[n] != 0 { n += 1 }
+        return .Some(Volume { label: label.clone(), fs: NETWORK.clone(), serial: share_id(std.utf16.utf16_to_utf8_lossy(b[0..n])), ntfs: false, live: false, net: true })
+    }
     if kind != 3 && kind != 2 { return .None }
     let serial: u32 = 0
     let flags: u32 = 0

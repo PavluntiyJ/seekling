@@ -9,6 +9,8 @@ pub const M_GEAR: u32 = 0x8004
 pub const M_TRAY: u32 = 0x8005
 pub const M_SHOW: u32 = 0x8006
 pub const M_TRAY_MENU: u32 = 0x8007
+pub const M_DRAG: u32 = 0x8008
+pub const M_RENAME: u32 = 0x8009
 
 pub const ID_EDIT: u64 = 1
 pub const ID_LIST: u64 = 2
@@ -46,6 +48,7 @@ pub struct Look {
     pub text: u32 = 0
     pub dim: u32 = 0
     pub font: u64 = 0
+    pub font_bold: u64 = 0
     pub font_big: u64 = 0
     pub font_icon: u64 = 0
     pub b_field: u64 = 0
@@ -55,10 +58,13 @@ pub struct Look {
     pub sort: u64 = 0
     pub desc: bool = false
     pub tray: bool = false
+    pub highlight: bool = true
+    pub show_created: bool = false
+    pub show_accessed: bool = false
 }
 
 /// One row as text.
-pub struct Cell { pub id: u64, pub name: str, pub folder: str, pub size: str, pub kind: str, pub date: str, pub icon: i32 }
+pub struct Cell { pub id: u64, pub name: str, pub folder: str, pub size: str, pub kind: str, pub date: str, pub created: str = "", pub accessed: str = "", pub icon: i32 }
 
 pub linear struct Data {
     pub db: std.sync.Shared<std.sync.Mutex<Db>>
@@ -79,7 +85,27 @@ pub linear struct Data {
     /// Icon and type name by extension; folders are under `/`.
     pub kinds: Map<str, (i32, str)>
     pub settings: Settings
+    /// What starts the program with Windows, if the user wants that.
+    pub run: Start
+    /// The file whose name is being edited, by its path: the list may change under the box. New results wait
+    /// until it is done.
+    pub editing: Option<str>
+    /// A file to rename and the name that was typed for it.
+    pub renamed: Option<(str, str)>
+    /// Searches whose results were used, the latest first.
+    pub recent: Vec<str>
+    /// The other dates of rows on screen, or zeros while they are asked for. `screen` goes up when rows get new numbers.
+    pub dates: Map<u64, (u32, u32)> = Map.new()
+    pub screen: u64 = 0
 }
+
+/// How many rows keep them.
+priv const MAX_DATES: u64 = 4096
+/// The width of their columns.
+pub const DATE_WIDTH: i32 = 126
+
+/// Whether one of the last two columns is there.
+pub fn extra_column(l: Look, col: u64) -> bool { (col == 5 && l.show_created) || (col == 6 && l.show_accessed) }
 
 pub fn px(l: Look, n: i32) -> i32 { n * l.dpi / 96 }
 
@@ -170,9 +196,10 @@ pub fn dress(mut l: Look, theme: Theme) needs { Win } {
 
 /// Fonts for the current dpi, and the widths that depend on them.
 pub fn fonts(mut l: Look) needs { Win } {
-    let (was, big_was, icon_was) = (l.font, l.font_big, l.font_icon)
+    let (was, bold_was, big_was, icon_was) = (l.font, l.font_bold, l.font_big, l.font_icon)
     let ui = wide("Segoe UI")
     l.font = newer(Win.font(-px(l, 12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui), was)
+    l.font_bold = newer(Win.font(-px(l, 12), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, ui), bold_was)
     l.font_big = newer(Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ui), big_was)
     l.font_icon = newer(Win.font(-px(l, 15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe Fluent Icons")), icon_was)
     let dc = Win.mem_dc(0)
@@ -190,6 +217,7 @@ pub fn fonts(mut l: Look) needs { Win } {
     // The list passes its font on to its header.
     for h in [l.list, l.left, l.right] { let _ = Win.send(h, 0x30, l.font, 1) }
     retire(was, l.font)
+    retire(bold_was, l.font_bold)
     retire(big_was, l.font_big)
     retire(icon_was, l.font_icon)
     // An empty image list for item states is what makes rows taller than their icons.
@@ -311,7 +339,8 @@ priv fn status(l: Look) -> (str, str, bool) {
         let (note, files) = d.mail.with_mutex { mut m => ((if m.notes[0].len() > 0 { m.notes[0].clone() } else { m.notes[1].clone() }), m.files) }
         let n = d.found.rows.len()
         let us = d.found.ns / 1000
-        let left = if d.found.error.len() > 0 { d.found.error.clone() } else if d.found.mine == 0 { "" }
+        let reading = d.mail.with_mutex { mut m => m.reading }
+        let left = if reading { "Asking the disk…" } else if d.found.error.len() > 0 { d.found.error.clone() } else if d.found.mine == 0 { "" }
             else { "${grouped(n)} ${if n == 1 { "result" } else { "results" }}   ·   ${us / 1000}.${us / 100 % 10} ms" }
         let right = if note.len() > 0 { note } else if files == 0 { "" } else { "${grouped(files)} files indexed" }
         (left, right, d.found.error.len() > 0)
@@ -345,17 +374,23 @@ priv fn on_accent(c: u32) -> u32 {
     if light > 140_000 { 0 } else { 0xFFFFFF }
 }
 
+/// The text of an edit box, up to 1023 units.
+priv fn box_text(h: u64) -> str needs { Win } {
+    let b: Vec<u16> = Vec.filled(1024, 0u16)
+    let n = Win.get_text(h, mut b.view_of_mut(), 1024)
+    std.utf16.utf16_to_utf8_lossy(b.view_of()[0..std.num.clamp(n, 0, 1023).to_u64()])
+}
+
 /// Sends the current query to the search thread.
 pub fn ask(l: Look) needs { Win } {
-    let b: Vec<u16> = Vec.filled(1024, 0u16)
-    let n = Win.get_text(l.edit, mut b.view_of_mut(), 1024)
-    let text = std.utf16.utf16_to_utf8_lossy(b.view_of()[0..std.num.max(n, 0).to_u64()])
+    let text = box_text(l.edit)
     // Type sorts like name: rows with one extension are a filter away.
     let sort: engine.SortBy = match l.sort { 1 => .Path, 2 => .Size, 4 => .Date, _ => .Name }
     let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
         d.enter = false
         let mine = d.stamp.with { s => s.fetch_add(1, .AcqRel) } + 1
-        d.mail.with_mutex { mut m => m.ask = .Some(Ask { text: text.clone(), filter: l.filter, sort, desc: l.desc, mine }) }
+        let by: ByDisk = match l.sort { 5 => .Created, 6 => .Accessed, _ => .No }
+        d.mail.with_mutex { mut m => m.ask = .Some(Ask { text: text.clone(), filter: l.filter, sort, desc: l.desc, mine, own: d.settings.own.clone(), by }) }
         let _ = Win.set_event(d.wires.find)
     }
 }
@@ -401,6 +436,9 @@ priv fn show_found(l: Look) needs { Win } {
     let focus_id = std.u64.MAX
     let focus_at: i64 = -1
     let open = false
+    let busy = std.hot.try_with_box<Data, bool>(l.data) { d => d.editing is .Some(_) } ?? false
+    // `finish_rename` asks again.
+    if busy { return }
     let plan = std.hot.try_with_box_mut<Data, Option<(u64, bool, Vec<u64>)>>(l.data) { mut d =>
         let f = d.mail.with_mutex { mut m => std.mem.replace(mut m.found, .None) }
         let got: Option<(u64, bool, Vec<u64>)> = .None
@@ -432,6 +470,8 @@ priv fn show_found(l: Look) needs { Win } {
             got = .Some((f.rows.len(), again, move keep))
             open = d.enter && f.mine == d.stamp.with { s => s.load(.Relaxed) }
             if open { d.enter = false }
+            d.dates.clear()
+            d.screen += 1
             d.found = move f
             d.cell.id = std.u64.MAX
         }
@@ -447,7 +487,10 @@ priv fn show_found(l: Look) needs { Win } {
         if all == 1 { select_item(l, -1, 2) }
         for i in keep { select_item(l, i.to_i64(), 2) }
         // Where the arrow keys go on from.
-        if focus_at >= 0 { select_item(l, focus_at, if keep.contains(focus_at.to_u64()) { 3 } else { 1 }) }
+        if all == 1 { if focus >= 0 && focus < n.to_i64() { select_item(l, focus, 3) } }
+        else if focus_at >= 0 { select_item(l, focus_at, if keep.contains(focus_at.to_u64()) { 3 } else { 1 }) }
+        // The focused file is gone, so the one that took its place is next.
+        else if focus >= 0 && n > 0 { select_item(l, std.num.min(focus, n.to_i64() - 1), 1) }
     } else { let _ = Win.send(l.list, 0x1013, 0, 0) }
     let _ = Win.invalidate(l.list, 0, 0)
     tell(l)
@@ -491,27 +534,47 @@ pub fn paths_at(d: Data, at: Vec<u64>) -> Vec<str> {
     out
 }
 
+/// Formats a unix UTC timestamp as local `YYYY-MM-DD hh:mm`.
+priv fn fmt_time(unix: u32) -> str needs { Win } {
+    if unix == 0 { return "" }
+    let t: [u16; 8] = [0; 8]
+    if Win.local_time(0, engine.utc_fields(unix), mut t) != 0 { date_text(t) } else { "" }
+}
+
 /// Reads one row into `cell`. Returns the kind of file whose icon and type have to be asked for first.
 priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
     if d.cell.id == i { return .None }
     d.cell = Cell { id: i, name: "", folder: "", size: "", kind: "", date: "", icon: 0 }
     if i >= d.found.rows.len() { return .None }
     let (v, r) = locate(d.found.bases, d.found.rows[i])
-    let (path, dir, size, mtime) = d.db.with_mutex { mut x =>
-        if x.gen != d.found.gen || v >= x.vols.len() { ("", false, 0u64, 0u32) } else {
-            (x.vols[v].ix.path(r), x.vols[v].ix.is_dir(r), x.vols[v].ix.size[r], x.vols[v].ix.mtime[r])
+    let (path, dir, size, mtime, source) = d.db.with_mutex { mut x =>
+        if x.gen != d.found.gen || v >= x.vols.len() { ("", false, 0u64, 0u32, "") } else {
+            (x.vols[v].ix.path(r), x.vols[v].ix.is_dir(r), x.vols[v].ix.size[r], x.vols[v].ix.mtime[r], x.vols[v].source.clone())
         }
     }
     if path.len() == 0 { return .None }
+    if (d.settings.show_created || d.settings.show_accessed) && !elsewhere(path, source) {
+        if d.dates.lookup(i) is .Some((made, read)) {
+            d.cell.created = fmt_time(made)
+            d.cell.accessed = fmt_time(read)
+        } else {
+            if d.dates.len() >= MAX_DATES { d.dates.clear() }
+            // So that it is asked for once.
+            d.dates.insert(i, (0u32, 0u32))
+            let screen = d.screen
+            d.mail.with_mutex { mut m =>
+                if m.undated.len() >= MAX_DATES || (m.undated.len() > 0 && m.undated[0].0 != screen) { m.undated.clear() }
+                m.undated.push((screen, i, path.clone()))
+            }
+            let _ = Win.set_event(d.wires.dates)
+        }
+    }
     let (folder, name) = split_path(path)
     let key = if dir { "/" } else { ext_of(name) }
     d.cell.folder = folder
     d.cell.name = name
     if !dir { d.cell.size = size_text(size) }
-    if mtime != 0 {
-        let t: [u16; 8] = [0; 8]
-        if Win.local_time(0, engine.utc_fields(mtime), mut t) != 0 { d.cell.date = date_text(t) }
-    }
+    d.cell.date = fmt_time(mtime)
     if d.kinds.lookup(key) is .Some((icon, kind)) {
         d.cell.icon = icon
         d.cell.kind = kind
@@ -519,6 +582,18 @@ priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
     }
     d.cell.id = std.u64.MAX
     .Some(key)
+}
+
+/// Takes the dates that were found.
+priv fn show_dates(l: Look) needs { Win } {
+    let taken = std.hot.try_with_box_mut<Data, bool>(l.data) { mut d =>
+        let got = d.mail.with_mutex { mut m => std.mem.take(mut m.dated) }
+        for g in got { if g.0 == d.screen && d.dates.contains(g.1) { d.dates.insert(g.1, (g.2, g.3)) } }
+        d.cell.id = std.u64.MAX
+        true
+    } ?? false
+    // Busy with an outer call: take them once that is over.
+    if taken { let _ = Win.invalidate(l.list, 0, 0) } else { let _ = Win.post(l.h, M_DATES, 0, 0) }
 }
 
 /// Makes `cell` hold a row. Asks Windows about a new kind of file with the box closed, because that can
@@ -559,7 +634,9 @@ priv fn display(l: Look, lp: i64) needs { Win } {
                 1 => wide(d.cell.folder),
                 2 => wide(d.cell.size),
                 3 => wide(d.cell.kind),
-                _ => wide(d.cell.date),
+                4 => wide(d.cell.date),
+                5 => wide(d.cell.created),
+                _ => wide(d.cell.accessed),
             } }
             if w.len() > room.to_u64() {
                 w.truncate(room.to_u64() - 1)
@@ -574,6 +651,60 @@ priv fn display(l: Look, lp: i64) needs { Win } {
             Win.copy_out(lp.to_u64() + 60, v, 4)
         }
     }
+}
+
+/// A name in pieces: what was searched for, and what is between. True for the bold ones.
+priv fn pieces(name: str, terms: Vec<(Vec<u8>, bool)>) -> Vec<(str, bool)> {
+    let b = std.bytes.of_str(name)
+    let out: Vec<(str, bool)> = []
+    let at: u64 = 0
+    for (from, to) in engine.highlight_spans(b, terms) {
+        if from > at { out.push((std.text.from_utf8_lossy(b[at..from]), false)) }
+        if to > from { out.push((std.text.from_utf8_lossy(b[from..to]), true)) }
+        at = to
+    }
+    if out.len() > 0 && at < b.len() { out.push((std.text.from_utf8_lossy(b[at..]), false)) }
+    out
+}
+
+/// Draws a name with what was searched for in bold. False leaves it to the list: when nothing is bold, for a row that is
+/// selected or under the mouse, which has another background, and for a name that needs dots at its end.
+priv fn draw_name(l: Look, dc: u64, item: u64, hot: bool) -> bool needs { Win } {
+    // The state in the message says that every row is selected, in a list that always shows its selection.
+    if hot || Win.send(l.list, 0x102C, item, 2) != 0 { return false }
+    ready_cell(l, item)
+    let parts = std.hot.try_with_box<Data, Vec<(str, bool)>>(l.data) { d =>
+        if d.cell.id != item || d.editing is .Some(_) { [] } else { pieces(d.cell.name, d.found.terms) }
+    } ?? []
+    if parts.len() == 0 { return false }
+    let b: Vec<u8> = Vec.filled(16, 0u8)
+    b.put_u32_le(0, 2)
+    if Win.send_bytes(l.list, 0x100E, item, mut b.view_of_mut()) == 0 { return false }
+    let r = Rect { l: i32_at(b, 0), t: i32_at(b, 4), r: i32_at(b, 8), b: i32_at(b, 12) }
+    let was = Win.select(dc, l.font)
+    let texts: Vec<(Vec<u16>, i32, bool)> = []
+    let x = r.l + px(l, 2)
+    let high: i32 = 0
+    for p in parts {
+        let w = std.utf16.utf8_to_utf16(p.0)
+        let size: [u8; 8] = [0; 8]
+        let _ = Win.select(dc, if p.1 { l.font_bold } else { l.font })
+        let _ = Win.text_extent(dc, w, w.len().to_i32(), mut size)
+        texts.push((w, x, p.1))
+        x += i32_at(size, 0)
+        high = i32_at(size, 4)
+    }
+    let fits = x <= r.r - px(l, 2)
+    if fits {
+        let _ = Win.back_mode(dc, 1)
+        let _ = Win.text_color(dc, l.text)
+        for t in texts {
+            let _ = Win.select(dc, if t.2 { l.font_bold } else { l.font })
+            let _ = Win.text_out(dc, t.1, r.t + (r.b - r.t - high) / 2, t.0, t.0.len().to_i32())
+        }
+    }
+    let _ = Win.select(dc, was)
+    fits
 }
 
 /// Draws a row's icon in the space the list keeps for it, centred.
@@ -608,8 +739,12 @@ priv fn notify(l: Look, lp: i64) -> i64 needs { Win } {
         if stage == 0x10001 { return 0x30 }
         if stage == 0x10002 { draw_icon(l, std.bytes.load_u64_le(b, 32), std.bytes.load_u64_le(b, 56)) }
         if stage == 0x30001 {
+            let col = i32_at(b, 88)
+            if col == 0 && l.highlight {
+                if draw_name(l, std.bytes.load_u64_le(b, 32), std.bytes.load_u64_le(b, 56), std.bytes.load_u32_le(b, 64) & 0x40 != 0) { return 4 }
+            }
             let v: Vec<u8> = []
-            v.push_u32_le(if i32_at(b, 88) == 0 { l.text } else { l.dim })
+            v.push_u32_le(if col == 0 { l.text } else { l.dim })
             Win.copy_out(lp.to_u64() + 80, v, 4)
             return 2
         }
@@ -622,6 +757,21 @@ priv fn notify(l: Look, lp: i64) -> i64 needs { Win } {
         set_look(n)
         let _ = Win.invalidate(l.header, 0, 0)
         ask(n)
+    } else if code == -109 {
+        let _ = Win.post(l.h, M_DRAG, 0, 0)
+    } else if code == -175 {
+        // Only F2 and the menu start it. A second click on a name is too easily made by accident.
+        let ours = std.hot.try_with_box<Data, bool>(l.data) { d => d.editing is .Some(_) } ?? false
+        return if ours { 0 } else { 1 }
+    } else if code == -176 {
+        Win.copy_in(mut b, lp, 96)
+        // Without a text it was cancelled.
+        let name = if std.bytes.load_u64_le(b, 48) == 0 { "" } else { box_text(Win.send(l.list, 0x1018, 0, 0).to_u64()) }
+        // Done by the message loop: here the list is still at work. The message only wakes it.
+        let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+            if std.mem.replace(mut d.editing, .None) is .Some(path) { d.renamed = .Some((path, name.clone())) }
+        }
+        let _ = Win.post(l.h, M_RENAME, 0, 0)
     } else if code == -114 {
         let _ = Win.post(l.h, M_MENU, 1, 0)
     }
@@ -695,7 +845,7 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
         }
         0x004E => notify(l, lp),
         0x002B => { draw_button(l, lp); 1 }
-        0x0111 => { command(l, w); 0 }
+        0x0111 => { command(l, w, lp.to_u64()); 0 }
         0x0138 => {
             let _ = Win.text_color(w, if lp.to_u64() == l.left && status(l).2 { l.red } else { l.dim })
             let _ = Win.back_color(w, l.back)
@@ -720,7 +870,7 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
             Win.copy_in(mut b, lp, 16)
             let n = l
             n.dpi = std.num.max((w & 0xFFFF).to_i32(), 48)
-            for i in 0..5u64 {
+            for i in 0..7u64 {
                 let was = Win.send(l.list, 0x101D, i, 0)
                 let _ = Win.send(l.list, 0x101E, i, was * n.dpi.to_i64() / l.dpi.to_i64())
             }
@@ -754,6 +904,7 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
         }
         0x8001 => { show_found(l); 0 }
         0x8002 => { tell(l); 0 }
+        0x800A => { show_dates(l); 0 }
         0x8005 => {
             let what = lp & 0xFFFF
             if what == 0x202 { bring_up(l) } else if what == 0x205 { let _ = Win.post(h, M_TRAY_MENU, 0, 0) }
@@ -764,8 +915,10 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
     }
 }
 
-priv fn command(l: Look, w: u64) needs { Win } {
+priv fn command(l: Look, w: u64, from: u64) needs { Win } {
     let id = w & 0xFFFF
+    // The list passes on what the box for a new name says, and that has the number of the search box.
+    if id == ID_EDIT && from != l.edit { return }
     let code = (w >> 16) & 0xFFFF
     if id == ID_EDIT && code == 0x300 { ask(l) }
     else if id == ID_EDIT && (code == 0x100 || code == 0x200) {
@@ -789,15 +942,27 @@ pub fn set_filter(l: Look, k: u64) needs { Win } {
     ask(n)
 }
 
-pub const HEADS: [str; 5] = ["Name", "Path", "Size", "Type", "Modified"]
+pub const HEADS: [str; 7] = ["Name", "Path", "Size", "Type", "Modified", "Created", "Accessed"]
 
 /// Draws the column headers, which have no dark theme of their own.
 @c_fn("swiftfind_list")
 pub fn list_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, main: u64) -> i64 needs { Win } {
     let _ = id
+    // The box a name is edited in, in the theme's colours.
+    if m == 0x0133 && look(main) is .Some(l) {
+        let _ = Win.text_color(w, l.text)
+        let _ = Win.back_color(w, l.field)
+        return l.b_field.to_i64()
+    }
     if m == 0x004E {
         let b: [u8; 80] = [0; 80]
         Win.copy_in(mut b, lp, 24)
+        // Nobody can pull a column open that isn't there: neither by dragging its edge nor by a double click on it.
+        if (i32_at(b, 16) == -326 || i32_at(b, 16) == -325) && look(main) is .Some(l) {
+            Win.copy_in(mut b, lp, 28)
+            let col = std.bytes.load_u32_le(b, 24).to_u64()
+            if col >= 5 && !extra_column(l, col) { return 1 }
+        }
         if i32_at(b, 16) == -12 && look(main) is .Some(l) && std.bytes.load_u64_le(b, 0) == l.header {
             Win.copy_in(mut b, lp, 80)
             let stage = std.bytes.load_u32_le(b, 24)
@@ -813,7 +978,7 @@ pub fn list_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, main: u64) -> i64 nee
                 let hot = std.bytes.load_u32_le(b, 64) & 0x41 != 0
                 flat(dc, r, if hot { l.hover } else { l.panel })
                 flat(dc, Rect { l: r.r - 1, t: r.t + px(l, 5), r: r.r, b: r.b - px(l, 5) }, l.border)
-                if col < 5 {
+                if col < 7 {
                     let text = HEADS[col].clone()
                     if col == l.sort { text.push(if l.desc { "  ↓" } else { "  ↑" }) }
                     write_text(dc, l.font, if col == l.sort { l.text } else { l.dim }, text, Rect { l: r.l + px(l, 8), t: r.t, r: r.r - px(l, 8), b: r.b }, if col == 2 { 0x8002 } else { 0x8000 })

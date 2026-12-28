@@ -1,0 +1,277 @@
+namespace engine
+
+test "sorting by digits agrees with sorting by comparing" (seed: u64) {
+    let ks: Vec<Ranked> = []
+    let r = std.hash.mix64(seed + 1)
+    for i in 0..3000u32 {
+        r = std.hash.mix64(r ^ i.to_u64())
+        // Many equal keys, small ones, and ones that use every bit.
+        ks.push(Ranked { key: match r % 4 { 0 => 7, 1 => (r >> 8) % 90, 2 => r >> 30, _ => r }, row: 3000 - i })
+    }
+    let want: Vec<(u64, u32, u32)> = []
+    for i in 0..ks.len() { want.push((ks[i].key, i.to_u32(), ks[i].row)) }
+    want.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
+    let got = sorted(ks)
+    assert got.len() == want.len()
+    for i in 0..got.len() { assert got[i] == want[i].2 }
+    let flat: Vec<Ranked> = Vec.filled(2000, Ranked { key: 5, row: 3 })
+    assert sorted(flat).len() == 2000 && sorted([]).len() == 0
+}
+
+/// The names that are left out, sorted.
+priv fn left_out(ix: Index, bits: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for i in 0..ix.len() { if !ix.is_dead(i) && is_hidden(bits, i) { out.push(ix.path(i)) } }
+    out.sort()
+    std.text.join(out, ",")
+}
+
+test "folders to leave out, by path and by name" {
+    let ix = sample()
+    assert ix.hidden(Hide.new([])).len() == 0 && Hide.new(["", "\\"]).is_empty()
+    assert left_out(ix, ix.hidden(Hide.new(["c:\\PROJECTS\\Src\\"]))) == "C:\\Projects\\src,C:\\Projects\\src\\Straße Übung.txt,C:\\Projects\\src\\a report (1).tmp,C:\\Projects\\src\\main.blood"
+    assert left_out(ix, ix.hidden(Hide.new(["SRC"]))) == left_out(ix, ix.hidden(Hide.new(["C:\\Projects\\src"])))
+    // Not the same path, part of a name, and a file.
+    for no in ["C:\\src", "D:\\Projects\\src", "Projects\\src", "sr", "C:\\Projects\\sr", "backup.zip", "C:\\backup.zip"] { assert left_out(ix, ix.hidden(Hide.new([no.clone()]))) == "" }
+    let all: Vec<u64> = [std.u64.MAX]
+    leave_hidden(mut all, ix.hidden(Hide.new(["projects"])))
+    assert all[0].popcount() == 64 - 7
+    // No bits hide nothing, whatever is asked.
+    leave_hidden(mut all, [])
+    assert all[0].popcount() == 57 && !is_hidden([], 3)
+}
+
+test "folders that are left out follow changes" (seed: u64) {
+    let hide = Hide.new(["C:\\d1", "secret", "C:\\d2\\Ünter"])
+    let ix = build([row(5, 5, "C:", true, 0)])
+    let bits = ix.hidden(hide)
+    let r = std.hash.mix64(seed + 9)
+    let dirs: [str; 6] = ["d1", "d2", "secret", "ünter", "plain", "other"]
+    for step in 0..120u32 {
+        let batch: Vec<Change> = []
+        for k in 0..3u32 {
+            r = std.hash.mix64(r ^ (step * 3 + k).to_u64())
+            let rec = 100 + ((r >> 8) % 24).to_u32()
+            let up: u32 = if r % 3 == 0 { 5 } else { 100 + ((r >> 16) % 12).to_u32() }
+            batch.push(if r % 11 == 0 { .Gone(rec) } else { .Set([row(rec, up, if rec < 112 { dirs[(r >> 24) % 6] } else { "f$rec" }, rec < 112, 1)]) })
+        }
+        let hits = ix.apply(batch)
+        ix.hidden_again(hide, mut bits, hits)
+        assert left_out(ix, bits) == left_out(ix, ix.hidden(hide))
+    }
+}
+
+/// A made-up disk: paths and whether each is a folder.
+priv struct Disk { at: Map<str, bool>, events: Vec<Event> }
+
+priv fn Disk.say(mut d: Disk, kind: u32, path: str) { d.events.push(Event { kind, path: path.clone() }) }
+priv fn Disk.add(mut d: Disk, path: str, dir: bool) {
+    if d.at.contains(path) { return }
+    d.at.insert(path.clone(), dir)
+    d.say(ADDED, path)
+}
+/// Everything at and below a path, the deepest first.
+priv fn Disk.tree(d: Disk, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in d.at.keys_view() { if p == path || p.starts_with("$path\\") { out.push(p.clone()) } }
+    out.sort_by { a, b => b.len().cmp(a.len()) }
+    out
+}
+priv fn Disk.delete(mut d: Disk, path: str) {
+    for p in d.tree(path) {
+        let _ = d.at.remove(p)
+        d.say(REMOVED, p)
+    }
+}
+/// As Windows tells it: a new name in the same folder is a rename, and another folder is a removal and an addition.
+/// Without `to` it goes to the recycle bin, where it has another name.
+priv fn Disk.shift(mut d: Disk, from: str, to: str) {
+    if d.at.contains(to) || to == from || to.starts_with("$from\\") { return }
+    for p in d.tree(from) {
+        let dir = d.at.lookup(p) ?? false
+        let _ = d.at.remove(p)
+        if to.len() > 0 { d.at.insert("$to${p[from.len()..]}", dir) }
+    }
+    if to.len() > 0 && above(from) == above(to) {
+        d.say(OLD_NAME, from)
+        d.say(NEW_NAME, to)
+    } else {
+        d.say(REMOVED, from)
+        d.say(ADDED, if to.len() > 0 { to } else { "bin" })
+    }
+}
+
+/// What a scan of a folder of the made-up disk gives.
+priv fn Disk.scan(d: Disk, top: str) -> Builder {
+    let b = Builder.new()
+    let _ = b.add(ROOT_REC, 0, ROOT_REC, F_DIR, 0, 0, b"X:")
+    let list = d.tree(top)
+    let recs: Map<str, u32> = Map.new()
+    recs.insert(top.clone(), ROOT_REC)
+    let k = list.len()
+    while k > 0 {
+        k -= 1
+        if list[k] == top { continue }
+        let rec = 16 + (list.len() - k).to_u32()
+        recs.insert(list[k].clone(), rec)
+        let _ = b.add(rec, 0, recs.lookup(above(list[k])) ?? NONE, if d.at.lookup(list[k]) ?? false { F_DIR } else { 0 }, 0, 0, std.bytes.of_str(last_name(list[k])))
+    }
+    b
+}
+
+/// Does what the program does with a batch of events.
+priv fn follow(mut ix: Index, mut d: Disk) {
+    let t = trace(d.events)
+    d.events.clear()
+    let _ = ix.move_folders(t.moves)
+    let facts: Vec<Fact> = []
+    for p in t.touched {
+        facts.push(if d.at.lookup(p) is .Some(dir) { .Here { flags: if dir { F_DIR } else { 0 }, size: 0, mtime: 0, link: false } } else { .Gone })
+    }
+    let (_, fresh) = ix.settle_paths(t.touched, facts)
+    for p in fresh { let _ = ix.graft(p, d.scan(p)) }
+}
+
+priv fn agrees(ix: Index, d: Disk) -> bool {
+    let got: Vec<str> = []
+    for i in 0..ix.len() { if !ix.is_dead(i) && ix.parent[i] != NONE { got.push("${ix.path(i)[3..]}|${ix.is_dir(i)}") } }
+    let want: Vec<str> = []
+    for p in d.at.keys_view() { want.push("$p|${d.at.lookup(p) ?? false}") }
+    got.sort()
+    want.sort()
+    std.text.join(got, "\n") == std.text.join(want, "\n")
+}
+
+priv fn empty_disk() -> (Index, Disk) { (build([row(5, 5, "X:", true, 0)]), Disk { at: Map.new(), events: [] }) }
+
+test "what Windows reports about paths keeps an index right" (seed: u64) {
+    let (ix, d) = empty_disk()
+    let r = std.hash.mix64(seed + 5)
+    for step in 0..400u64 {
+        r = std.hash.mix64(r ^ step)
+        // Few names, so that they come back, also in other capitals and in other folders.
+        let dirs: Vec<str> = [""]
+        for p in d.at.keys_view() { if d.at.lookup(p) ?? false { dirs.push(p.clone()) } }
+        dirs.sort()
+        let up = dirs[(r >> 8) % dirs.len()].clone()
+        let name = ["a", "A", "b", "src", "é", "index.js"][(r >> 20) % 6].clone()
+        let path = if up.len() == 0 { name.clone() } else { "$up\\$name" }
+        if path.len() > 60 { continue }
+        let all: Vec<str> = []
+        for p in d.at.keys_view() { all.push(p.clone()) }
+        all.sort()
+        match r % 9 {
+            0 | 1 | 2 => d.add(path, true),
+            3 | 4 => d.add(path, false),
+            5 => if all.len() > 0 { d.delete(all[(r >> 30) % all.len()].clone()) }
+            6 => if all.len() > 0 { d.shift(all[(r >> 30) % all.len()].clone(), path) }
+            7 => if all.len() > 0 {
+                // The same name in another folder.
+                let from = all[(r >> 30) % all.len()].clone()
+                d.shift(from, if up.len() == 0 { last_name(from) } else { "$up\\${last_name(from)}" })
+            }
+            _ => if all.len() > 6 && r >> 60 == 1 { d.shift(all[(r >> 30) % all.len()].clone(), "") }
+        }
+        // Batches of all lengths, some with enough paths for the table of children.
+        if (r >> 40) % 6 == 0 {
+            follow(mut ix, mut d)
+            assert agrees(ix, d)
+        }
+    }
+    follow(mut ix, mut d)
+    assert agrees(ix, d)
+}
+
+test "a folder that left is not taken for the new one in its place" {
+    let (ix, d) = empty_disk()
+    d.add("top", true)
+    d.add("top\\old.txt", false)
+    follow(mut ix, mut d)
+    // To the recycle bin, and a new one of the same name before anybody looks.
+    d.shift("top", "")
+    d.add("top", true)
+    d.add("top\\new.txt", false)
+    follow(mut ix, mut d)
+    assert agrees(ix, d) && ix.live() == 3
+}
+
+test "a removal and an addition are a move only if the name stays" {
+    let t = trace([Event { kind: REMOVED, path: "a" }, Event { kind: ADDED, path: "x\\a" }])
+    assert t.moves == [("a", "x\\a")]
+    let u = trace([Event { kind: REMOVED, path: "a" }, Event { kind: ADDED, path: "b" }])
+    assert u.moves == [("a", "")]
+}
+
+test "events that make no sense are survived" {
+    let (ix, d) = empty_disk()
+    d.add("a", true)
+    d.add("a\\b", true)
+    for e in [(NEW_NAME, "a"), (OLD_NAME, "a"), (REMOVED, "x\\y\\z"), (ADDED, "\\"), (ADDED, "a\\\\b"), (3u32, ""), (77u32, "a\\b"), (OLD_NAME, "a\\b"), (NEW_NAME, "a\\b\\c")] { d.say(e.0, e.1.clone()) }
+    let t = trace(d.events)
+    let _ = ix.move_folders(t.moves)
+    let facts: Vec<Fact> = Vec.filled(t.touched.len(), Fact.Here { flags: F_DIR, size: 1, mtime: 1, link: true })
+    let _ = ix.settle_paths(t.touched, facts)
+    for i in 0..ix.len() { assert ix.is_dead(i) || ix.rooted(i) }
+    // Fewer facts than paths, and a folder that isn't there.
+    let _ = ix.settle_paths(["q", "w"], [Fact.Unknown])
+    assert ix.graft("nowhere", d.scan("a")).len() == 0
+}
+priv fn entry(mut d: Vec<u8>, next: u32, kind: u32, name: str) {
+    let w = std.utf16.utf8_to_utf16(name)
+    d.push_u32_le(next)
+    d.push_u32_le(kind)
+    d.push_u32_le((w.len() * 2).to_u32())
+    for u in w { d.push_u16_le(u) }
+}
+
+test "reports are read, and what is wrong with them ends them" {
+    let d: Vec<u8> = []
+    entry(mut d, 20, 1, "a\\é")
+    d.push_u16_le(0)
+    entry(mut d, 0, 5, "b")
+    let got = reported(d)
+    assert got.len() == 2 && got[0].kind == ADDED && got[0].path == "a\\é" && got[1].kind == NEW_NAME && got[1].path == "b"
+    // Cut short in the second one, and lengths and steps beyond the end.
+    assert reported(d.view_of()[0..33]).len() == 1 && reported(d.view_of()[0..11]).len() == 0 && reported([]).len() == 0
+    // A length that can't be ends it, even if the step to the next one looks right.
+    let bad = d.clone()
+    bad.put_u32_le(8, 200)
+    assert reported(bad).len() == 0
+    d.put_u32_le(0, 0xFFFF_FFFF)
+    assert reported(d).len() == 1
+    d.put_u32_le(8, 0xFFFF_FFFE)
+    assert reported(d).len() == 0
+}
+
+test "no byte string can crash the reader of reports" (seed: u64) {
+    let r = std.hash.mix64(seed + 3)
+    let d: Vec<u8> = []
+    for i in 0..seed * 7 % 200 {
+        r = std.hash.mix64(r ^ i)
+        d.push(if r % 3 == 0 { (r >> 8).to_u8() } else { ((r >> 8) % 20).to_u8() })
+    }
+    let t = trace(reported(d))
+    let ix = sample()
+    let _ = ix.move_folders(t.moves)
+    let _ = ix.settle_paths(t.touched, [])
+    for i in 0..ix.len() { assert ix.is_dead(i) || ix.rooted(i) }
+}
+
+test "case: and words for kinds of file" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let b = Builder.new()
+        let _ = b.add(5, 5, 5, F_DIR, 0, 0, std.bytes.of_str("X:"))
+        let names = ["README.md", "readme.txt", "ReadMe", "Éa.mp3", "éa.MP3", "a.mp4"]
+        for i in 0..names.len() { let _ = b.add(100 + i.to_u32(), 1, 5, 0, 1, 1, std.bytes.of_str(names[i])) }
+        // A folder is no document, whatever it is called.
+        let _ = b.add(200, 1, 5, F_DIR, 0, 0, std.bytes.of_str("README.doc"))
+        let ix = b.finish()
+        let now = Now { unix: 0, offset: 0 }
+        for want in [("case:README", 2u64), ("case:readme", 1), ("CASE:ReadMe", 1), ("case:ME", 2), ("case:Me", 1), ("case:\"Éa\"", 1), ("case:éa", 1), ("!case:README", 6), ("audio:", 2), ("Audio:éa", 2), ("audio:x", 0), ("doc:readme", 2), ("video: | audio:", 3), ("image:", 0)] {
+            let q = parse(want.0, now)?
+            let n = count_bits(find_bits(ix, q, std.sync.Atomic.new(1u64), 1))
+            assert (want.0.clone(), n) == want.clone()
+        }
+        for bad in ["case:", "case: a"] { assert (try parse(bad, now)) is .Err(_) }
+    }
+}

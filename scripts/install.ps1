@@ -18,7 +18,7 @@ function Resolve-Folder([string]$Path) {
     # "C:" alone would mean the current folder of that drive.
     if ($full.EndsWith(':')) { "$full\" } else { $full }
 }
-$files = 'SwiftFind.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1'
+$files = 'SwiftFind.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt', 'LICENSE.txt', 'uninstall.ps1'
 $To = Resolve-Folder $To
 # Paths are taken literally: [ and ] in a folder name are not wildcards.
 foreach ($f in $files) { if (-not (Test-Path -LiteralPath ([IO.Path]::Combine($PSScriptRoot, $f)))) { throw "$f is missing. Run this from the unpacked release." } }

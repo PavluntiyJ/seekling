@@ -1,0 +1,60 @@
+namespace engine
+
+priv const AT0: Now = Now { unix: 1_766_750_400, offset: 0 }
+
+priv fn wrong(text: str) -> bool { (try parse(text, AT0)) is .Err(_) }
+
+test "text in a file is found in any case, as UTF-8 and UTF-16" {
+    for want in [("Hello", "say hELLO there", true), ("Привет", "ах, пРИВЕТ!", true), ("aab", "xaaab", true), ("hello", "hell", false), ("é", "É", true), ("é", "e", false), ("a b", "A B", true), ("ß", "Straße", true)] {
+        let n = Needle.new(std.bytes.of_str(want.0))
+        assert n.found(std.bytes.of_str(want.1)) == want.2
+        // At an even place and at an odd one.
+        for lead in [b"\xFF\xFE".to_vec(), b"abc".to_vec()] {
+            let wide = lead.clone()
+            for u in std.utf16.utf8_to_utf16(want.1) { wide.push_u16_le(u) }
+            assert n.found(wide) == want.2
+        }
+        assert !n.found([]) && n.longest >= std.utf16.utf8_to_utf16(want.0).len() * 2
+    }
+}
+
+test "what only the disk knows is put off" {
+    let q = parse("ext:txt content:\"two words\" !dc:today da:2025", AT0)?
+    assert q.late.len() == 3 && !q.late[0].not && q.late[1].not && !q.late[2].not
+    assert q.late[0].ask is .Content { .. } && q.late[1].ask is .Created { .. } && q.late[2].ask is .Accessed { .. }
+    // A group is fine, but not one that is turned around, and `|` can't be put off.
+    assert !wrong("<a content:b>") && !wrong("!!content:b") && !wrong("content:\"a|b\"")
+    for bad in ["content:", "a | content:b", "<a|b> dupe:", "!<content:b>", "!<a <dc:today>>", "!dupe:", "dc:yes", "content:1 content:2 content:3 content:4 content:5 content:6 content:7 content:8 content:9"] { assert wrong(bad) }
+}
+
+test "terms that are put off let the right rows through" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let b = Builder.new()
+        let _ = b.add(5, 5, 5, F_DIR, 0, 0, std.bytes.of_str("X:"))
+        let _ = b.add(20, 1, 5, F_DIR, 0, 0, std.bytes.of_str("dir"))
+        let _ = b.add(21, 1, 5, 0, 1, 1, std.bytes.of_str("one"))
+        let _ = b.add(22, 1, 5, 0, 1, 1, std.bytes.of_str("two"))
+        let ix = b.finish()
+        // Only files have contents. Dates are for folders too.
+        for want in [("content:x", 2u64), ("!content:x", 2), ("!!content:x", 2), ("dc:today", 4), ("!dc:today", 4), ("one !da:today", 1), ("dupe:", 2), ("sizedupe:o", 2), ("dupe:one", 1)] {
+            let q = parse(want.0, AT0)?
+            let n = count_bits(find_bits(ix, q, std.sync.Atomic.new(1u64), 1))
+            assert (want.0.clone(), n) == want.clone()
+        }
+    }
+}
+
+test "duplicates share a name, a size, or both" {
+    let b = Builder.new()
+    let _ = b.add(5, 5, 5, F_DIR, 0, 0, std.bytes.of_str("X:"))
+    let files = [("a.txt", 5u64), ("A.TXT", 5), ("a.txt", 6), ("b.txt", 6), ("É", 1), ("é", 2), ("c", 9)]
+    for i in 0..files.len() { let _ = b.add(20 + i.to_u32(), 1, 5, 0, files[i].1, 1, std.bytes.of_str(files[i].0)) }
+    let ix = b.finish()
+    for want in [(SAME_NAME, [true, true, true, false, true, true, false]), (SAME_SIZE, [true, true, true, true, false, false, false]), (SAME_NAME | SAME_SIZE, [true, true, false, false, false, false, false])] {
+        let keys: Vec<u64> = []
+        for i in 0..files.len() { keys.push(ix.twin_key((ix.find(20 + i.to_u32()) ?? NONE).to_u64(), want.0)) }
+        let got = twins(keys)
+        for i in 0..files.len() { assert got[i] == want.1[i] }
+    }
+    assert twins([]).len() == 0 && twins([7]) == [false]
+}

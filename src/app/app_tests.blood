@@ -1,10 +1,13 @@
 namespace app
 
 test "settings survive a round trip, and nonsense is passed over" {
-    let s = Settings { theme: .Dark, tray: true, hotkey: "ctrl+alt+space", x: -8, y: 40, w: 900, h: 600, sort: 2, desc: true, skip: ["D:", "F:"], include: ["F:", "G:"] }
+    let s = Settings { theme: .Dark, tray: true, hotkey: "ctrl+alt+space", x: -8, y: 40, w: 900, h: 600, sort: 2, desc: true, skip: ["D:", "F:"], include: ["F:", "G:"], hide: ["C:\\a, b", "node_modules"], saved: ["ext:pdf a|b=c", "é"] }
     s.cols[1] = 333
     let t = Settings.parse(s.text())
-    assert t.text() == s.text() && t.skip == ["D:", "F:"] && t.include == ["F:", "G:"]
+    assert t.text() == s.text() && t.skip == ["D:", "F:"] && t.include == ["F:", "G:"] && t.hide == ["C:\\a, b", "node_modules"] && t.saved == ["ext:pdf a|b=c", "é"]
+    let many = ""
+    for i in 0..300u64 { many.push("hide=n$i\nhide=n$i\nhide=\n") }
+    assert Settings.parse(many).hide.len() == 200
     assert Settings.parse("").text() == Settings {}.text()
     let bad = Settings.parse("theme=pink\nskip=1:,::,é:\nw=99999999999999999999\ncols=1,2\nsort=9\nhotkey=space\n=\n==\nskip=nonsense,,\ninclude=1:,é:,all\n\u{fffd}")
     assert bad.text() == Settings {}.text()
@@ -84,31 +87,31 @@ test "results of several drives come out in one order" {
 test "drives to skip are drive letters" { assert Settings.parse("skip=c:, F: ,1:,::").skip == ["C:", "F:"] && Settings.parse("include=g:, f: ,GG:,é:").include == ["G:", "F:"] }
 
 test "only full paths on a drive are opened" {
-    assert openable("C:\\a.txt") == .Some("C:\\a.txt") && openable("C:") == .Some("C:\\")
-    for bad in ["", "C", "cmd.exe", "\\\\server\\share\\x.exe", "C:x.exe", "1:\\x", "https://x", "\\\\?\\C:\\x"] { assert openable(bad) is .None }
+    assert openable("C:\\a.txt", []) == .Some("C:\\a.txt") && openable("C:", []) == .Some("C:\\")
+    for bad in ["", "C", "cmd.exe", "\\\\server\\share\\x.exe", "C:x.exe", "1:\\x", "https://x", "\\\\?\\C:\\x"] { assert openable(bad, []) is .None }
 }
 
 test "a path with a part that isn't a name is not opened" {
     // Parts that lead elsewhere, or are empty.
-    for bad in ["C:\\a\\..\\b", "C:\\..", "C:\\a\\..", "C:\\.\\x", "C:\\.", "C:\\a\\.", "C:\\\\server", "C:\\a\\\\b", "C:\\a\\"] { assert openable(bad) is .None }
+    for bad in ["C:\\a\\..\\b", "C:\\..", "C:\\a\\..", "C:\\.\\x", "C:\\.", "C:\\a\\.", "C:\\\\server", "C:\\a\\\\b", "C:\\a\\"] { assert openable(bad, []) is .None }
     // Another separator, a stream, and control characters.
-    for bad in ["C:/", "C:/a", "C:\\a/b", "C:\\a\\..\\/b", "C:\\a.txt:x.exe", "C:\\a:\\b", "C:\\:x", "C:\\a\nb", "C:\\a\tb\\c", "C:\\x\\\u{1}", "C:\\\u{1f}"] { assert openable(bad) is .None }
+    for bad in ["C:/", "C:/a", "C:\\a/b", "C:\\a\\..\\/b", "C:\\a.txt:x.exe", "C:\\a:\\b", "C:\\:x", "C:\\a\nb", "C:\\a\tb\\c", "C:\\x\\\u{1}", "C:\\\u{1f}"] { assert openable(bad, []) is .None }
 }
 
 test "a name that Windows would shorten is not opened" {
     // NTFS can hold these, but Windows drops the dots and spaces at the end: `x.exe.` would run `x.exe`.
-    for bad in ["C:\\x.exe.", "C:\\x.exe ", "C:\\x.exe...", "C:\\x.exe. .", "C:\\a.\\x.exe", "C:\\a \\x.exe", "C:\\...", "C:\\...\\x", "C:\\.. \\x", "C:\\. ", "C:\\ ", "C:\\..a\\b..", "C:\\файл."] { assert openable(bad) is .None }
+    for bad in ["C:\\x.exe.", "C:\\x.exe ", "C:\\x.exe...", "C:\\x.exe. .", "C:\\a.\\x.exe", "C:\\a \\x.exe", "C:\\...", "C:\\...\\x", "C:\\.. \\x", "C:\\. ", "C:\\ ", "C:\\..a\\b..", "C:\\файл."] { assert openable(bad, []) is .None }
 }
 
 test "other names that NTFS can hold are still opened" {
     for good in ["C:\\", "C:\\ a", "C:\\..a\\..b", "C:\\a. b\\c .txt", "C:\\a..b", "C:\\.gitignore", "C:\\Program Files (x86)\\x y.exe", "C:\\Ünïcödé\\файл 文.txt", "c:\\é", "C:\\a;b,c&d%e!f'g^h{i}[j]#k~l+m=n@o$$p\u{7f}"] {
-        assert openable(good) == .Some(good.clone())
+        assert openable(good, []) == .Some(good.clone())
     }
-    assert openable("C:") == .Some("C:\\")
+    assert openable("C:", []) == .Some("C:\\")
 }
 
 test "a column that is not there does not sort" {
-    for col in [-1i32, -2147483648, 5, 6, 2147483647] { assert clicked(col, 0, false) is .None }
+    for col in [-1i32, -2147483648, 7, 8, 2147483647] { assert clicked(col, 0, false) is .None }
     // Another column, the same one again, and the two that start downwards.
     assert clicked(1, 0, true) == .Some((1u64, false)) && clicked(1, 1, false) == .Some((1u64, true)) && clicked(1, 1, true) == .Some((1u64, false))
     assert clicked(2, 0, false) == .Some((2u64, true)) && clicked(4, 0, false) == .Some((4u64, true)) && clicked(0, 4, true) == .Some((0u64, false))
@@ -243,14 +246,14 @@ test "a yes scans the drive it names, and no other" {
 }
 
 test "a switched off drive keeps its index, which is used again without a scan" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Win } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win, native.K32 } {
         let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
         keep_run(tmp.path().clone())
         tmp.close()?
     }
 }
 
-priv fn keep_run(dir: str) needs { Win, std.sys.Fs, std.tasks.Tasks, std.test.Asserts } {
+priv fn keep_run(dir: str) needs { Win, native.K32, std.sys.Fs, std.tasks.Tasks, std.test.Asserts } {
     let ix = volume("Q:", 77, 40).ix
     ix.serial = 77
     assert write(dir, "Q:", 77, engine.save(ix))
@@ -350,7 +353,7 @@ test "the note about a drive that waits stays until it is dealt with" {
         remind(db, mail, true, drives)
         say(mail, w, true, "")
         assert shown(mail) == "The index of E: could not be read back. Press F5 to try again."
-        assert waiting_note(["F:", "G:"], []) == "F:, G: are not indexed yet. Press F5 to scan them."
+        assert waiting_note(["F:", "G:"], [], [], []) == "F:, G: are not indexed yet. Press F5 to scan them."
         std.sync.Shared.release_mutex(move db)
         std.sync.Shared.release_mutex(move mail)
     }
@@ -510,4 +513,466 @@ priv fn tidy_run(dir: str) needs { Win, std.sys.Fs, std.tasks.Tasks, std.test.As
     tidy(third, w, dir, false, false, mut g)
     assert g.untidy && third.with_mutex { mut x => x.gen == 1 && x.vols[0].ix.base == 51 }
     std.sync.Shared.release_mutex(move third)
+}
+
+
+test "names that can't be given to a file" {
+    for bad in ["", ".", "..", "a.", "a ", "a/b", "a\\b", "a:b", "a*", "?", "\"", "<", "a>", "|", "a\tb", "con", "CON.txt", "nul", "Com1", "lpt9.log", "com¹", "aux .x", "CONOUT$$", std.text.join(Vec.filled(256, "a"), "")] { assert bad_name(bad) is .Some(_) }
+    for good in ["a", ".a", "a.b.c", "é", "файл.txt", "console", "com", "com10", "a  b", "nul1", "[x]", std.text.join(Vec.filled(255, "é"), "")] { assert bad_name(good) is .None }
+}
+
+test "where a renamed file goes, and what of its name is selected" {
+    assert renamed_path("C:\\a\\b.txt", "c") == .Some("C:\\a\\c") && renamed_path("C:\\b.txt", "c") == .Some("C:\\c")
+    for no in ["C:\\", "C:", "", "\\\\server\\x", "abcdef"] { assert renamed_path(no, "c") is .None }
+    assert stem_units("é.txt", false) == 1 && stem_units("a.b.c", false) == 3 && stem_units(".git", false) == 4 && stem_units("a.b", true) == 3 && stem_units("😀.x", false) == 2 && stem_units("", false) == 0
+}
+
+test "files on the clipboard, folders before what is in them, and what starts with Windows" {
+    let b = drop_files(["C:\\é", "D:\\x"])
+    // A header of 20 bytes, two paths of 4 letters with a zero each, and the last zero.
+    assert b.len() == 20 + 10 + 10 + 2 && b[0] == 20 && b[16] == 1 && std.bytes.load_u16_le(b, 26) == 0xE9
+    assert std.bytes.load_u16_le(b, 28) == 0 && std.bytes.load_u16_le(b, 30) == 68 && std.bytes.load_u32_le(b, 38) == 0
+    assert outermost(["C:\\a\\x", "C:\\a b", "C:\\a", "C:\\a\\y\\z", "C:\\ab", "C:\\a"]) == ["C:\\a", "C:\\a b", "C:\\ab"]
+    assert start_line("C:\\p q\\s.exe", .None) == "\"C:\\p q\\s.exe\" --hidden"
+    assert start_line("C:\\s.exe", .Some("D:\\")) == "\"C:\\s.exe\" --hidden --data \"D:\\\\\"" && start_line("C:\\s.exe", .Some("D:\\a")).ends_with(" --data \"D:\\a\"")
+    let list: Vec<str> = []
+    add_hidden(mut list, "x")
+    add_hidden(mut list, "x")
+    add_hidden(mut list, "")
+    assert list == ["x"]
+}
+
+test "renaming never replaces a file" {
+    provide { std.sys.Host, Win, native.K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try rename_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn rename_run(dir: str) needs { Win, native.K32, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.write("$dir\\a.txt", b"a".to_vec())?
+    std.sys.Fs.write("$dir\\b.txt", b"b".to_vec())?
+    assert rename("$dir\\a.txt", "b.txt", []).contains("already") && std.sys.Fs.read_text("$dir\\b.txt")? == "b" && std.sys.Fs.read_text("$dir\\a.txt")? == "a"
+    assert rename("$dir\\a.txt", "..\\c", []).len() > 0 && rename("$dir\\none", "c", []).contains("not there") && rename("C:\\", "c", []).len() > 0
+    // Only the capitals change.
+    assert rename("$dir\\a.txt", "A.txt", []) == "" && rename("$dir\\A.txt", "é.txt", []) == "" && std.sys.Fs.read_text("$dir\\é.txt")? == "a"
+}
+
+extern service Keys { fn drop_tree(root: u64, @ptr key: [u16]) -> i32 = "RegDeleteTreeW" }
+
+test "starting with Windows is one value that can be taken back" {
+    // Keys of its own, never the ones Windows reads.
+    provide { std.sys.Host, Win, Keys } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let top = "Software\\SwiftFind-test-${std.text.fmt_hex_u64(std.hash.wyhash(tmp.path(), 0), 16)}"
+        tmp.close()?
+        let (run, note) = ("$top\\Run", "$top\\Approved")
+        let s = Start { name: "SwiftFind", line: "\"C:\\é x\\s.exe\" --hidden" }
+        let none = starts(s, run, note)
+        let on = set_start(s, true, run, note) && starts(s, run, note) && set_start(s, true, run, note)
+        let other = starts(Start { name: "SwiftFind", line: "\"D:\\s.exe\" --hidden" }, run, note)
+        // Task Manager switches it off, and the program on again.
+        let _ = Win.reg_put(0xFFFF_FFFF_8000_0001, wide(note), wide("SwiftFind"), 3, [3u8, 0, 0, 0], 4)
+        let off = starts(s, run, note)
+        let again = set_start(s, true, run, note)
+        let gone = set_start(s, false, run, note) && !starts(s, run, note) && set_start(s, false, run, note)
+        let long = set_start(Start { name: "SwiftFind", line: std.text.join(Vec.filled(261, "a"), "") }, true, run, note)
+        let _ = Keys.drop_tree(0xFFFF_FFFF_8000_0001, wide(top))
+        assert !none && on && !other && !off && again && gone && !long
+    }
+}
+
+test "hidden folders are left out of the results, and come back" {
+    provide { native.K32, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let query = Option.Some(engine.parse_both("", ".txt", engine.Now { unix: 0, offset: 0 })?)
+        let b = engine.Builder.new()
+        let _ = b.add(5, 5, 5, engine.F_DIR, 0, 0, std.bytes.of_str("C:"))
+        let _ = b.add(10, 1, 5, engine.F_DIR, 0, 0, std.bytes.of_str("Cache"))
+        let _ = b.add(11, 1, 10, 0, 1, 1, std.bytes.of_str("one.txt"))
+        let _ = b.add(12, 1, 5, 0, 1, 1, std.bytes.of_str("two.txt"))
+        let db = std.sync.Shared.new_mutex(Db { vols: [Vol { label: "C:", serial: 1, ntfs: true, ix: b.finish() }], gen: 1, watch: .None })
+        let stamp = std.sync.Atomic.new(1u64)
+        let ask = Ask { text: ".txt", filter: 0, sort: .Name, desc: false, mine: 1 }
+        let hits: Vec<u64> = []
+        let none: Vec<str> = []
+        for list in [none.clone(), ["cache"], ["c:\\CACHE"], ["two.txt", "c:\\ca"], none] {
+            db.with_mutex { mut x => set_hidden(mut x, list) }
+            if search(db, ask, stamp, false) is .Some(f) { hits.push(f.rows.len()) }
+        }
+        // A new file in a hidden folder is hidden from the start, and changes nothing on screen.
+        db.with_mutex { mut x =>
+            set_hidden(mut x, ["cache"])
+            x.watch = query
+        }
+        let d = Watch { label: "C:", serial: 1, live: true, foreign: false, touched: 0, need: false }
+        let quiet = update(db, false, mut d) { mut ix => ix.apply([.Set([engine.Row { rec: 20, seq: 1, parent: 10, flags: 0, size: 0, mtime: 0, name: std.bytes.of_str("new.txt") }])]) }
+        let seen = update(db, false, mut d) { mut ix => ix.apply([.Set([engine.Row { rec: 21, seq: 1, parent: 5, flags: 0, size: 0, mtime: 0, name: std.bytes.of_str("new.txt") }])]) }
+        if search(db, ask, stamp, false) is .Some(f) { hits.push(f.rows.len()) }
+        std.sync.Shared.release_mutex(move db)
+        assert hits == [2, 1, 1, 2, 2, 2] && !quiet && seen
+    }
+}
+
+test "what the program did on a drive is handed to that drive, once" {
+    let ev: fn(str) -> engine.Event = { p => engine.Event { kind: engine.REMOVED, path: p.clone() } }
+    let told: Vec<engine.Event> = [ev("F:\\a\\b"), ev("G:\\c"), ev("F:\\"), ev("F:\\d")]
+    let mine = own_events(mut told, "F:")
+    assert mine.len() == 2 && mine[0].path == "a\\b" && mine[1].path == "d"
+    assert own_events(mut told, "F:").len() == 0 && own_events(mut told, "G:").len() == 1
+}
+
+test "a drive without a journal is kept current while it is watched" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win, native.K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try told_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+/// The program's own changes, on a drive nobody watches. The label is this computer's own drive, the paths are in `dir`.
+priv fn told_run(dir: str) needs { Win, native.K32, std.sys.Fs, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    let label = dir[0..2].clone()
+    std.sys.Fs.write("$dir\\new.txt", b"xyz".to_vec())?
+    let b = engine.Builder.new()
+    let _ = b.add(5, 5, 5, engine.F_DIR, 0, 0, std.bytes.of_str(label))
+    let up: u32 = 5
+    let id: u32 = 100
+    for part in dir[3..].clone().split("\\") {
+        let _ = b.add(id, 1, up, engine.F_DIR, 0, 0, std.bytes.of_str(part))
+        up = id
+        id += 1
+    }
+    let _ = b.add(id, 1, up, 0, 1, 1, std.bytes.of_str("old.txt"))
+    let db = std.sync.Shared.new_mutex(Db { vols: [Vol { label: label.clone(), serial: 1, ntfs: true, slow: true, ix: b.finish() }], gen: 1, watch: .None })
+    let told: Vec<engine.Event> = [engine.Event { kind: engine.OLD_NAME, path: "$dir\\old.txt" }, engine.Event { kind: engine.NEW_NAME, path: "$dir\\new.txt" }]
+    let mail = std.sync.Shared.new_mutex(Mail { told })
+    let d = Watch { label, serial: 1, live: false, foreign: false, touched: 0, need: false, blind: true }
+    let stop = std.sync.Atomic.new(0u64)
+    follow(db, mail, Wires { hwnd: 0, find: 0, index: 0, slow: 0 }, false, stop, mut d)
+    let last = db.with_mutex { mut x =>
+        let ix = x.vols[0].ix
+        let out = ""
+        for i in 0..ix.len() { if !ix.is_dead(i) && !ix.is_dir(i) { out.push("${ix.path(i)}|${ix.size[i]};") } }
+        out
+    }
+    let left = mail.with_mutex { mut m => m.told.len() }
+    std.sync.Shared.release_mutex(move db)
+    std.sync.Shared.release_mutex(move mail)
+    assert last == "$dir\\new.txt|3;" && left == 0 && d.touched > 0 && !d.eye.open()
+}
+test "saved and recent searches" {
+    let list: Vec<str> = []
+    toggle_saved(mut list, " a b ")
+    toggle_saved(mut list, "c")
+    toggle_saved(mut list, "  ")
+    assert list == ["a b", "c"]
+    toggle_saved(mut list, "a b")
+    assert list == ["c"]
+    for i in 0..100u64 { toggle_saved(mut list, "n$i") }
+    assert list.len() == MAX_SAVED
+    let recent: Vec<str> = []
+    for i in 0..30u64 { note_recent(mut recent, "q$i") }
+    note_recent(mut recent, "q20")
+    note_recent(mut recent, " ")
+    assert recent.len() == MAX_RECENT && recent[0] == "q20" && recent[1] == "q29" && recent[19] == "q10"
+    assert short("a&b") == "a&&b" && short(std.text.join(Vec.filled(61, "é"), "")) == "${std.text.join(Vec.filled(60, "é"), "")}…"
+}
+
+test "a filter button and its word mean the same" {
+    for i in 0..6u64 { assert FILTERS[i + 2].1 == "ext:${engine.TYPES[i].1}" }
+}
+
+test "filters of one's own" {
+    assert definition("Work:= path:src !tmp ") == .Some(("work", "path:src !tmp")) && definition("work:=") == .Some(("work", ""))
+    // Words that mean something already, names that are none, and no name.
+    for bad in ["size:=1", "Content:=x", "video:=x", "c:=x", "a b:=x", ":=x", "work", "work:x", "a.b:=c", "abcdefghijklmnopqrstu:=x"] { assert definition(bad) is .None }
+    let own: Vec<(str, str)> = []
+    set_own(mut own, "work", "a|b")
+    set_own(mut own, "loop", "loop: work:")
+    set_own(mut own, "work", "c|d")
+    assert own.len() == 2 && own[1] == ("work", "c|d")
+    for c in [("x work: y", "x <c|d>  y"), ("WORK:", "<c|d> "), ("!work:", "!<c|d> "), ("work:foo", "<c|d> foo"), ("network: \"work: work:\" awork:", "network: \"work: work:\" awork:"), ("loop:", "<loop: work:> "), ("work:work:", "<c|d> <c|d> "), ("é work:", "é <c|d> "), ("", "")] { assert expand(c.0, own) == c.1 }
+    assert expand("work:", []) == "work:"
+    let s = Settings { own: own.clone() }
+    assert Settings.parse(s.text()).own == own
+    set_own(mut own, "work", "")
+    assert own.len() == 1
+    for i in 0..100u64 { set_own(mut own, "f$i", "x") }
+    assert own.len() == MAX_OWN
+}
+
+test "a network drive is off until it is switched on" {
+    let s = Settings {}
+    assert foreign(native.NETWORK) && !wanted(native.NETWORK, "Z:", s.skip, s.include)
+    set_drive(mut s, native.NETWORK, "Z:", true)
+    assert wanted(native.NETWORK, "Z:", s.skip, s.include) && !unasked(true, false, .Some(0))
+}
+
+test "a search asks the disk last" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let out: Option<()> = try late_run(tmp.path().clone())
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+priv fn late_run(top: str) needs { std.sys.Fs, std.sys.Clock, native.K32, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$top\\sub")?
+    for f in [("a.txt", "red apple"), ("b.txt", "green apple"), ("c.md", "red brick"), ("sub\\a.txt", "red sky"), ("sub\\B.TXT", "blue")] { std.sys.Fs.write("$top\\${f.0}", std.bytes.of_str(f.1))? }
+    let (rows, _) = native.scan(top, top, false, std.sync.Atomic.new(0u64))
+    let db = std.sync.Shared.new_mutex(Db { vols: [Vol { label: "T:", serial: 1, ntfs: false, ix: rows.finish() }], gen: 1, watch: .None })
+    let stamp = std.sync.Atomic.new(1u64)
+    let hits: Vec<str> = []
+    let own: Vec<(str, str)> = [("mine", "ext:md")]
+    for text in ["content:red", "ext:txt content:red", "ext:txt !content:red", "dupe:", "dupe: content:red", "dupe: content:blue", "mine: content:red", "dc:<2020", "content:nothing", "xy:=y", "sizedupe: content:apple"] {
+        let ask = Ask { text: text.clone(), filter: 0, sort: .Path, desc: false, mine: 1, own: own.clone() }
+        let f = search(db, ask, stamp, true)
+        if f is .Some(f) { hits.push(if f.error.len() > 0 { "error" } else { "${f.rows.len()}" }) } else { hits.push("none") }
+    }
+    // Only searches that the index can answer are run again when files change.
+    let watched = db.with_mutex { mut d => d.watch is .Some(_) }
+    let ask = Ask { text: "a.txt", filter: 0, sort: .Name, desc: false, mine: 1 }
+    let _ = search(db, ask, stamp, true)
+    let again = db.with_mutex { mut d => d.watch is .Some(_) }
+    let late = Ask { text: "content:red", filter: 0, sort: .Name, desc: false, mine: 2 }
+    let old = search(db, late, stamp, true) is .None
+    std.sync.Shared.release_mutex(move db)
+    assert std.text.join(hits, " ") == "3 2 2 4 2 0 1 0 0 error 0"
+    assert !watched && again && old
+}
+
+test "a saved list has one line for each result" {
+    assert list_line("C:\\a, b.txt", false, 12, "2026-01-02 03:04", true) == "\"C:\\a, b.txt\",12,2026-01-02 03:04\r\n"
+    assert list_line("C:\\a\"b", true, 7, "", true) == "\"C:\\a\"\"b\",,\r\n" && list_line("C:\\a", false, 7, "x", false) == "C:\\a\r\n"
+    assert efu_attrs(engine.F_DIR | engine.F_HIDDEN) == 0x12
+}
+
+test "folders, file lists and the view are kept" {
+    let s = Settings { highlight: false, show_created: true, show_accessed: true }
+    assert add_folder(mut s, "D:/Work\\") && add_folder(mut s, "\\\\server\\share") && add_list(mut s, "C:\\l\\a,b.EFU")
+    // Twice, a whole drive, a server without a share, and something else than a list.
+    for no in ["d:\\work", "D:\\", "D:", "", "work", "\\\\server\\"] { assert !add_folder(mut s, no) }
+    assert !add_list(mut s, "c:\\L\\a,b.efu") && !add_list(mut s, "C:\\l\\a.txt")
+    let t = Settings.parse(s.text())
+    assert t.folders == ["D:\\Work", "\\\\server\\share"] && t.lists == ["C:\\l\\a,b.EFU"]
+    assert !t.highlight && t.show_created && t.show_accessed
+    let none = Settings.parse("")
+    assert none.highlight && !none.show_created && !none.show_accessed
+    for i in 0..100u64 { let _ = add_folder(mut s, "D:\\f$i") }
+    assert s.folders.len() == MAX_FOLDERS
+}
+
+test "a folder on an indexed drive or in another folder needs no index" {
+    let all: Vec<native.Volume> = [native.Volume { label: "C:", serial: 1, fs: "NTFS", ntfs: true, live: true, net: false }]
+    let asked: Vec<str> = ["c:\\Work", "D:\\a", "D:\\a\\b", "D:\\ab", "\\\\s\\t"]
+    assert uncovered(asked, all, [], []) == ["D:\\a", "D:\\ab", "\\\\s\\t"]
+    assert uncovered(asked, all, ["C:"], []) == ["c:\\Work", "D:\\a", "D:\\ab", "\\\\s\\t"]
+}
+
+test "taking a folder out stops its scan and no other" {
+    let stop = std.sync.Atomic.new(0u64)
+    let m = Mail { folders: ["D:\\a", "D:\\b"] }
+    m.busy[1] = "D:\\a"
+    set_extras(mut m, ["D:\\a"], ["C:\\x.efu"], stop)
+    assert stop.load(.Relaxed) == 0 && m.lists.len() == 1
+    set_extras(mut m, [], [], stop)
+    assert stop.load(.Relaxed) == 1 && m.folders.len() == 0
+}
+
+test "names come in pieces, bold where they were found" {
+    let terms: Vec<(Vec<u8>, bool)> = [(b"port".to_vec(), false)]
+    assert pieces("My Report.txt", terms) == [("My Re", false), ("port", true), (".txt", false)]
+    assert pieces("port", terms) == [("port", true)] && pieces("other", terms) == [] && pieces("", terms) == []
+}
+
+priv fn names_found(db: std.sync.Shared<std.sync.Mutex<Db>>, text: str) -> str needs { native.K32, std.sys.Clock, std.tasks.Tasks } {
+    let stamp = std.sync.Atomic.new(1u64)
+    let .Some(f) = search(db, Ask { text: text.clone(), filter: 0, sort: .Name, desc: false, mine: 1 }, stamp, true) else { return "none" }
+    let out: Vec<str> = []
+    db.with_mutex { mut d => for r in f.rows { let (v, i) = locate(f.bases, r); out.push(std.text.from_utf8_lossy(d.vols[v].ix.name(i))) } }
+    std.text.join(out, " ")
+}
+
+priv fn lists_run(dir: str) -> Vec<str> needs { Win, native.K32, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let got: Vec<str> = []
+    let path = "$dir\\work.efu"
+    let first = "${engine.EFU_HEADER}${engine.efu_line("Z:\\Archive\\alpha.pdf", false, 123, 1_766_750_400, 0x20)}${engine.efu_line("C:\\alpha.txt", false, 1, 0, 0)}"
+    let _a = try std.sys.Fs.write(path, std.bytes.of_str(first))
+    let db = std.sync.Shared.new_mutex(Db { vols: [Vol { label: "C:", serial: 7, ntfs: true, ix: engine.Index.new() }], gen: 1, watch: .None })
+    let mail = std.sync.Shared.new_mutex(Mail {})
+    let w = Wires { hwnd: 0, find: 0, index: 0, slow: 0 }
+    let lists: Vec<List> = []
+    sync_lists(db, mail, w, [path.clone(), "$dir\\none.efu"], mut lists)
+    got.push(names_found(db, "alpha"))
+    got.push(names_found(db, "filelistfilename:WORK.efu ext:pdf"))
+    got.push(names_found(db, "filelistfilename:other alpha"))
+    // The drive with the same letter goes and comes without the list.
+    db.with_mutex { mut d => drop_vols(mut d, ["C:"], true) }
+    publish(db, w, "C:", 7, true, true, engine.Index.new())
+    got.push(names_found(db, "alpha.txt"))
+    // Damage keeps what was there, and is not read again and again.
+    let _b = try std.sys.Fs.write(path, b"no list")
+    for i in 0..lists.len() { lists[i].looked = 0 }
+    sync_lists(db, mail, w, [path.clone()], mut lists)
+    got.push("${names_found(db, "alpha.pdf")} ${mail.with_mutex { mut m => m.notes[1].contains("could not be read") }} ${lists.len()}")
+    let _c = try std.sys.Fs.write(path, std.bytes.of_str("Filename\nZ:\\beta.txt\n"))
+    lists[0].looked = 0
+    sync_lists(db, mail, w, [path.clone()], mut lists)
+    got.push("${names_found(db, "alpha")}${names_found(db, "beta")}")
+    sync_lists(db, mail, w, [], mut lists)
+    got.push("${names_found(db, "beta")}${lists.len()} ${db.with_mutex { mut d => d.vols.len() }}")
+    std.sync.Shared.release_mutex(move db)
+    std.sync.Shared.release_mutex(move mail)
+    got
+}
+
+test "file lists are read, read again after a change, and dropped" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win, native.K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let got = lists_run(tmp.path().clone())
+        tmp.close()?
+        assert got == ["alpha.pdf alpha.txt", "alpha.pdf", "", "alpha.txt", "alpha.pdf true 1", "beta.txt", "0 1"]
+    }
+}
+
+priv fn folder_run(dir: str) -> Vec<str> needs { Win, native.K32, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let got: Vec<str> = []
+    let top = "$dir\\top"
+    let _a = try std.sys.Fs.create_dir(top)
+    let _b = try std.sys.Fs.write("$top\\one.txt", b"1")
+    let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None })
+    let mail = std.sync.Shared.new_mutex(Mail {})
+    let w = Wires { hwnd: 0, find: 0, index: 0, slow: 0 }
+    let stop = std.sync.Atomic.new(0u64)
+    let drives: Vec<Watch> = []
+    sync_folders(db, mail, w, dir, [top.clone()], [top.clone()], [], mut drives)
+    got.push("${drives.len()} ${drives[0].need} ${names_found(db, "ext:txt")}")
+    let made = make(db, w, dir, stop, true, mut drives[0])
+    got.push("${made is .Done} ${names_found(db, "ext:txt")} ${names_found(db, "\"$top\\one\"")}")
+    let _c = try std.sys.Fs.write("$top\\two.txt", b"2")
+    for _ in 0..100u64 {
+        follow(db, mail, w, false, stop, mut drives[0])
+        if names_found(db, "two.txt") == "two.txt" { break }
+        native.K32.sleep(20)
+    }
+    got.push(names_found(db, "ext:txt"))
+    // A scan that was stopped, and a folder that is gone, change nothing.
+    let halted = std.sync.Atomic.new(1u64)
+    let _d = make(db, w, dir, halted, true, mut drives[0])
+    got.push("${drives[0].need} ${names_found(db, "ext:txt")}")
+    // Ending saves it, and the next start has it at once.
+    sync_folders(db, mail, w, dir, [], [top.clone()], [top.clone()], mut drives)
+    got.push("${drives.len()}${names_found(db, "ext:txt")}")
+    let _e = try std.sys.Fs.remove("$top\\one.txt")
+    let _f = try std.sys.Fs.remove("$top\\two.txt")
+    let _g = try std.sys.Fs.remove(top)
+    sync_folders(db, mail, w, dir, [top.clone()], [top.clone()], [], mut drives)
+    got.push(names_found(db, "ext:txt"))
+    let away = make(db, w, dir, stop, true, mut drives[0])
+    got.push("${away is .Away} ${drives[0].missed} ${drives[0].need} ${names_found(db, "ext:txt")}")
+    // Once it is back it is found again, but not before its time.
+    let t = std.perf.now_ns()
+    look_for(mut drives, t)
+    look_for(mut drives, t + 60_000_000_000)
+    got.push("${drives[0].lost} ${drives[0].need} ${drives[0].tries}")
+    let _h = try std.sys.Fs.create_dir(top)
+    let _i = try std.sys.Fs.write("$top\\three.txt", b"3")
+    look_for(mut drives, t + 100_000_000_000)
+    got.push("${drives[0].need} ${drives[0].tries}")
+    look_for(mut drives, t + 200_000_000_000)
+    let again = make(db, w, dir, stop, true, mut drives[0])
+    got.push("${again is .Done} ${drives[0].lost} ${drives[0].missed} ${drives[0].tries} ${names_found(db, "ext:txt")}")
+    look_for(mut drives, t + 9_000_000_000_000)
+    got.push("${drives[0].need}")
+    // Taking it out of the settings takes the file with its names too.
+    let file = file_of(dir, top, folder_serial(top))
+    let was = std.sys.Fs.exists(file) ?? false
+    sync_folders(db, mail, w, dir, [], [], [top.clone()], mut drives)
+    got.push("$was ${std.sys.Fs.exists(file) ?? true}")
+    std.sync.Shared.release_mutex(move db)
+    std.sync.Shared.release_mutex(move mail)
+    got
+}
+
+test "a folder is indexed, watched, saved and forgotten" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Win, native.K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let got = folder_run(tmp.path().clone())
+        tmp.close()?
+        assert got == ["1 true ", "true one.txt one.txt", "one.txt two.txt", "true one.txt two.txt", "0", "one.txt two.txt", "true true false one.txt two.txt", "true false 1", "false 1", "true false false 2 three.txt", "false", "true false"]
+    }
+}
+
+test "a path on a server is opened only below a folder that was added" {
+    let s = Settings {}
+    assert add_folder(mut s, "\\\\Srv\\pub\\docs") && add_list(mut s, "\\\\nas\\l\\a.efu") && add_folder(mut s, "D:\\x")
+    for no in ["\\\\.\\C:", "\\\\?\\C:\\x", "\\\\.\\PhysicalDrive0", "\\\\", "\\\\\\a"] { assert !add_folder(mut s, no) }
+    let ok = shares(s)
+    assert ok == ["\\\\Srv\\pub\\docs", "\\\\nas\\l"]
+    for good in ["\\\\srv\\PUB\\docs\\a.txt", "\\\\Srv\\pub\\docs", "\\\\nas\\l\\b\\c d.txt", "C:\\a"] { assert openable(good, ok) == .Some(good.clone()) }
+    assert renamed_path("\\\\srv\\pub\\a.txt", "b") == .Some("\\\\srv\\pub\\b") && renamed_path("\\\\srv\\pub", "b") is .None
+    for bad in ["\\\\srv\\pub\\docs2\\a", "\\\\srv\\pub\\docs2x", "\\\\srv\\pub", "\\\\evil\\x\\a.exe", "\\\\srv\\pub\\docs\\..\\a", "\\\\srv\\pub\\docs\\a.exe.", "\\\\srv\\pub\\docs\\", "\\\\srv\\pub\\docs\\a:b", "\\\\?\\C:\\a", "D:\\x\\..\\y"] {
+        assert openable(bad, ok) is .None
+    }
+}
+
+test "no server is asked because a file list names it" {
+    assert elsewhere("\\\\evil\\x\\a", "C:\\l.efu") && elsewhere("\\\\nas\\other\\a", "\\\\nas\\l\\a.efu")
+    assert !elsewhere("\\\\NAS\\l\\a", "\\\\nas\\l\\a.efu") && !elsewhere("C:\\a", "D:\\l.efu") && !elsewhere("\\\\srv\\x\\a", "")
+}
+
+test "looking for what went away gets rarer, and a long watch counts anew" {
+    assert pause(0) == 30 && pause(1) == 60 && pause(6) == 1920 && pause(1000) == 1920
+    provide { native.K32 } {
+        let hour: u64 = 3_600_000_000_000
+        let d = Watch { label: "\\\\srv\\s", serial: 1, live: false, foreign: false, touched: 0, need: false, folder: true, tries: 5, since: hour }
+        lose(mut d, hour + 1)
+        assert d.lost && d.tries == 5 && d.next == hour + 1 + 960_000_000_000
+        d.lost = false
+        lose(mut d, hour * 3)
+        assert d.lost && d.tries == 0 && d.next == hour * 3 + 30_000_000_000
+        let own = Watch { label: "C:", serial: 1, live: false, foreign: false, touched: 0, need: false }
+        lose(mut own, hour)
+        assert !own.lost
+        d.eye.close()
+        own.eye.close()
+    }
+    assert waiting_note(["E:"], [], [], ["\\\\srv\\s"]).starts_with("\\\\srv\\s can't be reached")
+}
+
+priv fn dates_run(dir: str) -> Vec<str> needs { native.K32, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let got: Vec<str> = []
+    // Made in this order, a second and more apart, which the names don't show.
+    for n in ["b.txt", "c.txt", "a.txt"] {
+        let _w = try std.sys.Fs.write("$dir\\$n", b"x")
+        native.K32.sleep(1100)
+    }
+    // Read in another order than they were made.
+    for (n, at) in [("c.txt", 1_700_000_000i64), ("a.txt", 1_600_000_000i64)] { let _t = try std.sys.Fs.set_times("$dir\\$n", .At { value: std.time.Timestamp { ns: at * 1_000_000_000 } }, .Omit) }
+    let (rows, _) = native.scan("$dir\\", dir, false, std.sync.Atomic.new(0u64))
+    let db = std.sync.Shared.new_mutex(Db { vols: [Vol { label: dir.clone(), serial: 1, ntfs: false, ix: rows.finish() }], gen: 1, watch: .None })
+    let stamp = std.sync.Atomic.new(1u64)
+    for (text, by, desc) in [("ext:txt", ByDisk.Created, false), ("ext:txt", ByDisk.Created, true), ("ext:txt !b", ByDisk.Accessed, false), ("ext:txt count:1", ByDisk.Created, true)] {
+        let f = search(db, Ask { text: text.clone(), filter: 0, sort: .Name, desc, mine: 1, by }, stamp, false) ?? Found { gen: 0, mine: 0, bases: [], rows: [], ns: 0, error: "gave up", again: false }
+        let names: Vec<str> = []
+        db.with_mutex { mut d => for r in f.rows { names.push(std.text.from_utf8_lossy(d.vols[0].ix.name(r.to_u64()))) } }
+        got.push("${f.error}${std.text.join(names, " ")}")
+    }
+    // Every change would ask the disk again.
+    got.push("${db.with_mutex { mut d => d.watch is .None }}")
+    std.sync.Shared.release_mutex(move db)
+    got
+}
+
+test "results are sorted by dates that only the disk has" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let got = dates_run(tmp.path().clone())
+        tmp.close()?
+        assert got == ["b.txt c.txt a.txt", "a.txt c.txt b.txt", "a.txt c.txt", "a.txt", "true"]
+    }
 }

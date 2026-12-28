@@ -35,6 +35,7 @@ if (-not $Quick) {
         @{ Name = 'release build'; Run = { & "$PSScriptRoot\build.ps1" } }
         @{ Name = 'smoke'; Run = { & "$PSScriptRoot\smoke.ps1" } }
         @{ Name = 'window'; Run = { & "$PSScriptRoot\ui.ps1" } }
+        @{ Name = 'actions'; Run = { & "$PSScriptRoot\actions.ps1" } }
         @{ Name = 'performance'; Run = { & "$PSScriptRoot\benchmark.ps1" -Rows 100000, 1000000 } }
         @{ Name = 'checksums'; Run = {
                 Get-ChildItem $Bin -Filter *.exe | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } |

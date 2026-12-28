@@ -1,19 +1,20 @@
 /// SwiftFind's window: a thin Win32 front end over `engine` and `native`.
 Package {
     name: "app"
-    version: "0.1.3"
+    version: "0.2.0"
     entry: "app.main"
     deps: [Dep { name: "engine" }, Dep { name: "native", allow_ffi: true }]
     windows: Windows {
         icon: "app.ico"
         product: "SwiftFind"
         description: "SwiftFind"
+        copyright: "Copyright (c) 2026 PavluntiyJ. MIT License."
     }
     ffi: Ffi {
         symbols: ["*", "@indirect"]
         windows: Link {
             // The C runtime's compiler part goes into the program, so no DLL has to sit beside it.
-            libs: ["libvcruntime", "kernel32", "user32", "gdi32", "comctl32", "dwmapi", "uxtheme", "shell32", "ole32", "advapi32"]
+            libs: ["libvcruntime", "kernel32", "user32", "gdi32", "comctl32", "comdlg32", "dwmapi", "uxtheme", "shell32", "ole32", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

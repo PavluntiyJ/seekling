@@ -24,6 +24,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item "$Bin\SwiftFind.exe", "$Bin\sf.exe", "$Root\README.md", "$Root\CHANGELOG.md", "$Root\docs\QUERY.md", "$PSScriptRoot\install.ps1", "$PSScriptRoot\uninstall.ps1" $stage
 Copy-Item "$Tools\$($Pins[0].Dir)\THIRD-PARTY-NOTICES.md" "$stage\THIRD-PARTY-NOTICES.md"
 Copy-Item "$Tools\$($Pins[0].Dir)\LICENSE" "$stage\BLOOD-LICENSE.txt"
+Copy-Item "$Tools\$($Pins[0].Dir)\UNICODE-LICENSE.txt" "$stage\UNICODE-LICENSE.txt"
+Copy-Item "$Root\LICENSE" "$stage\LICENSE.txt"
 $zip = "$stage.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive "$stage\*" $zip

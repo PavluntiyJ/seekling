@@ -27,11 +27,17 @@ if (-not (Test-Path -LiteralPath $exe)) { throw "SwiftFind is not in $From" }
 $running = Get-Process SwiftFind -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
 if ($running) { throw 'SwiftFind is running. Quit it first.' }
 # Only what the installer and the app put there, so nothing else in these folders is touched.
-foreach ($f in 'SwiftFind.exe', 'sf.exe', 'vcruntime140.dll', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1') {
+foreach ($f in 'SwiftFind.exe', 'sf.exe', 'vcruntime140.dll', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt', 'LICENSE.txt', 'uninstall.ps1') {
     Remove-Item -LiteralPath ([IO.Path]::Combine($From, $f)) -Force -ErrorAction SilentlyContinue
 }
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SwiftFind.lnk"
 if ((Test-Path -LiteralPath $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $exe) { Remove-Item -LiteralPath $link }
+# Starting with Windows, if it was this copy that did.
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$values = Get-Item -LiteralPath $run -ErrorAction SilentlyContinue
+foreach ($name in @(if ($values) { $values.GetValueNames() })) {
+    if ($name -like 'SwiftFind*' -and "$($values.GetValue($name))".StartsWith("`"$exe`" ", [StringComparison]::OrdinalIgnoreCase)) { Remove-ItemProperty -LiteralPath $run -Name $name }
+}
 if (-not $KeepData -and (Test-Path -LiteralPath $Data)) {
     Get-ChildItem -LiteralPath $Data -File -Force |
         Where-Object { $_.Name -like '*.sfidx' -or $_.Name -eq 'settings.ini' -or $_.Name -like '.*.sfidx.blood-tmp-*' -or $_.Name -like '.settings.ini.blood-tmp-*' } |

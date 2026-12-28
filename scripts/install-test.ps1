@@ -7,7 +7,7 @@ Start menu are never used.
 #>
 $ErrorActionPreference = 'Stop'
 $tmp = [IO.Path]::Combine([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), "swiftfind-install-$PID")
-$names = 'SwiftFind.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'uninstall.ps1'
+$names = 'SwiftFind.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt', 'LICENSE.txt', 'uninstall.ps1'
 # Brackets, spaces and letters outside ASCII, which a script without a BOM can't spell out for 5.1.
 $odd = "odd [1] $([char]0xE9)$([char]0x416)"
 $release = "$tmp\release [x64]"

@@ -1,7 +1,60 @@
 # Performance
 
-Measured on 2026-12-26 with SwiftFind 0.1.1 on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
+Unless a section says otherwise, measured on 2026-12-26 with SwiftFind 0.1.1 on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
 build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and `scripts\smoke.ps1`.
+
+## Version 0.2.0
+
+Measured on 2026-12-28 on the same machine, version 0.2.0 shortly before its release, built with Blood 0.0.25, one run of `scripts\headless.ps1 ci.ps1 -Processors 0 -FullSpeed`.
+It was a different day and other programs were open, so small differences from the tables below mean nothing.
+
+| Made-up index | Build | Save | Load | Search median | Search p95 | Sort by size | Sort by path | Private memory |
+|---|---|---|---|---|---|---|---|---|
+| 100k | 27 | 1.8 | 3.4 | 0.18 | 0.77 | 1.1 | 1.3 | 25 MB |
+| 1M | 383 | 17 | 23 | 1.3 | 5.4 | 12 | 13 | 98 MB |
+
+Times in ms. The slowest query is still `path:`, 5.6 ms.
+
+The real window with one NTFS drive, 1.7 million files: first index 5.9 s, later starts show the window after 47 ms and results after 60 ms, scrolling a page 7 ms.
+A new file is seen after 0.1 s, a renamed or deleted one after 0.4 s. At rest it used no processor time; with a query that matches most files on screen, 3.4% of one core.
+Memory: 136 MB working set, 150 MB private.
+
+On a watched drive without a journal (a small temporary folder with a drive letter) changes showed up after 0.2 to 0.3 s. After 80 and 120 rounds of new files, searches
+and renaming the program had 796 and 788 handles and 32 MB of private memory; with a folder, a file list, bold names and the date columns it stayed at 456 handles and 23.5 MB.
+
+Terms that ask the disk, with `sf search` on the same drive (1.7 million files), the same day but at idle priority on 8 of 16 logical processors, one run each, partly cached by Windows:
+
+| Search | Files asked | Results | Time |
+|---|---|---|---|
+| `ext:md content:swiftfind` | 24,180 | 50 | 15.5 s |
+| `dc:today` | 1.7 million | 95,103 | 18.2 s |
+| `sizedupe:` | none | 1,297,967 | 45 ms |
+
+PDFs on that drive (123 files), peak memory with the loaded index 313 MB: `ext:pdf content:" the "` found 61 in 0.23 s. All text of 15 could not be read for certain.
+
+## Next to Everything
+
+`scripts\compare.ps1` on 2026-12-28, same machine, Everything 1.4.1.1032 with its service, drive C: only, second of two runs. Each search 15 times with another one in between; medians in ms.
+Everything answers over its IPC with the first 50 results, SwiftFind's time is the one in its status bar, and Everything came first, so some of the drive may have been cached for SwiftFind.
+Everything also has the files that only administrators may see, 13% more in all, and more under `C:\Windows`.
+
+| Search | SwiftFind | Results | Everything | Results |
+|---|---|---|---|---|
+| `e` | 4.2 | 1,207,212 | 5.5 | 1,365,277 |
+| `re` | 2.1 | 225,785 | 9.6 | 271,184 |
+| `report` | 1.2 | 1,880 | 11.0 | 2,537 |
+| `zzzzqq` | 0.7 | 0 | 9.5 | 0 |
+| `ext:exe` | 2.5 | 8,873 | 1.6 | 11,589 |
+| `*.zip` | 1.2 | 339 | 2.0 | 340 |
+| `regex:^main.*\.md$` | 2.1 | 6 | 32 | 6 |
+| `size:>1gb` | 1.1 | 39 | 1.5 | 40 |
+| `path:windows` | 8.7 | 413,364 | 44 | 638,886 |
+
+| | SwiftFind | Everything |
+|---|---|---|
+| First index, two runs | 4.4 s, 3.0 s | 12.2 s, 8.6 s |
+| Ready with a saved index | 0.13 s | 0.30 s |
+| Private memory, working set | 158 MB, 145 MB | 171 MB, 182 MB |
 
 ## Goals
 
@@ -17,7 +70,7 @@ build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and
 | First index under 10 s per 1M | two drives, 4.0 million files, 9.1 to 11.8 s in all, disk cache warm; the audit of 0.1.0 saw 6.4 to 18.2 s | yes, warm cache |
 
 NTFS changes can take longer to appear while a drive is being indexed for the first time. Changes on drives without a
-journal appear only after F5. An earlier version reached 6 s for one change because a scan of such
+journal appeared only after F5 then. An earlier version reached 6 s for one change because a scan of such
 a drive held up the journal; those scans now have their own thread.
 
 ## Synthetic indexes

@@ -1,5 +1,8 @@
 # Security
 
+Found a hole? Report it privately, through "Report a vulnerability" on the project's Security page once it has one, and not in a public issue. Please leave out real
+file names and index files.
+
 ## What it can reach
 
 SwiftFind runs with your rights and nothing more. There is no service, no elevated helper and no IPC, so
@@ -7,14 +10,23 @@ there is no path from another account into it. A planned elevated MFT helper was
 
 It opens drives only to list folders, read names, sizes and dates, and read the change journal through
 `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`. That journal call gives record numbers without names. Each one is
-then opened with your own rights, so files you may not see are never added. File contents are never read.
+then opened with your own rights, so files you may not see are never added. File contents are read only for a search
+with `content:`, only of the files the rest of the search finds, and nothing of them is kept. Documents are unpacked by the program itself, with limits on every size and a check of every
+offset; no filter or other code of another program is loaded for it, for PDFs neither. Files that are only in a cloud are not read.
 
-It makes no network connection. `WS2_32.dll` is in the import table because Blood's runtime links it.
+It makes no network connection of its own. A network drive that you switched on is read through Windows, as Explorer does; until then nothing on it is touched. The same goes for
+folders and file lists on a server that you added: they are opened when the program starts, and Windows then signs in to that server as you. `WS2_32.dll` is in the import table because Blood's runtime links it.
+
+## What it changes
+
+Files change only when you ask for it. Renaming never replaces a file, and refuses names that Windows would read as something else. Deleting goes through
+Explorer's own code, with its questions, and uses only what is selected: never the first result by default, and never a drive. Paths that
+fail the check described under "Untrusted input" are left alone. If "Start with Windows" is ticked, it writes one value under your own `Run` key and removes it when unticked. The uninstaller removes it too.
 
 ## Your index is private data
 
 An index lists every file name you can see. It is stored in `%LOCALAPPDATA%\SwiftFind`, which Windows
-keeps private to your account and administrators. It is not encrypted. A portable copy keeps it beside the program, so
+keeps private to your account and administrators. It is not encrypted. `settings.ini` beside it has the searches you saved; recent searches are never written. A portable copy keeps it beside the program, so
 anyone who can read that folder can read your file names.
 
 ## Untrusted input
@@ -22,10 +34,17 @@ anyone who can read that folder can read your file names.
 - Index files: magic, exact length and a checksum, then every offset, name, flag and record number, the name order, and that every
   file hangs from the root through folders only. Anything wrong means a rebuild. The checksum finds damage; it does not prove who
   wrote the file, so a program running as you can still plant a well-formed index with false names.
-- Opening a result, showing it in its folder and "More options" hand Windows a full path on a drive letter and nothing else, whatever
+- Opening a result, showing it in its folder and "More options" hand Windows a full path on a drive letter, or in a folder on a server that you added, and nothing else, whatever
   the index says: no empty part, none that ends in a dot or a space, no `/`, second colon or control character. Windows drops dots and spaces at the end of a name,
   so `x.exe.` would open `x.exe`; the program says that it did not open such a file.
 - Journal and MFT records: every length and offset is checked, and bad ones are skipped. Random bytes are part of the tests.
+- Reports of changes on a watched drive: every length and step is checked, the paths are looked up on the disk before anything is believed, and
+  random bytes are part of the tests.
+- PDF files: one budget of 256 MB of work covers everything a file asks for, whatever it nests or repeats, and there are limits on objects, text, and drawings within
+  drawings. What was cut short is never taken for a file without the text.
+- `.efu` lists: at most 512 MB, 64 columns and 256 roots; sizes, dates and attributes that are no numbers count as unknown. A damaged list leaves the old one in place. The paths in it
+  are only names until you open one, and then the same check as for an index applies. A list can name files on any server, and Windows would sign in there as you. So the program never opens,
+  reads or asks for the dates of a file on a server unless it is in a folder that you added, or in the one the list itself is in.
 - Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed. The folder scan
   stops at the same depth, does not enter junctions or links, and on drives without NTFS lists a folder once if the driver gives it an id.
 - Queries: limits on length and nesting, and a regular expression engine with a run-time budget.

@@ -1,0 +1,25 @@
+namespace engine
+
+test "highlight spans find ASCII, Unicode, case-sensitive and merged overlaps" {
+    let ascii = highlight_spans(std.bytes.of_str("Report_Final.pdf"), [(std.bytes.of_str("rep"), false), (std.bytes.of_str("port"), false), (std.bytes.of_str("pdf"), false)])
+    assert ascii == [(0u64, 6u64), (13u64, 16u64)]
+
+    let cs = highlight_spans(std.bytes.of_str("abABab"), [(std.bytes.of_str("AB"), true)])
+    assert cs == [(2u64, 4u64)]
+
+    let cyr = std.bytes.of_str("Отчёт_Привет.docx")
+    let low = fold_text(std.bytes.of_str("привет"))
+    let spans = highlight_spans(cyr, [(low, false)])
+    assert spans.len() == 1 && cyr[spans[0].0..spans[0].1].eq(std.bytes.of_str("Привет"))
+
+    assert highlight_spans([], [(std.bytes.of_str("a"), false)]).len() == 0
+    assert highlight_spans(std.bytes.of_str("abc"), []).len() == 0
+}
+
+test "highlight terms skip negated branches" {
+    let q = parse("foo !bar <baz | qux>", Now { unix: 0, offset: 0 })?
+    let terms = highlight_terms(q)
+    let names: Vec<str> = []
+    for t in terms { names.push(std.text.from_utf8_lossy(t.0)) }
+    assert names.contains("foo") && names.contains("baz") && names.contains("qux") && !names.contains("bar")
+}

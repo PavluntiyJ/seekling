@@ -1,0 +1,126 @@
+/// Looks for text in the bytes of a file, without regard to case, as UTF-8, as UTF-16 and in code pages.
+namespace engine
+
+/// One way to write the text: for each character its bytes in lower and in upper case.
+priv struct Way { chars: Vec<(Vec<u8>, Vec<u8>)>, first: [bool; 256] }
+
+pub struct Needle { ways: Vec<Way>, pub longest: u64 }
+
+/// Each character of a text in lower and in upper case.
+pub fn both_cases(text: [u8]) -> Vec<(str, str)> {
+    let s = std.text.from_utf8_lossy(text)
+    let out: Vec<(str, str)> = []
+    let from: u64 = 0
+    for i in 1..s.len() + 1 {
+        if i < s.len() && s.byte(i) & 0xC0 == 0x80 { continue }
+        let c = s[from..i].clone()
+        from = i
+        out.push((c.lower(), c.upper()))
+    }
+    out
+}
+
+/// Which encoding to look for in raw text files (`content:` tries UTF-8, UTF-16LE and code pages).
+@derive(Copy, Eq, Show)
+pub enum Encoding { Auto, Utf8, Utf16Le, Utf16Be, Ansi }
+
+pub fn Needle.new(text: [u8]) -> Needle { Needle.for_encoding(text, .Auto) }
+
+pub fn Needle.for_encoding(text: [u8], enc: Encoding) -> Needle {
+    let narrow: Vec<(Vec<u8>, Vec<u8>)> = []
+    let wide_le: Vec<(Vec<u8>, Vec<u8>)> = []
+    let wide_be: Vec<(Vec<u8>, Vec<u8>)> = []
+    for c in both_cases(text) {
+        if enc == .Auto || enc == .Utf8 {
+            narrow.push((std.bytes.of_str(c.0), std.bytes.of_str(c.1)))
+        }
+        if enc == .Auto || enc == .Utf16Le {
+            wide_le.push((units_le(c.0), units_le(c.1)))
+        }
+        if enc == .Utf16Be {
+            wide_be.push((units_be(c.0), units_be(c.1)))
+        }
+    }
+    let n = Needle { ways: [], longest: 0 }
+    if narrow.len() > 0 { Needle.also(mut n, move narrow) }
+    if wide_le.len() > 0 { Needle.also(mut n, move wide_le) }
+    if wide_be.len() > 0 { Needle.also(mut n, move wide_be) }
+    n
+}
+
+/// Looks for the text written in this way too. No character may be empty.
+pub fn Needle.also(mut n: Needle, move chars: Vec<(Vec<u8>, Vec<u8>)>) {
+    let w = Way { chars, first: [false; 256] }
+    let len: u64 = 0
+    for c in w.chars { len += std.num.max(c.0.len(), c.1.len()) }
+    if len == 0 { return }
+    n.longest = std.num.max(n.longest, len)
+    w.first[w.chars[0].0[0].to_u64()] = true
+    w.first[w.chars[0].1[0].to_u64()] = true
+    n.ways.push(move w)
+}
+priv fn units_le(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for u in std.utf16.utf8_to_utf16(s) { out.push_u16_le(u) }
+    out
+}
+priv fn units_be(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for u in std.utf16.utf8_to_utf16(s) {
+        out.push((u >> 8).to_u8())
+        out.push((u & 0xFF).to_u8())
+    }
+    out
+}
+
+priv fn there(hay: [u8], at: u64, part: Vec<u8>) -> bool {
+    let n = part.len()
+    if n > hay.len() - at { return false }
+    for k in 0..n { if hay[at + k] != part[k] { return false } }
+    true
+}
+
+pub fn Needle.found(n: Needle, hay: [u8]) -> bool {
+    for w in n.ways {
+        for i in 0..hay.len() {
+            if !w.first[hay[i].to_u64()] { continue }
+            let at = i
+            let all = for c in w.chars {
+                if there(hay, at, c.0) { at += c.0.len() } else if there(hay, at, c.1) { at += c.1.len() } else { break false }
+            } else { true }
+            if all { return true }
+        }
+    }
+    false
+}
+
+/// What two files must share to count as duplicates: name, size, modified date, name without extension, or attributes.
+pub fn Index.twin_key(ix: Index, i: u64, how: u32) -> u64 {
+    let h: u64 = 0
+    if how & SAME_SIZE != 0 { h = std.hash.mix64(h ^ ix.size[i]) }
+    if how & SAME_MODIFIED != 0 { h = std.hash.mix64(h ^ ix.mtime[i].to_u64()) }
+    if how & SAME_ATTRIB != 0 { h = std.hash.mix64(h ^ (ix.flags[i] & (F_DIR | F_HIDDEN | F_SYSTEM | F_REPARSE)).to_u64()) }
+    if how & SAME_NAME != 0 { return std.hash.wyhash(fold_text(ix.name(i)), h) }
+    if how & SAME_NAME_PART != 0 {
+        let nm = ix.name(i)
+        let dot = nm.len()
+        while dot > 1 && nm[dot - 1] != '.' { dot -= 1 }
+        let stem = if dot > 1 && nm[dot - 1] == '.' { nm[0..dot - 1] } else { nm }
+        return std.hash.wyhash(fold_text(stem), h)
+    }
+    if how == SAME_SIZE { ix.size[i] } else { h }
+}
+
+/// Which of the keys occur more than once.
+pub fn twins(keys: Vec<u64>) -> Vec<bool> {
+    let ks = Vec.with_capacity<Ranked>(keys.len())
+    for i in 0..keys.len() { ks.push(Ranked { key: keys[i], row: i.to_u32() }) }
+    let order = sorted(move ks)
+    let out: Vec<bool> = Vec.filled(keys.len(), false)
+    for i in 1..order.len() {
+        let a = order[i - 1].to_u64()
+        let b = order[i].to_u64()
+        if keys[a] == keys[b] { out[a] = true; out[b] = true }
+    }
+    out
+}
