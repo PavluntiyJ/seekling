@@ -4,12 +4,13 @@ Downloads the pinned Blood and LLVM into .toolchain. Nothing is installed.
 .PARAMETER Hooks
 Also makes this repository run scripts\ci.ps1 -Quick before each commit.
 #>
-param([switch]$Hooks)
+param([switch]$Hooks, [ValidateSet('all', 'blood', 'llvm')][string]$Only = 'all')
 . "$PSScriptRoot\common.ps1"
 
 $dl = Join-Path $Tools 'dl'
 New-Item -ItemType Directory -Force $dl | Out-Null
-foreach ($p in $Pins) {
+$selected = if ($Only -eq 'all') { $Pins } else { @($Pins | Where-Object Name -eq $Only) }
+foreach ($p in $selected) {
     $dir = Join-Path $Tools $p.Dir
     if (Test-Path (Join-Path $dir $p.Probe)) { "$($p.Name) $($p.Version) is ready"; continue }
     $file = Join-Path $dl $p.File
@@ -41,7 +42,7 @@ foreach ($p in $Pins) {
     if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
     "$($p.Name) $($p.Version) unpacked"
 }
-Assert-Toolchain
+if ($Only -eq 'all') { Assert-Toolchain }
 if ($Hooks) {
     & git -C $Root config core.hooksPath scripts/hooks
     'Commits in this repository now run scripts\ci.ps1 -Quick first'

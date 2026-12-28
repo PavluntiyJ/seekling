@@ -1,0 +1,244 @@
+name: Update toolchain
+
+on:
+  schedule:
+    # Weekly on Monday at 05:00 UTC. Note: GitHub disables schedules after 60 days without commits.
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which toolchain component to check'
+        type: choice
+        default: 'both'
+        options: ['both', 'blood', 'llvm']
+      min_age_days:
+        description: 'Override minimum release age in days (-1 = default: 2 Blood, 3 LLVM)'
+        type: string
+        default: '-1'
+
+# Default read-only. Only the separate open-pr jobs receive write permissions,
+# and those jobs never download or execute the newly fetched compiler.
+permissions:
+  contents: read
+
+concurrency:
+  group: update-toolchain-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-blood:
+    name: Prepare Blood update (read-only)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'both' || inputs.target == 'blood' }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    outputs:
+      changed: ${{ steps.run.outputs.changed }}
+      status: ${{ steps.run.outputs.status }}
+      old_ver: ${{ steps.run.outputs.old_ver }}
+      new_ver: ${{ steps.run.outputs.new_ver }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+
+      - name: Cache existing toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
+          restore-keys: toolchain-${{ runner.os }}-
+
+      - name: Run update-toolchain.ps1 for Blood
+        id: run
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $age = [int]("${{ inputs.min_age_days }}" -replace '^$', '-1')
+          & ./scripts/update-toolchain.ps1 -Target blood -MinAgeDays $age -ReportDir reports/update-blood
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -and $code -ne 2) { exit $code }
+          $rep = Get-Content -Raw reports/update-blood/update-report.json | ConvertFrom-Json
+          "changed=$($rep.changed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "status=$($rep.status)" >> $env:GITHUB_OUTPUT
+          "old_ver=$($rep.current)" >> $env:GITHUB_OUTPUT
+          "new_ver=$($rep.next)" >> $env:GITHUB_OUTPUT
+          if ($rep.changed) {
+            git diff -- scripts/toolchain.json workspace.blood package.lock AGENTS.md SECURITY.md scripts/format.ps1 scripts/resources.ps1 > reports/update-blood/changes.patch
+          }
+
+      - name: Upload Blood update patch and report
+        if: ${{ steps.run.outputs.changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-blood
+          path: reports/update-blood/
+          retention-days: 7
+
+  open-blood-pr:
+    name: Open or update Blood PR (no compiler execution)
+    needs: [prepare-blood]
+    if: ${{ needs.prepare-blood.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Blood update patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-blood
+          path: update-blood
+
+      - name: Validate patch allowlist and open/update PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD_VER: ${{ needs.prepare-blood.outputs.old_ver }}
+          NEW_VER: ${{ needs.prepare-blood.outputs.new_ver }}
+          STATUS: ${{ needs.prepare-blood.outputs.status }}
+        run: |
+          set -euo pipefail
+          git checkout -B chore/toolchain-blood
+          git apply --check update-blood/changes.patch
+          git apply update-blood/changes.patch
+          allowed='^(scripts/toolchain\.json|workspace\.blood|package\.lock|AGENTS\.md|SECURITY\.md|scripts/format\.ps1|scripts/resources\.ps1)$'
+          for f in $(git diff --name-only); do
+            if ! echo "$f" | grep -Eq "$allowed"; then
+              echo "Unexpected file in toolchain patch: $f"
+              exit 1
+            fi
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(toolchain): update Blood ${OLD_VER} -> ${NEW_VER}"
+          git push --force-with-lease origin chore/toolchain-blood
+          title="chore(toolchain): update Blood ${OLD_VER} -> ${NEW_VER}"
+          if [ "$STATUS" = "broken" ]; then
+            title="[broken] ${title}"
+            gh label create toolchain-broken --color B60205 --description "Toolchain update broke build or tests" --force || true
+          fi
+          existing=$(gh pr list --head chore/toolchain-blood --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body-file update-blood/pr-body.md
+            if [ "$STATUS" = "broken" ]; then gh pr edit "$existing" --add-label toolchain-broken; else gh pr edit "$existing" --remove-label toolchain-broken || true; fi
+          else
+            args=(--base main --head chore/toolchain-blood --title "$title" --body-file update-blood/pr-body.md)
+            if [ "$STATUS" = "broken" ]; then args+=(--label toolchain-broken); fi
+            gh pr create "${args[@]}"
+          fi
+
+  prepare-llvm:
+    name: Prepare LLVM update (read-only)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'both' || inputs.target == 'llvm' }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    outputs:
+      changed: ${{ steps.run.outputs.changed }}
+      status: ${{ steps.run.outputs.status }}
+      old_ver: ${{ steps.run.outputs.old_ver }}
+      new_ver: ${{ steps.run.outputs.new_ver }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+
+      - name: Cache existing toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
+          restore-keys: toolchain-${{ runner.os }}-
+
+      - name: Run update-toolchain.ps1 for LLVM
+        id: run
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $age = [int]("${{ inputs.min_age_days }}" -replace '^$', '-1')
+          & ./scripts/update-toolchain.ps1 -Target llvm -MinAgeDays $age -ReportDir reports/update-llvm
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -and $code -ne 2) { exit $code }
+          $rep = Get-Content -Raw reports/update-llvm/update-report.json | ConvertFrom-Json
+          "changed=$($rep.changed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "status=$($rep.status)" >> $env:GITHUB_OUTPUT
+          "old_ver=$($rep.current)" >> $env:GITHUB_OUTPUT
+          "new_ver=$($rep.next)" >> $env:GITHUB_OUTPUT
+          if ($rep.changed) {
+            git diff -- scripts/toolchain.json > reports/update-llvm/changes.patch
+          }
+
+      - name: Upload LLVM update patch and report
+        if: ${{ steps.run.outputs.changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-llvm
+          path: reports/update-llvm/
+          retention-days: 7
+
+  open-llvm-pr:
+    name: Open or update LLVM PR (no compiler execution)
+    needs: [prepare-llvm]
+    if: ${{ needs.prepare-llvm.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download LLVM update patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-llvm
+          path: update-llvm
+
+      - name: Validate patch allowlist and open/update PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD_VER: ${{ needs.prepare-llvm.outputs.old_ver }}
+          NEW_VER: ${{ needs.prepare-llvm.outputs.new_ver }}
+          STATUS: ${{ needs.prepare-llvm.outputs.status }}
+        run: |
+          set -euo pipefail
+          git checkout -B chore/toolchain-llvm
+          git apply --check update-llvm/changes.patch
+          git apply update-llvm/changes.patch
+          for f in $(git diff --name-only); do
+            if [ "$f" != "scripts/toolchain.json" ]; then
+              echo "Unexpected file in LLVM patch: $f"
+              exit 1
+            fi
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/toolchain.json
+          git commit -m "chore(toolchain): update LLVM ${OLD_VER} -> ${NEW_VER}"
+          git push --force-with-lease origin chore/toolchain-llvm
+          title="chore(toolchain): update LLVM ${OLD_VER} -> ${NEW_VER}"
+          if [ "$STATUS" = "broken" ]; then
+            title="[broken] ${title}"
+            gh label create toolchain-broken --color B60205 --description "Toolchain update broke build or tests" --force || true
+          fi
+          existing=$(gh pr list --head chore/toolchain-llvm --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body-file update-llvm/pr-body.md
+            if [ "$STATUS" = "broken" ]; then gh pr edit "$existing" --add-label toolchain-broken; else gh pr edit "$existing" --remove-label toolchain-broken || true; fi
+          else
+            args=(--base main --head chore/toolchain-llvm --title "$title" --body-file update-llvm/pr-body.md)
+            if [ "$STATUS" = "broken" ]; then args+=(--label toolchain-broken); fi
+            gh pr create "${args[@]}"
+          fi

@@ -1,7 +1,11 @@
+## Summary
+
 What this changes, and why:
 
-- [ ] `scripts\ci.ps1 -Quick` passes
+## Verification
+
+- [ ] `scripts\ci.ps1 -Quick` passes (or docs-only change)
 - [ ] `scripts\mutants.ps1` passes, if tests or code they cover changed
-- [ ] `ui.ps1` and `actions.ps1` pass, if the window changed
-- [ ] `CHANGELOG.md` says so
-- [ ] No real file names and no index files
+- [ ] `scripts\headless.ps1 ui.ps1` and `scripts\headless.ps1 actions.ps1` pass, if the window changed
+- [ ] `CHANGELOG.md` updated (for user-visible changes)
+- [ ] No real file names, no `.sfidx` files, no personal data

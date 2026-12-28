@@ -1,0 +1,20 @@
+{
+  "blood": {
+    "version": "0.0.25",
+    "repo": "anomalyco/blood",
+    "dir": "blood-0.0.25",
+    "probe": "bin\\blood.exe",
+    "file": "blood-0.0.25-windows-x86_64.zip",
+    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip",
+    "sha256": "5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914"
+  },
+  "llvm": {
+    "version": "23.1.7",
+    "repo": "llvm/llvm-project",
+    "dir": "llvm-23.1.7",
+    "probe": "bin\\clang.exe",
+    "file": "clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst",
+    "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst",
+    "sha256": "525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322"
+  }
+}

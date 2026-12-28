@@ -1,0 +1,59 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "custom.regex"
+  ],
+  "schedule": [
+    "before 6am on Monday"
+  ],
+  "timezone": "UTC",
+  "dependencyDashboard": {
+    "enabled": true,
+    "title": "Dependency Dashboard (GitHub Actions & Workflow Node)"
+  },
+  "automerge": false,
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "minimumReleaseAge": "3 days",
+  "labels": [
+    "dependencies",
+    "ci"
+  ],
+  "ignorePaths": [
+    "scripts/**",
+    "src/**",
+    "experiments/**",
+    "package.lock",
+    "workspace.blood"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Keep Node.js version in GitHub Actions workflows current (used only to decompress LLVM .tar.zst)",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.*\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "node-version:\\s*'(?<currentValue>\\d+\\.x)'"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version",
+      "versioningTemplate": "node"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group GitHub Actions updates into a single weekly PR",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions",
+      "pinDigests": true
+    }
+  ]
+}

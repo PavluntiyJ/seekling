@@ -1,7 +1,6 @@
 # Security
 
-Found a hole? Report it privately, through "Report a vulnerability" on the project's Security page once it has one, and not in a public issue. Please leave out real
-file names and index files.
+Found a hole? Report it privately through GitHub's **Security -> Report a vulnerability** (Private Vulnerability Reporting on this repository), and not in a public issue. Please leave out real file names and index files.
 
 ## What it can reach
 

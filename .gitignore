@@ -3,10 +3,15 @@
 /dist/
 /reports/
 /.blood/
+/.claude/
+/.vscode/
+/.idea/
 *.sfidx
 *.sfidx.tmp
 *.pdb
 *.obj
 *.log
+settings.ini
+portable.txt
 
 experiments/**/.blood/
