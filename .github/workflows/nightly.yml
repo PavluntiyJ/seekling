@@ -1,0 +1,97 @@
+name: Nightly checks
+
+on:
+  schedule:
+    # Weekly on Sunday at 03:00 UTC. Note: GitHub disables scheduled workflows after 60 days without commits.
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      run_mutants:
+        description: 'Run mutation testing (mutants.ps1)'
+        type: boolean
+        default: true
+      seeds:
+        description: 'Property test seeds'
+        type: string
+        default: '150'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  property-and-bench:
+    name: Property tests and informational benchmark
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+
+      - name: Cache pinned toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
+
+      - name: Bootstrap pinned toolchain
+        shell: pwsh
+        run: ./scripts/bootstrap.ps1
+
+      - name: Property tests
+        shell: pwsh
+        run: ./scripts/test.ps1 -Suite engine -Seeds ${{ inputs.seeds || '150' }}
+
+      - name: Build release binaries
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+      - name: Synthetic benchmark (informational, non-gating on shared runner)
+        shell: pwsh
+        continue-on-error: true
+        run: ./scripts/benchmark.ps1 -Rows 100000,1000000
+
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-benchmark
+          path: reports/benchmark.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  mutants:
+    name: Mutation testing
+    runs-on: windows-latest
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_mutants }}
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+
+      - name: Cache pinned toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
+
+      - name: Bootstrap pinned toolchain
+        shell: pwsh
+        run: ./scripts/bootstrap.ps1
+
+      - name: Run mutants.ps1
+        shell: pwsh
+        run: ./scripts/mutants.ps1 -Jobs 4

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js (for LLVM zstd decompression)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+
+      - name: Cache pinned Blood and LLVM toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
+
+      - name: Bootstrap pinned toolchain
+        shell: pwsh
+        run: ./scripts/bootstrap.ps1
+
+      - name: Run quick CI (format, lint, privacy, engine/native/app tests, install scripts)
+        shell: pwsh
+        run: ./scripts/ci.ps1 -Quick
+
+      - name: Build release binaries and verify resources
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+  # Constant-name aggregator job for branch protection rules.
+  # Keep this job name stable so renaming internal jobs never breaks branch rules.
+  ready:
+    name: CI / Ready
+    runs-on: ubuntu-latest
+    needs: [check]
+    if: always()
+    steps:
+      - name: Verify required jobs succeeded
+        run: |
+          if [ "${{ needs.check.result }}" != "success" ]; then
+            echo "check job finished with status: ${{ needs.check.result }}"
+            exit 1
+          fi
+          echo "All required checks passed."

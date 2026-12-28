@@ -13,10 +13,31 @@ $stages = @(
     @{ Name = 'format'; Run = { & "$PSScriptRoot\format.ps1" } }
     @{ Name = 'lint'; Run = { & "$PSScriptRoot\lint.ps1" } }
     @{ Name = 'privacy'; Run = {
-            $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^\.toolchain/' })
+            $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^\.toolchain/|(^|/)settings\.ini$|(^|/)portable\.txt$' })
             if ($bad) { throw "These must not be committed: $($bad -join ', ')" }
-            if (& git -C $Root remote) { throw 'This repository must have no remotes' }
-            'no indexes, outputs or remotes'
+            $range = 'HEAD'
+            $hasMain = (& git -C $Root rev-parse --verify origin/main 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $hasMain) { $range = 'origin/main..HEAD' }
+            $commits = @(& git -C $Root log $range --format='%h|%an|%ae|%cn|%ce' 2>$null)
+            $ownerBad = @()
+            $extWarn = @()
+            $allowedEmail = '(@users\.noreply\.github\.com$|@noreply\.anthropic\.com$|^renovate\[bot\]@|^github-actions\[bot\]@|^dependabot\[bot\]@)'
+            foreach ($line in $commits) {
+                if (-not $line) { continue }
+                $parts = $line -split '\|', 5
+                if ($parts.Count -lt 5) { continue }
+                $sha, $an, $ae, $cn, $ce = $parts
+                foreach ($pair in @(@($an, $ae), @($cn, $ce))) {
+                    $who, $mail = $pair[0], $pair[1]
+                    if ($mail -and ($mail -notmatch $allowedEmail)) {
+                        if ($who -eq 'PavluntiyJ') { $ownerBad += "$sha ($who <$mail>)" }
+                        else { $extWarn += "$sha ($who <$mail>)" }
+                    }
+                }
+            }
+            if ($extWarn) { Write-Warning "External contributor commit(s) use non-noreply email: $($extWarn -join '; ')" }
+            if ($ownerBad) { throw "Owner commit(s) must use a GitHub noreply email: $($ownerBad -join '; ')" }
+            'no indexes, outputs or leaked owner emails'
         } }
     @{ Name = 'engine tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine } }
     @{ Name = 'integration tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite native } }

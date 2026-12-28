@@ -2,11 +2,12 @@
 
 Rules that must hold:
 
-- Everything stays on this computer: no remotes, no pushing, no cloud CI, no telemetry. The app connects to nothing on its own, except to the network drives, folders and file lists that the user added.
-- Never commit an index (`*.sfidx`), a real file name, or anything under `build`, `dist`, `reports` or `.toolchain`.
+- The app itself stays completely offline with zero telemetry, crash reporting or update checks: it connects to nothing on its own, except to network drives, folders and file lists that the user explicitly added.
+- Git remotes and GitHub Actions CI are permitted for development and releases, but never commit an index (`*.sfidx`), `settings.ini`, a real file name, personal paths/emails, or anything under `build`, `dist`, `reports` or `.toolchain`.
+- Owner commits (`PavluntiyJ`) must use the GitHub noreply email (`PavluntiyJ@users.noreply.github.com`).
 - Tests touch real files only inside temporary folders they made.
 - Do not install services, ask for elevation or change system settings.
-- Index files, journal records and MFT records are untrusted input. Check every offset and count.
+- Index files, journal records, MFT records, PDFs, Office/ZIP documents and `.efu` lists are untrusted input. Check every offset, length and count.
 - Report benchmark numbers only from a run, with the machine they came from.
 
 ## Never walk the container layers

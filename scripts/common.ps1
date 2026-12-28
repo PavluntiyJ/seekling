@@ -6,24 +6,21 @@ $Tools = Join-Path $Root '.toolchain'
 $Reports = Join-Path $Root 'reports'
 $Bin = Join-Path $Root 'build\bin'
 
-# Pinned downloads. bootstrap.ps1 refuses anything with another hash.
+# Pinned downloads loaded from scripts\toolchain.json. bootstrap.ps1 refuses anything with another hash.
+$ToolchainConfig = Get-Content -Raw (Join-Path $PSScriptRoot 'toolchain.json') | ConvertFrom-Json
 $Pins = @(
     @{
-        Name = 'blood'; Version = '0.0.25'; Dir = 'blood-0.0.25'; Probe = 'bin\blood.exe'
-        Url = 'https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip'
-        File = 'blood-0.0.25-windows-x86_64.zip'
-        Sha256 = '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914'
+        Name = 'blood'; Version = $ToolchainConfig.blood.version; Dir = $ToolchainConfig.blood.dir; Probe = $ToolchainConfig.blood.probe
+        Url = $ToolchainConfig.blood.url; File = $ToolchainConfig.blood.file; Sha256 = $ToolchainConfig.blood.sha256
     }
     @{
-        Name = 'llvm'; Version = '23.1.7'; Dir = 'llvm-23.1.7'; Probe = 'bin\clang.exe'
-        Url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst'
-        File = 'clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst'
-        Sha256 = '525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322'
+        Name = 'llvm'; Version = $ToolchainConfig.llvm.version; Dir = $ToolchainConfig.llvm.dir; Probe = $ToolchainConfig.llvm.probe
+        Url = $ToolchainConfig.llvm.url; File = $ToolchainConfig.llvm.file; Sha256 = $ToolchainConfig.llvm.sha256
     }
 )
 
-$env:PATH = "$Tools\$($Pins[0].Dir)\bin;$Tools\llvm-23.1.7\bin;$env:PATH"
-$env:BLOOD_CC = ("$Tools\llvm-23.1.7\bin\clang.exe" -replace '\\', '/')
+$env:PATH = "$Tools\$($Pins[0].Dir)\bin;$Tools\$($Pins[1].Dir)\bin;$env:PATH"
+$env:BLOOD_CC = ("$Tools\$($Pins[1].Dir)\bin\clang.exe" -replace '\\', '/')
 $Version = (Get-Content -Raw (Join-Path $Root 'VERSION')).Trim()
 
 # Runs a program with stdin closed, shows its output, and throws if it fails.
