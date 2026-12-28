@@ -9,6 +9,21 @@ Rules that must hold:
 - Index files, journal records and MFT records are untrusted input. Check every offset and count.
 - Report benchmark numbers only from a run, with the machine they came from.
 
+## Never walk the container layers
+
+**Do not list, search or measure `C:\ProgramData\Microsoft\Windows\Containers` recursively, nor `C:\`, `C:\ProgramData` or anything else above it without
+leaving it out.** This holds for the app, the tests, and every command you type yourself, such as `Get-ChildItem -Recurse`, `du`, `find` or `rg`.
+
+- Why: on Windows 11 build 26300, opening folders below `Containers\Layers` left handles open in Windows itself, whatever program opened them. Closing the program
+  does not give the memory back, only a restart does. A few minutes of adding up folder sizes cost about 2.5 GB. The measurements are in [ARCHITECTURE.md](ARCHITECTURE.md#container-layers).
+- To add up a folder above it, leave it out: `robocopy C:\ProgramData NULL /L /S /XJ /BYTES /NFL /NDL /NJH /R:0 /XD C:\ProgramData\Microsoft\Windows\Containers`.
+  With `/L` nothing is copied.
+- To check, without administrator rights: `(Get-Process -Id 4).HandleCount`. It was about 6,000 on a healthy machine and 546,000 after the leak. If it jumps
+  while you work, stop what you are running and tell the user. Do not try again to make sure: each try can cost more memory.
+- To recover, choose Restart. Shut down is not enough while Fast Startup is on, because it keeps the kernel. Never delete the folder: Windows needs it.
+- Keep `is_layers` in `src/native/volume.blood` and its test. A new way to walk folders needs the same check.
+- Full scans of a Btrfs drive through WinBtrfs also cost kernel memory until a restart, about 250 MB each. Don't run one unless the user asked for it.
+
 Layout: `src/engine` (pure: index, query, search, file format, NTFS records), `src/native` (volumes, scan,
 journal), `src/app` (window), `src/cli` (`sf` and the benchmarks). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
 

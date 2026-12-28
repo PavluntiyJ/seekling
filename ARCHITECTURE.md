@@ -46,7 +46,7 @@ The first index is a parallel folder scan, level by level. Two findings shaped i
 
 - Every folder opened for the first time below `ProgramData\Microsoft\Windows\Containers\Layers` left up to one handle open in the System process (0.5 to 0.7 a folder,
   measured on 2026-12-28 on Windows 11 build 26300), whatever program opened it and even if only for its attributes. One scan with 0.1.2 left 67,000 and about 290 MB of kernel memory; another, soon after others, 11,000 and about 50 MB. Three scans that stayed out left none.
-  The driver behind it is probably `wcifs`, going by the pool tags; that is not proven. So the scan lists that folder but does not enter it.
+  The driver behind it is probably `wcifs`, going by the pool tags; that is not proven. So the scan lists that folder but does not enter it. See [Container layers](#container-layers).
 
 The journal position is taken before the scan, so changes during it are replayed. The unprivileged journal call returns records with file and parent numbers but
 **no names**. So records are reduced to a list of touched files, and each is opened by number to get its current names, size and date. Only the final state
@@ -55,6 +55,26 @@ counts, which makes replay safe to repeat.
 An index is rebuilt when the journal's id changed, when it no longer reaches back to the saved position, or when the file is damaged. Meanwhile the old one stays searchable.
 
 Drives without a journal have their own thread, so that a long scan never holds up journal updates. A drive that loses its journal is handed over to it.
+
+### Container layers
+
+The leak below `Containers\Layers` is not SwiftFind's own: any program that walks the folder sets it off. It was recorded on 2026-12-28 on a desktop PC with 32 GB of
+memory and Windows 11 build 26300, with a sample every 30 seconds. "Files held" are the live objects with the pool tag of `wcifs`.
+
+| When | What ran | Files held | Kernel memory |
+|---|---|---|---|
+| 11:54 to 16:18 | this project's tests, SwiftFind, a game | 610 in every sample | 1.0 to 2.0 GB |
+| 16:18 to 16:20 | a coding agent adding up the size of `C:\ProgramData` | 610 to 88,000 | 1.8 to 2.8 GB |
+| 16:21 to 16:22 | the same for `ProgramData\Microsoft` | 99,000 to 269,000 | 2.9 to 3.4 GB |
+| 16:22 to 16:24 | the same for the `Windows` folder in it, then for `Containers` | 269,000 to 540,000 | 3.4 to 4.4 GB |
+| 16:24 to 18:19 | other work, SwiftFind too; that agent had finished | 540,200 in every sample | 3.7 to 5.2 GB |
+
+The agent used plain PowerShell listings. Its commands and the growth match to within a sample, and nothing was given back in the two hours after they ended.
+
+What this does not show: other programs ran at the same time, so it is a match in time and not an isolated experiment. It was not repeated on purpose, as each run costs
+memory until a restart. Part of the kernel memory belongs to other caches, which grow and shrink. Other builds of Windows were not tried.
+
+A machine is affected if the handle count of the System process, `(Get-Process -Id 4).HandleCount`, keeps climbing. It was about 6,000 before and 546,000 after.
 
 ### Drives without a journal
 
