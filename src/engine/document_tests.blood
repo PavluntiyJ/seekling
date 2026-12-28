@@ -143,3 +143,27 @@ test "a code page is one more way to write the text" {
     Needle.also(mut n, [])
     assert n.found([1, 0xC4, 0xE0]) && n.found([0xE4, 0xC0]) && !n.found([0xE4, 0xE4]) && n.found(std.bytes.of_str("дА"))
 }
+
+test "an encrypted or oversized part, or list of parts, is refused" {
+    assert text_parts(part_list(1, 10, 100), 9000) is .Some(_)
+    let locked = part_list(1, 10, 100)
+    locked[8] = 1
+    assert text_parts(locked, 9000) is .None
+    // The file is large enough to hold it, so only the limit on a packed part can say no.
+    assert text_parts(part_list(1, 10, 33_554_432), 100_000_000) is .Some(_)
+    assert text_parts(part_list(1, 10, 33_554_433), 100_000_000) is .None
+    // The record at the end of an archive, naming a list of this length at the start.
+    for (len, ok) in [(8_388_608u32, true), (8_388_609, false)] {
+        let tail: Vec<u8> = []
+        tail.push_u32_le(0x0605_4b50)
+        for _ in 0..8 { tail.push(0) }
+        tail.push_u32_le(len)
+        tail.push_u32_le(0)
+        tail.push_u16_le(0)
+        assert (directory(tail, 20_000_000) is .Some(_)) == ok
+    }
+}
+
+test "the files that only describe an archive are not its text" {
+    assert read_document(zipped([("META-INF/container.xml", "<x>container</x>"), ("a.xml", "<p>body</p>")])) == "\nbody\n"
+}
