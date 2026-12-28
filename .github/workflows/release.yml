@@ -29,6 +29,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -45,8 +46,10 @@ jobs:
       - name: Verify tag matches VERSION
         id: ver
         shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $tag = $env:TAG
           $ver = (Get-Content -Raw VERSION).Trim()
           if ($tag -ne "v$ver") { throw "Tag '$tag' does not match VERSION '$ver'" }
           "tag=$tag" >> $env:GITHUB_OUTPUT
@@ -56,17 +59,22 @@ jobs:
         shell: pwsh
         run: ./scripts/bootstrap.ps1
 
-      - name: Run quick CI and property tests
+      # One script a step: a second one in the same step would hide that the first one failed.
+      - name: Run quick CI
         shell: pwsh
-        run: |
-          ./scripts/ci.ps1 -Quick
-          ./scripts/test.ps1 -Suite engine -Seeds 150
+        run: ./scripts/ci.ps1 -Quick
 
-      - name: Build and package release archive
+      - name: Property tests
         shell: pwsh
-        run: |
-          ./scripts/build.ps1
-          ./scripts/release.ps1 -SkipChecks
+        run: ./scripts/test.ps1 -Suite engine -Seeds 150
+
+      - name: Build release binaries
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+      - name: Package release archive
+        shell: pwsh
+        run: ./scripts/release.ps1 -SkipChecks
 
       - name: Attest build provenance for zip and checksums
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -95,5 +103,6 @@ jobs:
           $zip = "dist/SwiftFind-${{ steps.ver.outputs.version }}-x64.zip"
           gh release create $tag $zip dist/SHA256SUMS.txt `
             --draft `
+            --verify-tag `
             --title "SwiftFind ${{ steps.ver.outputs.version }}" `
             --notes-file dist/NOTES.md

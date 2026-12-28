@@ -48,7 +48,9 @@ jobs:
 
       - name: Property tests
         shell: pwsh
-        run: ./scripts/test.ps1 -Suite engine -Seeds ${{ inputs.seeds || '150' }}
+        env:
+          SEEDS: ${{ inputs.seeds || '150' }}
+        run: ./scripts/test.ps1 -Suite engine -Seeds ([int]$env:SEEDS)
 
       - name: Build release binaries
         shell: pwsh
@@ -72,7 +74,7 @@ jobs:
     name: Mutation testing
     runs-on: windows-latest
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_mutants }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

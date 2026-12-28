@@ -57,8 +57,9 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIN_AGE: ${{ inputs.min_age_days || '-1' }}
         run: |
-          $age = [int]("${{ inputs.min_age_days }}" -replace '^$', '-1')
+          $age = [int]$env:MIN_AGE
           & ./scripts/update-toolchain.ps1 -Target blood -MinAgeDays $age -ReportDir reports/update-blood
           $code = $LASTEXITCODE
           if ($code -ne 0 -and $code -ne 2) { exit $code }
@@ -105,11 +106,22 @@ jobs:
           STATUS: ${{ needs.prepare-blood.outputs.status }}
         run: |
           set -euo pipefail
-          git checkout -B chore/toolchain-blood
+          branch=chore/toolchain-blood
+          # Where the branch is now, if it is there. The push below replaces only that.
+          was=
+          if git fetch --depth=1 origin "+refs/heads/$branch:refs/remotes/origin/$branch"; then
+            by=$(git log -1 --format=%ae "origin/$branch")
+            if [ "$by" != "41898282+github-actions[bot]@users.noreply.github.com" ]; then
+              echo "Somebody has added commits to $branch. Merge or delete it first."
+              exit 1
+            fi
+            was=$(git rev-parse "origin/$branch")
+          fi
+          git checkout -B "$branch"
           git apply --check update-blood/changes.patch
-          git apply update-blood/changes.patch
+          git apply --index update-blood/changes.patch
           allowed='^(scripts/toolchain\.json|workspace\.blood|package\.lock|AGENTS\.md|SECURITY\.md|scripts/format\.ps1|scripts/resources\.ps1)$'
-          for f in $(git diff --name-only); do
+          for f in $(git diff --cached --name-only); do
             if ! echo "$f" | grep -Eq "$allowed"; then
               echo "Unexpected file in toolchain patch: $f"
               exit 1
@@ -117,9 +129,8 @@ jobs:
           done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
           git commit -m "chore(toolchain): update Blood ${OLD_VER} -> ${NEW_VER}"
-          git push --force-with-lease origin chore/toolchain-blood
+          git push --force-with-lease="$branch:$was" origin "$branch"
           title="chore(toolchain): update Blood ${OLD_VER} -> ${NEW_VER}"
           if [ "$STATUS" = "broken" ]; then
             title="[broken] ${title}"
@@ -166,8 +177,9 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIN_AGE: ${{ inputs.min_age_days || '-1' }}
         run: |
-          $age = [int]("${{ inputs.min_age_days }}" -replace '^$', '-1')
+          $age = [int]$env:MIN_AGE
           & ./scripts/update-toolchain.ps1 -Target llvm -MinAgeDays $age -ReportDir reports/update-llvm
           $code = $LASTEXITCODE
           if ($code -ne 0 -and $code -ne 2) { exit $code }
@@ -214,10 +226,21 @@ jobs:
           STATUS: ${{ needs.prepare-llvm.outputs.status }}
         run: |
           set -euo pipefail
-          git checkout -B chore/toolchain-llvm
+          branch=chore/toolchain-llvm
+          # Where the branch is now, if it is there. The push below replaces only that.
+          was=
+          if git fetch --depth=1 origin "+refs/heads/$branch:refs/remotes/origin/$branch"; then
+            by=$(git log -1 --format=%ae "origin/$branch")
+            if [ "$by" != "41898282+github-actions[bot]@users.noreply.github.com" ]; then
+              echo "Somebody has added commits to $branch. Merge or delete it first."
+              exit 1
+            fi
+            was=$(git rev-parse "origin/$branch")
+          fi
+          git checkout -B "$branch"
           git apply --check update-llvm/changes.patch
-          git apply update-llvm/changes.patch
-          for f in $(git diff --name-only); do
+          git apply --index update-llvm/changes.patch
+          for f in $(git diff --cached --name-only); do
             if [ "$f" != "scripts/toolchain.json" ]; then
               echo "Unexpected file in LLVM patch: $f"
               exit 1
@@ -225,9 +248,8 @@ jobs:
           done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add scripts/toolchain.json
           git commit -m "chore(toolchain): update LLVM ${OLD_VER} -> ${NEW_VER}"
-          git push --force-with-lease origin chore/toolchain-llvm
+          git push --force-with-lease="$branch:$was" origin "$branch"
           title="chore(toolchain): update LLVM ${OLD_VER} -> ${NEW_VER}"
           if [ "$STATUS" = "broken" ]; then
             title="[broken] ${title}"
