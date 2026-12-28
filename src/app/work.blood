@@ -27,7 +27,8 @@ pub struct Db {
     pub watch: Option<engine.Query>
 }
 
-pub struct Ask { pub text: str, pub filter: u64, pub sort: engine.SortBy, pub desc: bool, pub mine: u64, pub own: Vec<(str, str)> = [], pub by: ByDisk = .No }
+/// `most` is how many files may be asked about, less only in tests.
+pub struct Ask { pub text: str, pub filter: u64, pub sort: engine.SortBy, pub desc: bool, pub mine: u64, pub own: Vec<(str, str)> = [], pub by: ByDisk = .No, pub most: u64 = native.MAX_READ }
 
 /// An order by dates that only the disk knows.
 @derive(Copy)
@@ -254,18 +255,15 @@ priv fn asks_disk(text: str) -> bool {
     t.contains("content:") || t.contains("dc:") || t.contains("da:")
 }
 
-/// The most files whose contents one search reads.
-priv const MAX_READ: u64 = 100_000
-
 /// Drops the rows that are no duplicates, and those that the disk says no to. Files are read without holding the lock.
 /// False if the search was replaced meanwhile, or the rows lost their meaning.
-priv fn refine(db: std.sync.Shared<std.sync.Mutex<Db>>, q: engine.Query, mut out: Found, stamp: std.sync.Atomic<u64>, again: bool) -> bool needs { native.K32, std.tasks.Tasks } {
+priv fn refine(db: std.sync.Shared<std.sync.Mutex<Db>>, q: engine.Query, most: u64, mut out: Found, stamp: std.sync.Atomic<u64>, again: bool) -> bool needs { native.K32, std.tasks.Tasks } {
     // Duplicates among what is left: once before the disk is asked, to ask less, and once after.
     if !twins_only(db, q.dupe, mut out, stamp) { return false }
     if q.late.len() == 0 { return true }
     let probe = native.Probe.new(q)
-    if probe.reads && out.rows.len() > MAX_READ {
-        out.error = "content: would read ${grouped(out.rows.len())} files. Narrow it down to ${grouped(MAX_READ)}, for example with ext: or path:"
+    if probe.reads && out.rows.len() > most {
+        out.error = "content: would read ${grouped(out.rows.len())} files. Narrow it down to ${grouped(most)}, for example with ext: or path:"
         out.rows = []
         return true
     }
@@ -338,8 +336,8 @@ priv fn typed(stamp: std.sync.Atomic<u64>, mine: u64) -> bool needs { native.K32
 /// Asks the disk for the dates of the results and sorts by them. Files with one date stay in name order, and those
 /// without a date count as the oldest.
 priv fn sort_by_disk(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, mut out: Found, stamp: std.sync.Atomic<u64>, at_once: bool) -> bool needs { native.K32, std.tasks.Tasks } {
-    if out.rows.len() > MAX_READ {
-        out.error = "Sorting by this date would ask the disk about ${grouped(out.rows.len())} files. Narrow it down to ${grouped(MAX_READ)}"
+    if out.rows.len() > a.most {
+        out.error = "Sorting by this date would ask the disk about ${grouped(out.rows.len())} files. Narrow it down to ${grouped(a.most)}"
         out.rows = []
         return true
     }
@@ -413,7 +411,7 @@ pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.A
     if stamp.load(.Relaxed) != a.mine { return .None }
     let by_disk = !(a.by is .No)
     if a.desc && !by_disk { out.rows.reverse() }
-    if !refine(db, q, mut out, stamp, again) { return .None }
+    if !refine(db, q, a.most, mut out, stamp, again) { return .None }
     if by_disk && out.error.len() == 0 && !sort_by_disk(db, a, mut out, stamp, again || q.late.len() > 0) { return .None }
     if q.limit > 0 { out.rows.truncate(std.num.min(out.rows.len(), q.limit)) }
     out.ns = std.perf.now_ns() - t
@@ -470,11 +468,18 @@ priv fn merge_names(d: Db, lists: Vec<Vec<u32>>, bases: Vec<u64>, stamp: std.syn
 /// after a scan and is left alone until F5; an `untidy` one is not made anew while the program runs. A drive without
 /// a journal is watched through `eye`, unless it is `blind`; if it `missed` something, the user is told. A `folder` is
 /// looked after like a drive without a journal.
-priv struct Watch { label: str, serial: u64, live: bool, foreign: bool, touched: u64, need: bool, broken: bool = false, untidy: bool = false, eye: native.Eye = native.Eye {}, blind: bool = false, missed: bool = false, folder: bool = false, lost: bool = false, since: u64 = 0, tries: u64 = 0, next: u64 = 0 }
+priv struct Watch { label: str, serial: u64, live: bool, foreign: bool, touched: u64, need: bool, broken: bool = false, untidy: bool = false, eye: native.Eye = native.Eye {}, blind: bool = false, missed: bool = false, folder: bool = false, lost: bool = false, since: u64 = 0, tries: u64 = 0, next: u64 = 0, silent: u64 = 0, rest: u64 = 0 }
 
 /// Seconds until a folder or network drive that went away is looked for again: 30 at first, then twice as long each
 /// time, up to 32 minutes.
 priv fn pause(tries: u64) -> u64 { 30u64 << std.num.min(tries, 6) }
+
+/// Notes that a drive has its letter but Windows says nothing about it, as with a locked or half ejected one. Asking
+/// again at once would go on for ever, so it rests: 2 seconds, then twice as long each time, up to 64.
+priv fn put_off(mut d: Watch, now: u64) {
+    d.rest = now + (2u64 << std.num.min(d.silent, 5)) * 1_000_000_000
+    d.silent += 1
+}
 
 /// Notes that a folder or a drive on a server went away. Other drives are left to F5.
 priv fn lose(mut d: Watch, now: u64) needs { native.K32 } {
@@ -591,13 +596,15 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
             }
         }
         first = false
+        // Whatever changed may be what a silent drive waited for.
+        if changed { for i in 0..drives.len() { drives[i].rest = 0 } }
         mark(db, mut drives, rebuild, rescan, yes)
         if changed {
             remind(db, mail, slow, drives)
             say(mail, w, slow, "")
         }
         for i in 0..drives.len() {
-            if drives[i].need || !drives[i].live || drives[i].broken { continue }
+            if drives[i].need || !drives[i].live || drives[i].broken || std.perf.now_ns() < drives[i].rest { continue }
             if start(mail, halt, slot, drives[i]) {
                 halt.with { s => poll(db, mail, w, visible, s, slow, mut drives[i]) }
                 if !drives[i].need && !drives[i].untidy { tidy(db, w, dir, visible, slow, mut drives[i]) }
@@ -625,7 +632,7 @@ pub fn indexer(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<st
             look_for(mut drives, std.perf.now_ns())
         } else { hand_over(db, mail, w, mut drives) }
         for i in 0..drives.len() {
-            if !drives[i].need || !start(mail, halt, slot, drives[i]) { continue }
+            if !drives[i].need || std.perf.now_ns() < drives[i].rest || !start(mail, halt, slot, drives[i]) { continue }
             say(mail, w, slow, "Indexing ${drives[i].label}…")
             let made = halt.with { s => make(db, w, dir, s, slow, mut drives[i]) }
             mail.with_mutex { mut m => m.busy[slot] = "" }
@@ -970,8 +977,10 @@ priv fn make(db: std.sync.Shared<std.sync.Mutex<Db>>, w: Wires, dir: str, stop: 
     let .Some(v) = native.volume(d.label) else {
         // Nothing else would try again, so a drive that has no index yet stays on the list.
         d.need = !db.with_mutex { mut x => x.vols.any({ v => v.label == d.label }) }
+        put_off(mut d, std.perf.now_ns())
         return .Done
     }
+    d.silent = 0
     if v.serial != d.serial {
         d.need = true
         return .Swapped

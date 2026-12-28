@@ -793,7 +793,7 @@ test "pdf files are read, and files have times and a stamp" {
 
 test "links are not read, wherever they lead" {
     // A symbolic link, a junction and one that doesn't say; then a plain file and one that OneDrive keeps here.
-    for (attrs, tag) in [(0x420u32, 0xA000_000Cu32), (0x410, 0xA000_0003), (0x420, 0), (0x10, 0), (0x40_0020, 0), (0x1020, 0)] { assert unread(attrs, tag) }
+    for (attrs, tag) in [(0x420u32, 0xA000_000Cu32), (0x410, 0xA000_0003), (0x420, 0), (0x10, 0), (0x40_0020, 0), (0x1020, 0), (0x4_0020, 0)] { assert unread(attrs, tag) }
     assert !unread(0x20, 0) && !unread(0x420, 0x9000_001A)
     provide { std.sys.Host, K32 } {
         let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
@@ -816,5 +816,63 @@ test "paths are handed to Windows as they are" {
     for (path, want) in [("C:\\a.", "\\\\?\\C:\\a."), ("\\\\srv\\s\\a.", "\\\\?\\UNC\\srv\\s\\a."), ("\\\\?\\C:\\a", "\\\\?\\C:\\a"), ("\\\\.\\C:", "\\\\.\\C:")] {
         let w = wide_path(std.bytes.of_str(path))
         assert w[w.len() - 1] == 0 && std.utf16.utf16_to_utf8_lossy(w[0..w.len() - 1]) == want
+    }
+}
+
+test "other computers are asked about a path only when told to" {
+    // Z: stands for a server here.
+    let far = 1u32 << 25
+    for p in ["C:\\a", "c:\\a", "C:"] { assert may_ask(std.bytes.of_str(p), far, false) }
+    for p in ["\\\\srv\\s\\a", "Z:\\a", "z:\\a", "\\\\?\\UNC\\srv\\s"] { assert !may_ask(std.bytes.of_str(p), far, false) && may_ask(std.bytes.of_str(p), far, true) }
+    // Behind the `\\?\` that Windows is given, some of these would reach a server or a device too.
+    for p in ["", "UNC\\srv\\s\\a", "GLOBALROOT\\Device\\Mup\\x", "C:x", "1:\\x", "\\x", "//srv/s"] {
+        assert !may_ask(std.bytes.of_str(p), far, false) && !may_ask(std.bytes.of_str(p), far, true)
+    }
+}
+
+test "only a drive letter has a journal" {
+    for no in ["", "C", "C:\\", "1:", "UNC\\srv\\s", "NUL"] { assert !is_drive(no) }
+    assert is_drive("C:") && is_drive("z:")
+    // Behind `\\.\` this one opens, as a share of a server would.
+    provide { std.sys.Host, K32 } { assert open_journal("NUL") is .None }
+}
+
+test "a PDF file over the limit is not read" {
+    provide { std.sys.Host, K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let path = "${tmp.path()}\\a.pdf"
+        let pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 27 >>\nstream\nBT (SwiftFind PDF test) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+        let out: Option<()> = try {
+            put_file(path, std.bytes.of_str(pdf))?
+            let n = needle(b"swiftfind", .Auto)
+            let stamp = std.sync.Atomic.new(1u64)
+            assert pdf_holds(std.bytes.of_str(path), pdf.len(), n, stamp, 1) == .Some(true)
+            assert pdf_holds(std.bytes.of_str(path), pdf.len() - 1, n, stamp, 1) is .None
+        }
+        tmp.close()?
+        assert out is .Some(_)
+    }
+}
+
+test "the buffer of a watch is not freed while Windows may still write to it" {
+    provide { std.sys.Host, K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let top = tmp.path().clone()
+        let .Some(e) = watch(top) else { assert false; return }
+        let real = e.dir
+        let mem = e.mem
+        let event = e.event
+        // Another handle stands in for the folder's. Nothing asked of it ends the wait for reports, as with a driver
+        // that never says it is done.
+        e.dir = K32.create_file(wide_path(std.bytes.of_str(top)), 1, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
+        e.close()
+        // Now end it for real. Freeing works only for memory that is still there.
+        let _ = K32.cancel(real, mem)
+        let done = K32.wait(event, 3000) == 0
+        let kept = K32.drop_pages(mem, 0, 0x8000) != 0
+        let _ = K32.close(event)
+        let _ = K32.close(real)
+        tmp.close()?
+        assert done && kept && !e.open()
     }
 }

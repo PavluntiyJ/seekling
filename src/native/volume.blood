@@ -75,8 +75,12 @@ pub fn volume(label: str) -> Option<Volume> needs { K32 } {
 @derive(Copy)
 pub struct Journal { pub id: u64, pub first: u64, pub next: u64 }
 
+/// Whether a label is a drive letter. One from a file could be anything, and `\\.\UNC\server\share` leads to a server.
+priv fn is_drive(label: str) -> bool { label.len() == 2 && label.byte(1) == ':' && engine.fold(label.byte(0)) >= 'a' && engine.fold(label.byte(0)) <= 'z' }
+
 /// Opens a volume for journal reads only, which needs no elevation.
 pub fn open_journal(label: str) -> Option<u64> needs { K32 } {
+    if !is_drive(label) { return .None }
     let h = K32.create_file(std.sys.utf8_to_utf16_nul("\\\\.\\$label"), 0x0010_0020, SHARE_ALL, 0, OPEN_EXISTING, BACKUP, 0)
     if h == INVALID { .None } else { .Some(h) }
 }
