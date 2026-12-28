@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The program counts how often each file is opened from its list. The gear menu, under View, has a column for it; a click on its heading puts the most opened first. `runcount:` finds what was opened before, `runcount:>5` what was opened more than five times.
+- The counts are in `runs.txt` in the data folder: up to 2,000 paths, without times. The same menu switches counting off and forgets them.
+- Switching a column on narrows the paths if there is no room for it.
+
 ## 0.2.1
 
 - The program is now called Seekling; it was SwiftFind up to 0.2.0. It keeps its data in `%LOCALAPPDATA%\Seekling` and does not take over the old folder or the entry for starting with Windows.

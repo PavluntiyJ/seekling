@@ -25,7 +25,7 @@ fail the check described under "Untrusted input" are left alone. If "Start with 
 ## Your index is private data
 
 An index lists every file name you can see. It is stored in `%LOCALAPPDATA%\Seekling`, which Windows
-keeps private to your account and administrators. It is not encrypted. `settings.ini` beside it has the searches you saved; recent searches are never written. A portable copy keeps it beside the program, so
+keeps private to your account and administrators. It is not encrypted. `settings.ini` beside it has the searches you saved; recent searches are never written. `runs.txt` has the paths of up to 2,000 files opened from the list and how often, without times; the gear menu, under View, switches that off and forgets them. A portable copy keeps it beside the program, so
 anyone who can read that folder can read your file names.
 
 ## Untrusted input
