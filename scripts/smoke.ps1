@@ -20,7 +20,7 @@ param([switch]$AllDrives)
 $sf = "$Bin\sf.exe"
 $help = ($null | & $sf help) -join "`n"
 if ($LASTEXITCODE -ne 0 -or $help -notmatch 'sf search') { throw 'sf help failed' }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "swiftfind-smoke-$PID"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "seekling-smoke-$PID"
 $drive = ''
 New-Item -ItemType Directory $tmp | Out-Null
 try {
@@ -47,7 +47,7 @@ try {
     if (-not (@(& $sf volumes) -match "^$drive.* no journal$")) { throw "$drive should be a drive without a journal" }
     Set-Content "$tmp\slow\$far-one.txt" 'x'
     # The first start indexes every drive that is neither left out nor foreign.
-    $app = Start-App "$Bin\SwiftFind.exe" $data
+    $app = Start-App "$Bin\Seekling.exe" $data
     try {
         $r.first_window_ms = $app.WindowMs
         [void](Wait-Rows $app { $args[0] -gt 0 } 120)
@@ -79,7 +79,7 @@ try {
     $saved = Get-Item "$data\$($drive[0])-*.sfidx"
     $old = (Get-Date).AddDays(-1)
     $saved.LastWriteTime = $old
-    $app = Start-App "$Bin\SwiftFind.exe" $data
+    $app = Start-App "$Bin\Seekling.exe" $data
     try {
         $r.window_ms = $app.WindowMs
         [void](Wait-Rows $app { $args[0] -gt 0 })

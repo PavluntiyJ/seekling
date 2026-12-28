@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-Times SwiftFind and an installed Everything 1.4 on drive C:, one after the other, with the same searches.
+Times Seekling and an installed Everything 1.4 on drive C:, one after the other, with the same searches.
 .DESCRIPTION
 Everything runs as an instance of its own with settings and a database in a temporary folder, so the one in daily use is left
-alone. It answers through its documented IPC. SwiftFind's times are those in its status bar. Both sort by name.
+alone. It answers through its documented IPC. Seekling's times are those in its status bar. Both sort by name.
 Only numbers are printed, no file names.
-The two are not measured alike: Everything's time is a round trip over IPC to its first 50 results, SwiftFind's leaves that out. Everything, run with its
+The two are not measured alike: Everything's time is a round trip over IPC to its first 50 results, Seekling's leaves that out. Everything, run with its
 service, also lists files that only administrators may see.
 .PARAMETER Everything
 Where Everything.exe is.
@@ -51,7 +51,7 @@ public class Ask : NativeWindow {
 '@
 function Get-Median($All) { $s = @($All | Sort-Object); $s[[int][Math]::Floor($s.Count / 2)] }
 $searches = 'e', 're', 'report', 'zzzzqq', 'ext:exe', '*.zip', 'regex:^main.*\.md$', 'size:>1gb', 'path:windows'
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "swiftfind-compare-$PID"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "seekling-compare-$PID"
 $data = "$tmp\data"; $name = "sfcompare$PID"
 New-Item -ItemType Directory $data | Out-Null
 try {
@@ -87,11 +87,11 @@ try {
     $skip = @(& "$Bin\sf.exe" volumes | ForEach-Object { if ($_ -match '^\s*([A-Z]:)' -and $Matches[1] -ne 'C:') { $Matches[1] } }) -join ','
     "skip=$skip" | Set-Content "$data\settings.ini"
     foreach ($start in 'first', 'later') {
-        $app = Start-App "$Bin\SwiftFind.exe" $data
+        $app = Start-App "$Bin\Seekling.exe" $data
         try {
             [void](Wait-Rows $app { $args[0] -gt 0 } 120)
             Wait-Idle $app
-            "SwiftFind, $start start: ready after $([int]$app.Clock.Elapsed.TotalMilliseconds) ms"
+            "Seekling, $start start: ready after $([int]$app.Clock.Elapsed.TotalMilliseconds) ms"
             if ($start -eq 'first') {
                 foreach ($q in $searches) {
                     $t = foreach ($i in 1..$Rounds) {
@@ -102,10 +102,10 @@ try {
                     $ours[$q] = [pscustomobject]@{ Ms = Get-Median $t; Hits = Get-Rows $app }
                 }
                 Set-Query $app ''; Start-Sleep -Milliseconds 300; $app.Process.Refresh()
-                "SwiftFind: $(Get-Rows $app) files, $([int]($app.Process.PrivateMemorySize64 / 1MB)) MB private, $([int]($app.Process.WorkingSet64 / 1MB)) MB working set"
+                "Seekling: $(Get-Rows $app) files, $([int]($app.Process.PrivateMemorySize64 / 1MB)) MB private, $([int]($app.Process.WorkingSet64 / 1MB)) MB working set"
             }
         } finally { Stop-App $app }
     }
-    '{0,-22}{1,14}{2,12}{3,14}{4,12}' -f "median of $Rounds", 'SwiftFind ms', 'hits', 'Everything ms', 'hits'
+    '{0,-22}{1,14}{2,12}{3,14}{4,12}' -f "median of $Rounds", 'Seekling ms', 'hits', 'Everything ms', 'hits'
     foreach ($q in $searches) { '{0,-22}{1,14:n2}{2,12}{3,14:n2}{4,12}' -f $q, $ours[$q].Ms, $ours[$q].Hits, $theirs[$q].Ms, $theirs[$q].Hits }
 } finally { Remove-Item -Recurse -Force $tmp }

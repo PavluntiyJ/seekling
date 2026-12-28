@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds build\bin\sf.exe and build\bin\SwiftFind.exe.
+Builds build\bin\sf.exe and build\bin\Seekling.exe.
 .PARAMETER Dev
 Builds without optimization, which is quicker.
 #>
@@ -9,6 +9,6 @@ param([switch]$Dev)
 New-Item -ItemType Directory -Force $Bin | Out-Null
 $mode = if ($Dev) { @('--dev') } else { @() }
 Invoke-Tool blood (@('build', 'cli.main', '-o', 'build/bin/sf.exe') + $mode)
-Invoke-Tool blood (@('build', 'app.main', '-o', 'build/bin/SwiftFind.exe') + $mode)
+Invoke-Tool blood (@('build', 'app.main', '-o', 'build/bin/Seekling.exe') + $mode)
 & "$PSScriptRoot\resources.ps1" "$Bin\sf.exe"
-& "$PSScriptRoot\resources.ps1" "$Bin\SwiftFind.exe" -Manifest "$Root\res\app.manifest"
+& "$PSScriptRoot\resources.ps1" "$Bin\Seekling.exe" -Manifest "$Root\res\app.manifest"

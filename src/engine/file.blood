@@ -54,7 +54,7 @@ priv fn need(ok: bool, why: str) fails { BadFile } { if !ok { fail BadFile { why
 
 pub fn load(d: [u8]) -> Index needs { std.tasks.Tasks } fails { BadFile } {
     need(d.len() >= HEAD, "the file is too short")?
-    need(d[0..8].eq(MAGIC), "not a SwiftFind index")?
+    need(d[0..8].eq(MAGIC), "not a Seekling index")?
     let word: [u64; 7] = [0; 7]
     for i in 0..7u64 { word[i] = std.bytes.load_u64_le(d, 8 + i * 8) }
     let n = word[3]

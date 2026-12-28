@@ -83,7 +83,7 @@ priv fn end_session(l: Look) needs { Win, native.K32, std.sys.Fs } {
 
 /// Sees the window's messages first, for the end of the session. The window procedure can't do it: Windows
 /// calls it, so nothing can hand it file access. This one has no `needs` and wires its own.
-@c_fn("swiftfind_session")
+@c_fn("seekling_session")
 pub fn session_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, data: u64) -> i64 {
     let _ = (id, data)
     provide { Win, native.K32, std.sys.SystemFs } {

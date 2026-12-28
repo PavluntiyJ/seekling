@@ -41,7 +41,7 @@ priv fn label(path: str) -> str { path[0..2].clone() }
 
 test "the journal keeps an index equal to a fresh scan" (seed: u64) {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out = try journal_run(tmp.path().clone(), seed)
         tmp.close()?
         assert out is .Ok(_)
@@ -122,7 +122,7 @@ priv fn journal_run(top: str, seed: u64) needs { std.sys.Fs, K32, std.tasks.Task
 
 test "new files that take over the record numbers of deleted ones" {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try churn_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -217,7 +217,7 @@ test "a journal that was reset or has moved on asks for a rebuild" {
     assert continues(j, 7, 100) && continues(j, 7, 900)
     assert !continues(j, 8, 500) && !continues(j, 7, 99) && !continues(j, 7, 901)
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let .Some(h) = open_journal(label(tmp.path())) else { assert false; return }
         let ix = engine.Index.new()
         ix.journal = 12345
@@ -239,7 +239,7 @@ priv fn cmd(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { 
 
 test "long paths, junctions and folders without a journal" {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try long_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -387,7 +387,7 @@ test "a scan stops when the index is full" {
 
 test "a folder that became a junction is not followed, but the root of a scan is" {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try junction_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -441,7 +441,7 @@ priv fn junction_run(top: str) needs { std.sys.Fs, std.sys.Process, K32, std.tas
 
 test "a scan ends where the deepest path does" {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try depth_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -469,7 +469,7 @@ priv fn depth_run(top: str) needs { std.sys.Fs, K32, std.tasks.Tasks, std.test.A
 
 test "a level wider than a slice is listed whole" {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try wide_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -521,7 +521,7 @@ priv fn sized(ix: engine.Index) -> str {
 
 test "watching a folder keeps an index equal to a fresh scan" (seed: u64) {
     provide { std.sys.Host, K32, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out = try watch_run(tmp.path().clone(), seed)
         tmp.close()?
         assert out is .Ok(_)
@@ -557,7 +557,7 @@ priv fn watch_run(top: str, seed: u64) needs { std.sys.Fs, K32, std.tasks.Tasks,
 
 test "a full buffer is noticed, and a folder that goes ends the watching" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try full_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -566,7 +566,7 @@ test "a full buffer is noticed, and a folder that goes ends the watching" {
 
 test "a file is looked up by the name it has, capitals and all" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try named_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -623,7 +623,7 @@ test "drives that people pull out are not watched" {
 
 test "opening and closing eyes leaves nothing behind" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let top = tmp.path().clone()
         for i in 0..20u64 {
             let e = watch(top) ?? Eye {}
@@ -646,7 +646,7 @@ test "opening and closing eyes leaves nothing behind" {
 
 test "files are asked for their contents and dates" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try probe_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -756,7 +756,7 @@ priv fn documents_run(top: str) needs { std.sys.Fs, std.sys.Clock, K32, std.test
 
 test "documents and old text files are read" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try documents_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -764,12 +764,12 @@ test "documents and old text files are read" {
 }
 
 priv fn pdf_extra_run(top: str) needs { std.sys.Fs, std.sys.Clock, K32, std.test.Asserts } fails { std.sys.IoError } {
-    let pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 27 >>\nstream\nBT (SwiftFind PDF test) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    let pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 26 >>\nstream\nBT (Seekling PDF test) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
     put_file("$top\\sample.pdf", std.bytes.of_str(pdf))?
-    assert probed("content:\"swiftfind pdf\"", "$top\\sample.pdf") && !probed("content:absent", "$top\\sample.pdf")
+    assert probed("content:\"seekling pdf\"", "$top\\sample.pdf") && !probed("content:absent", "$top\\sample.pdf")
     // Pages can be damaged, and then nobody knows what is missing.
-    put_file("$top\\bad.pdf", b"%PDF-1.4 SwiftFind".to_vec())?
-    assert !probed("content:swiftfind", "$top\\bad.pdf") && !probed("!content:swiftfind", "$top\\bad.pdf")
+    put_file("$top\\bad.pdf", b"%PDF-1.4 Seekling".to_vec())?
+    assert !probed("content:seekling", "$top\\bad.pdf") && !probed("!content:seekling", "$top\\bad.pdf")
     // With an encoding the bytes count, not the text.
     assert probed("utf8content:endstream", "$top\\sample.pdf") && !probed("content:endstream", "$top\\sample.pdf")
     put_file("$top\\be.txt", [0, 0x41, 0, 0x62])?
@@ -784,7 +784,7 @@ priv fn pdf_extra_run(top: str) needs { std.sys.Fs, std.sys.Clock, K32, std.test
 test "pdf files are read, and files have times and a stamp" {
     provide { std.sys.Host, K32 } {
         assert is_far("\\\\server\\share\\docs") && !is_far("C:\\docs") && !is_far("")
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let out: Option<()> = try pdf_extra_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
@@ -796,7 +796,7 @@ test "links are not read, wherever they lead" {
     for (attrs, tag) in [(0x420u32, 0xA000_000Cu32), (0x410, 0xA000_0003), (0x420, 0), (0x10, 0), (0x40_0020, 0), (0x1020, 0), (0x4_0020, 0)] { assert unread(attrs, tag) }
     assert !unread(0x20, 0) && !unread(0x420, 0x9000_001A)
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let top = tmp.path().clone()
         let out: Option<()> = try {
             put_file("$top\\real.txt", b"needle".to_vec())?
@@ -839,12 +839,12 @@ test "only a drive letter has a journal" {
 
 test "a PDF file over the limit is not read" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let path = "${tmp.path()}\\a.pdf"
-        let pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 27 >>\nstream\nBT (SwiftFind PDF test) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+        let pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 26 >>\nstream\nBT (Seekling PDF test) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
         let out: Option<()> = try {
             put_file(path, std.bytes.of_str(pdf))?
-            let n = needle(b"swiftfind", .Auto)
+            let n = needle(b"seekling", .Auto)
             let stamp = std.sync.Atomic.new(1u64)
             assert pdf_holds(std.bytes.of_str(path), pdf.len(), n, stamp, 1) == .Some(true)
             assert pdf_holds(std.bytes.of_str(path), pdf.len() - 1, n, stamp, 1) is .None
@@ -856,7 +856,7 @@ test "a PDF file over the limit is not read" {
 
 test "the buffer of a watch is not freed while Windows may still write to it" {
     provide { std.sys.Host, K32 } {
-        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
         let top = tmp.path().clone()
         let .Some(e) = watch(top) else { assert false; return }
         let real = e.dir

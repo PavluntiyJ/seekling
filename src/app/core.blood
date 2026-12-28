@@ -2,7 +2,7 @@
 namespace app
 
 /// The product name, in one place.
-pub const NAME: str = "SwiftFind"
+pub const NAME: str = "Seekling"
 pub const VERSION: str = "0.2.0"
 
 @derive(Copy, Eq, Show)

@@ -156,9 +156,9 @@ pub shareable extern service Win {
 
 /// The addresses Windows calls back.
 pub extern service Procs {
-    @c_symbol("swiftfind_window") fn window() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
-    @c_symbol("swiftfind_list") fn list() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
-    @c_symbol("swiftfind_session") fn session() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
+    @c_symbol("seekling_window") fn window() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+    @c_symbol("seekling_list") fn list() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
+    @c_symbol("seekling_session") fn session() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
 }
 
 /// Calls through COM method tables. Only `main` can provide this.

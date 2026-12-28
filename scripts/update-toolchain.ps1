@@ -40,7 +40,7 @@ $cur = $cfg.$Target
 $oldVersion = [string]$cur.version
 $repo = [string]$cur.repo
 
-$headers = @{ 'User-Agent' = 'SwiftFind-Toolchain-Updater'; 'Accept' = 'application/vnd.github+json' }
+$headers = @{ 'User-Agent' = 'Seekling-Toolchain-Updater'; 'Accept' = 'application/vnd.github+json' }
 if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)" }
 
 function Get-AssetSpec([string]$Name, [string]$Tag) {
@@ -140,7 +140,7 @@ New-Item -ItemType Directory -Force $dlDir | Out-Null
 $dlFile = Join-Path $dlDir $picked.Spec.File
 if (-not (Test-Path -LiteralPath $dlFile)) {
     "Downloading $($picked.Asset.browser_download_url)"
-    Invoke-WebRequest -Uri $picked.Asset.browser_download_url -OutFile "$dlFile.part" -Headers @{ 'User-Agent' = 'SwiftFind-Toolchain-Updater' }
+    Invoke-WebRequest -Uri $picked.Asset.browser_download_url -OutFile "$dlFile.part" -Headers @{ 'User-Agent' = 'Seekling-Toolchain-Updater' }
     Move-Item -LiteralPath "$dlFile.part" -Destination $dlFile -Force
 }
 
@@ -162,7 +162,7 @@ if ($picked.Asset.digest) {
 if ($picked.Spec.Sums) {
     $sumsAsset = $picked.Release.assets | Where-Object { $_.name -eq $picked.Spec.Sums } | Select-Object -First 1
     if ($sumsAsset) {
-        $resp = Invoke-WebRequest -Uri $sumsAsset.browser_download_url -Headers @{ 'User-Agent' = 'SwiftFind-Toolchain-Updater' }
+        $resp = Invoke-WebRequest -Uri $sumsAsset.browser_download_url -Headers @{ 'User-Agent' = 'Seekling-Toolchain-Updater' }
         $sumsText = if ($resp.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($resp.Content) } else { [string]$resp.Content }
         $escaped = [regex]::Escape($picked.Spec.File)
         if ($sumsText -match "(?m)^([0-9a-fA-F]{64})\s+\*?$escaped\s*$") {

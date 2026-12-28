@@ -30,19 +30,19 @@ function Set-Dpi($App, [int]$Dpi) {
 function Get-Widths($App) { foreach ($i in 0..4) { [long][Sf.Ui]::SendMessageW($App.List, 0x101D, $i, 0) } }
 function Get-Focus($App) { [long][Sf.Ui]::SendMessageW($App.List, 0x100C, -1, 1) }
 
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "swiftfind-ui-$PID"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "seekling-ui-$PID"
 $data = "$tmp\data"; $live = "$tmp\live"; $id = "zq$PID$(Get-Random)"
 New-Item -ItemType Directory $data, $live | Out-Null
 try {
     # A DLL of Windows' own beside the program shows whose copy gets loaded, and does no harm if it is that.
-    Copy-Item "$Bin\SwiftFind.exe", "$Bin\sf.exe" $tmp
+    Copy-Item "$Bin\Seekling.exe", "$Bin\sf.exe" $tmp
     $planted = @('dwmapi', 'uxtheme', 'bcrypt', 'version', 'comctl32', 'cryptbase', 'textshaping', 'propsys', 'vcruntime140' | ForEach-Object { "$env:SystemRoot\System32\$_.dll" } | Where-Object { Test-Path $_ })
     Copy-Item $planted $tmp
     $skip = @(& "$Bin\sf.exe" volumes | ForEach-Object { if ($_ -match '^\s*([A-Z]:)' -and $Matches[1] -ne 'C:') { $Matches[1] } }) -join ','
     "theme=dark`nskip=$skip" | Set-Content "$data\settings.ini"
     1..3 | ForEach-Object { Set-Content "$live\$id-b$_.txt" 'x' }
     foreach ($n in 'one', 'two') { Set-Content "$live\$id-$n.cmd" "@echo x> `"%~dp0ran-$n`"" }
-    $app = Start-App "$tmp\SwiftFind.exe" $data
+    $app = Start-App "$tmp\Seekling.exe" $data
     try {
         [void](Wait-Rows $app { $args[0] -gt 0 } 60)
         Wait-Idle $app

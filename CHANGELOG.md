@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The program is now called Seekling; it was SwiftFind up to 0.2.0. It keeps its data in `%LOCALAPPDATA%\Seekling` and does not take over the old folder or the entry for starting with Windows.
 - `content:` no longer follows symbolic links. One that leads to a foreign server made Windows sign in there.
 - A damaged PDF, or `ansicontent:` with a character that the encoding doesn't have, could end the program.
 - A small document that claims to hold endless text no longer keeps a search busy: over 512 MB of text it is not read.

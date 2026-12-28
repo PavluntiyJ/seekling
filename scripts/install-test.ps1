@@ -6,8 +6,8 @@ Nothing is installed: LOCALAPPDATA and APPDATA point into that folder while it r
 Start menu are never used.
 #>
 $ErrorActionPreference = 'Stop'
-$tmp = [IO.Path]::Combine([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), "swiftfind-install-$PID")
-$names = 'SwiftFind.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt', 'LICENSE.txt', 'uninstall.ps1'
+$tmp = [IO.Path]::Combine([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), "seekling-install-$PID")
+$names = 'Seekling.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt', 'LICENSE.txt', 'uninstall.ps1'
 # Brackets, spaces and letters outside ASCII, which a script without a BOM can't spell out for 5.1.
 $odd = "odd [1] $([char]0xE9)$([char]0x416)"
 $release = "$tmp\release [x64]"
@@ -63,7 +63,7 @@ try {
         [void][IO.Directory]::CreateDirectory("$tmp\work [2]")
         Set-Location -LiteralPath "$tmp\work [2]"
         $said = Invoke-Install @{ To = "..\$odd\new [3]\..\app"; NoShortcut = $true }
-        Assert ($said -eq "SwiftFind is in $tmp\$odd\app") "it says: $said"
+        Assert ($said -eq "Seekling is in $tmp\$odd\app") "it says: $said"
         Test-Installed "$tmp\$odd\app"
         New-Dummy "$tmp\$odd\data\C-1.sfidx"
         Set-Location -LiteralPath "$tmp\$odd"
@@ -87,15 +87,15 @@ try {
         Assert (-not (Test-There "$tmp\b\app[1]")) 'the program folder stayed'
     }
     Test-Case 'the usual folders, and -KeepData' {
-        $to = "$env:LOCALAPPDATA\Programs\SwiftFind"
+        $to = "$env:LOCALAPPDATA\Programs\Seekling"
         Invoke-Install @{ NoShortcut = $true }
         Test-Installed $to
-        New-Dummy "$env:LOCALAPPDATA\SwiftFind\C-1.sfidx"
+        New-Dummy "$env:LOCALAPPDATA\Seekling\C-1.sfidx"
         Invoke-Uninstall @{ From = $to; KeepData = $true }
-        Assert (Test-There "$env:LOCALAPPDATA\SwiftFind\C-1.sfidx") '-KeepData did not keep the index'
+        Assert (Test-There "$env:LOCALAPPDATA\Seekling\C-1.sfidx") '-KeepData did not keep the index'
         Invoke-Install @{ NoShortcut = $true }
         Invoke-Uninstall @{ From = $to }
-        Assert (-not (Test-There "$env:LOCALAPPDATA\SwiftFind")) 'the data folder stayed'
+        Assert (-not (Test-There "$env:LOCALAPPDATA\Seekling")) 'the data folder stayed'
         Assert (-not (Test-There $to)) 'the program folder stayed'
     }
     Test-Case 'a portable copy' {
@@ -149,17 +149,17 @@ try {
         # Now the root is empty once the program is gone, and it can't be removed like a folder.
         [IO.Directory]::Delete("$tmp\root\sub")
         $said = Invoke-Uninstall @{ From = "$drive\"; Data = "$tmp\no-data" }
-        Assert (-not (Test-There "$tmp\root\SwiftFind.exe")) 'the program stayed'
-        Assert ("$said" -eq 'SwiftFind is removed') "it says: $said"
+        Assert (-not (Test-There "$tmp\root\Seekling.exe")) 'the program stayed'
+        Assert ("$said" -eq 'Seekling is removed') "it says: $said"
     }
     Test-Case 'the Start menu entry' {
-        $link = "$programs\SwiftFind.lnk"
+        $link = "$programs\Seekling.lnk"
         $to = "$tmp\linked [5]"
         Invoke-Install @{ To = "$tmp\other"; NoShortcut = $true }
         Assert (-not (Test-There $link)) '-NoShortcut made one'
         Invoke-Install @{ To = $to }
         $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
-        Assert ($target -eq "$to\SwiftFind.exe") "it leads to $target"
+        Assert ($target -eq "$to\Seekling.exe") "it leads to $target"
         Invoke-Uninstall @{ From = "$tmp\other" }
         Assert (Test-There $link) 'the entry of another copy went'
         Invoke-Uninstall @{ From = $to }
@@ -170,7 +170,7 @@ try {
         Invoke-Install @{ To = $to; NoShortcut = $true }
         Set-Location -LiteralPath $to
         Invoke-Uninstall @{ From = '.' } '.\uninstall.ps1'
-        Assert (-not (Test-There "$to\SwiftFind.exe")) 'the program stayed'
+        Assert (-not (Test-There "$to\Seekling.exe")) 'the program stayed'
     }
     Test-Case 'the installed uninstaller finds its own folder' {
         $to = "$tmp\own folder"

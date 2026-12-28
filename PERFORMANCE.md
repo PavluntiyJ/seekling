@@ -1,6 +1,6 @@
 # Performance
 
-Unless a section says otherwise, measured on 2026-12-26 with SwiftFind 0.1.1 on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
+Unless a section says otherwise, measured on 2026-12-26 with version 0.1.1 (then called SwiftFind) on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
 build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and `scripts\smoke.ps1`.
 
 ## Version 0.2.0
@@ -38,14 +38,14 @@ PDFs on that drive (123 files), peak memory with the loaded index 313 MB: `ext:p
 This is not an equal match:
 
 - The times were measured in different ways. Everything's is timed from outside, from sending the search over its IPC to getting the first 50 results back.
-  SwiftFind's is the one in its status bar, which does not include that round trip.
+  Seekling's is the one in its status bar, which does not include that round trip.
 - Everything also has the files that only administrators may see, so it has more files: 1.93 million against 1.71 million (13% more), and more under `C:\Windows`.
-- Everything came first, so some of the drive may have been cached for SwiftFind.
+- Everything came first, so some of the drive may have been cached for Seekling.
 - Only Everything 1.4 was measured.
 
 Everything used less private memory for each file, was faster at `ext:exe`, and covers more of the drive.
 
-| Search | SwiftFind | Results | Everything | Results |
+| Search | Seekling | Results | Everything | Results |
 |---|---|---|---|---|
 | `e` | 4.2 | 1,207,212 | 5.5 | 1,365,277 |
 | `re` | 2.1 | 225,785 | 9.6 | 271,184 |
@@ -57,7 +57,7 @@ Everything used less private memory for each file, was faster at `ext:exe`, and 
 | `size:>1gb` | 1.1 | 39 | 1.5 | 40 |
 | `path:windows` | 8.7 | 413,364 | 44 | 638,886 |
 
-| | SwiftFind | Everything |
+| | Seekling | Everything |
 |---|---|---|
 | First index, two runs | 4.4 s, 3.0 s | 12.2 s, 8.6 s |
 | Ready with a saved index | 0.13 s | 0.30 s |

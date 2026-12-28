@@ -35,7 +35,7 @@ function Get-Use($App) {
     $App.Process.Refresh()
     [pscustomobject]@{ Gdi = [Sf.Count]::GetGuiResources($App.Process.Handle, 0); User = [Sf.Count]::GetGuiResources($App.Process.Handle, 1); Handles = $App.Process.HandleCount; MB = [Math]::Round($App.Process.PrivateMemorySize64 / 1MB, 1) }
 }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "swiftfind-actions-$PID"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "seekling-actions-$PID"
 $data = "$tmp\data"; $slow = "$tmp\slow"; $drive = ''
 New-Item -ItemType Directory $data, "$slow\hush", "$slow\deep\er" | Out-Null
 try {
@@ -43,7 +43,7 @@ try {
     foreach ($n in 'one.txt', 'two.txt', 'hush\three.txt', 'deep\er\four.txt') { Set-Content "$slow\$n" 'x' }
     $drive = New-TestDrive $slow
     "skip=$skip`nhide=hush" | Set-Content "$data\settings.ini"
-    $app = Start-App "$Bin\SwiftFind.exe" $data
+    $app = Start-App "$Bin\Seekling.exe" $data
     try {
         Set-Query $app 'file:'
         [void](Wait-Rows $app { $args[0] -eq 3 } 30)
@@ -169,19 +169,19 @@ try {
         foreach ($m in 0x202, 0x100) { [void][Sf.Ui]::PostMessageW($app.List, $m, 0x1B, 0) }
         if (-not $app.Process.WaitForExit(8000)) { $app.Process.Kill(); $app.Process.WaitForExit(); throw 'failed: closed during a drag, it kept running without a window' }
         'ok  closing it during a drag ends it'
-        $app = Start-App "$Bin\SwiftFind.exe" $data
+        $app = Start-App "$Bin\Seekling.exe" $data
 
         # Many starts at once, half of them as Windows starts it at sign-in.
-        $more = foreach ($i in 1..15) { Start-Process "$Bin\SwiftFind.exe" -ArgumentList (@('--data', "`"$data`"") + @(if ($i % 2) { '--hidden' })) -PassThru }
+        $more = foreach ($i in 1..15) { Start-Process "$Bin\Seekling.exe" -ArgumentList (@('--data', "`"$data`"") + @(if ($i % 2) { '--hidden' })) -PassThru }
         foreach ($p in $more) { if (-not $p.WaitForExit(20000)) { $p.Kill(); throw 'failed: another copy kept running' } }
         $app.Process.Refresh()
         Assert (-not $app.Process.HasExited -and @($more | Where-Object ExitCode -NE 0).Count -eq 0) '15 more starts leave one copy'
     } finally { Stop-App $app }
     Start-Sleep -Milliseconds 500
-    Assert (@(Get-Process SwiftFind -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$Bin\SwiftFind.exe" }).Count -eq 0) 'nothing starts it again after it is closed'
+    Assert (@(Get-Process Seekling -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$Bin\Seekling.exe" }).Count -eq 0) 'nothing starts it again after it is closed'
 
     # What was seen while it ran is in the saved index. Without the tray icon a hidden start waits as a minimized window.
-    $app = Start-Process "$Bin\SwiftFind.exe" -ArgumentList '--data', "`"$data`"", '--hidden' -PassThru
+    $app = Start-Process "$Bin\Seekling.exe" -ArgumentList '--data', "`"$data`"", '--hidden' -PassThru
     $app = [pscustomobject]@{ Process = $app; Window = [IntPtr]::Zero; Edit = 0; List = 0 }
     try {
         $c = [Diagnostics.Stopwatch]::StartNew()
@@ -200,7 +200,7 @@ try {
     "Filename,Size,Date Modified,Date Created,Attributes`r`n`"Z:\Gone\report three.txt`",5,,,32`r`n" | Set-Content -NoNewline $list
     $skip = @(& "$Bin\sf.exe" volumes | ForEach-Object { if ($_ -match '^\s*([A-Z]:)') { $Matches[1] } }) -join ','
     "skip=$skip`nfolder=$shelf`nfilelist=$list`nshow_created=1`nshow_accessed=1" | Set-Content "$data\settings.ini"
-    $app = Start-App "$Bin\SwiftFind.exe" $data
+    $app = Start-App "$Bin\Seekling.exe" $data
     try {
         Set-Query $app 'file:report'
         Wait-Until { (Get-Rows $app) -eq 3 } 'a folder and a file list are searched together'
@@ -228,7 +228,7 @@ try {
     if (Test-Path $far) {
         "skip=$skip`nfolder=$far`nfilelist=$list`nshow_created=1" | Set-Content "$data\settings.ini"
         [IO.File]::WriteAllText($list, "Filename`r`n\\localhost\nowhere\report nine.txt`r`n")
-        $app = Start-App "$Bin\SwiftFind.exe" $data
+        $app = Start-App "$Bin\Seekling.exe" $data
         try {
             Set-Query $app 'file:report'
             Wait-Until { (Get-Rows $app) -eq 4 } 'a folder on a server is searched' 60

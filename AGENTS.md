@@ -1,4 +1,4 @@
-# Working on SwiftFind
+# Working on Seekling
 
 Rules that must hold:
 

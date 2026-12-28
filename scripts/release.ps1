@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Runs every check, then packs dist\SwiftFind-<version>-x64.zip with its checksums. Publishes nothing.
+Runs every check, then packs dist\Seekling-<version>-x64.zip with its checksums. Publishes nothing.
 .PARAMETER SkipChecks
 Packs what is already built. For trying the script out, not for a release.
 #>
@@ -17,11 +17,11 @@ if (-not $SkipChecks) {
     & pwsh -NoProfile -File "$PSScriptRoot\ci.ps1"
     if ($LASTEXITCODE -ne 0) { throw "ci.ps1 failed at stage $LASTEXITCODE" }
 }
-$name = "SwiftFind-$Version-x64"
+$name = "Seekling-$Version-x64"
 $stage = Join-Path $dist $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item "$Bin\SwiftFind.exe", "$Bin\sf.exe", "$Root\README.md", "$Root\CHANGELOG.md", "$Root\docs\QUERY.md", "$PSScriptRoot\install.ps1", "$PSScriptRoot\uninstall.ps1" $stage
+Copy-Item "$Bin\Seekling.exe", "$Bin\sf.exe", "$Root\README.md", "$Root\CHANGELOG.md", "$Root\docs\QUERY.md", "$PSScriptRoot\install.ps1", "$PSScriptRoot\uninstall.ps1" $stage
 Copy-Item "$Tools\$($Pins[0].Dir)\THIRD-PARTY-NOTICES.md" "$stage\THIRD-PARTY-NOTICES.md"
 Copy-Item "$Tools\$($Pins[0].Dir)\LICENSE" "$stage\BLOOD-LICENSE.txt"
 Copy-Item "$Tools\$($Pins[0].Dir)\UNICODE-LICENSE.txt" "$stage\UNICODE-LICENSE.txt"

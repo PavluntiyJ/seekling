@@ -4,7 +4,7 @@ Found a hole? Report it privately through GitHub's **Security -> Report a vulner
 
 ## What it can reach
 
-SwiftFind runs with your rights and nothing more. There is no service, no elevated helper and no IPC, so
+Seekling runs with your rights and nothing more. There is no service, no elevated helper and no IPC, so
 there is no path from another account into it. A planned elevated MFT helper was dropped once the normal scan was fast enough.
 
 It opens drives only to list folders, read names, sizes and dates, and read the change journal through
@@ -24,7 +24,7 @@ fail the check described under "Untrusted input" are left alone. If "Start with 
 
 ## Your index is private data
 
-An index lists every file name you can see. It is stored in `%LOCALAPPDATA%\SwiftFind`, which Windows
+An index lists every file name you can see. It is stored in `%LOCALAPPDATA%\Seekling`, which Windows
 keeps private to your account and administrators. It is not encrypted. `settings.ini` beside it has the searches you saved; recent searches are never written. A portable copy keeps it beside the program, so
 anyone who can read that folder can read your file names.
 
@@ -52,13 +52,13 @@ anyone who can read that folder can read your file names.
 
 ## DLLs beside the program
 
-Every DLL is loaded from System32 only, so one placed beside `SwiftFind.exe`, say in Downloads, is not picked up. The build sets this
+Every DLL is loaded from System32 only, so one placed beside `Seekling.exe`, say in Downloads, is not picked up. The build sets this
 in the program's header for the DLLs Windows loads at the start, and the program asks for the same rule for later ones. `scripts\ui.ps1` checks
-it with planted copies. Version 0.1.0 lacked this. It does not help against someone who can replace `SwiftFind.exe` itself.
+it with planted copies. Version 0.1.0 lacked this. It does not help against someone who can replace `Seekling.exe` itself.
 
 ## Residual risks
 
 - Any program running as you can read the index or send messages to the window. It could do the same with Explorer.
-- "More options" loads other programs' Explorer extensions into SwiftFind. The normal menu does not.
+- "More options" loads other programs' Explorer extensions into Seekling. The normal menu does not.
 - Programs are not signed. Check `SHA256SUMS.txt`.
 - Blood 0.0.25 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.

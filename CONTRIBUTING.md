@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking. SwiftFind is a small project: a bug report with steps to repeat it is as welcome as code.
+Thanks for looking. Seekling is a small project: a bug report with steps to repeat it is as welcome as code.
 
 ## Set up
 

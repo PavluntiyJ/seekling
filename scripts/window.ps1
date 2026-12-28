@@ -1,4 +1,4 @@
-# Helpers that drive SwiftFind's window with messages, never with the real mouse or keyboard.
+# Helpers that drive Seekling's window with messages, never with the real mouse or keyboard.
 Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace Sf -Name Ui -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
@@ -56,7 +56,7 @@ public static IntPtr Find(uint pid) {
     EnumWindows((h, l) => {
         uint p; GetWindowThreadProcessId(h, out p);
         var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64);
-        if (p == pid && s.ToString().StartsWith("SwiftFind-") && Shown(h)) { found = h; return false; }
+        if (p == pid && s.ToString().StartsWith("Seekling-") && Shown(h)) { found = h; return false; }
         return true;
     }, IntPtr.Zero);
     return found;

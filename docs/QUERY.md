@@ -1,6 +1,6 @@
 # Searching
 
-Results update as you type. Capitals matter only after `case:`. This is SwiftFind's own syntax: it looks like
+Results update as you type. Capitals matter only after `case:`. This is Seekling's own syntax: it looks like
 Everything's, but it is not fully compatible with it.
 
 | You type | It finds |

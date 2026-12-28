@@ -823,7 +823,7 @@ priv fn theme_of(l: Look) -> Theme { std.hot.try_with_box<Data, Theme>(l.data) {
 /// Whether the window reads what `lp` points to for this message. Any program can send one that points nowhere.
 priv fn points(m: u32) -> bool { m == 0x0024 || m == 0x002B || m == 0x004E || m == 0x02E0 }
 
-@c_fn("swiftfind_window")
+@c_fn("seekling_window")
 pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
     if lp == 0 && points(m) { return Win.def_proc(h, m, w, lp) }
     let .Some(l) = look(h) else { return Win.def_proc(h, m, w, lp) }
@@ -949,7 +949,7 @@ pub fn set_filter(l: Look, k: u64) needs { Win } {
 pub const HEADS: [str; 7] = ["Name", "Path", "Size", "Type", "Modified", "Created", "Accessed"]
 
 /// Draws the column headers, which have no dark theme of their own.
-@c_fn("swiftfind_list")
+@c_fn("seekling_list")
 pub fn list_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, main: u64) -> i64 needs { Win } {
     let _ = id
     // The box a name is edited in, in the theme's colours.

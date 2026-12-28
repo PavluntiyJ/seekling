@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-SwiftFind.exe (src/app)                  sf.exe (src/cli)
+Seekling.exe (src/app)                  sf.exe (src/cli)
   window thread   search thread   index threads (journal drives, other drives)
         \              |              /
           Db: one index per drive, behind a mutex
@@ -58,16 +58,16 @@ Drives without a journal have their own thread, so that a long scan never holds 
 
 ### Container layers
 
-The leak below `Containers\Layers` is not SwiftFind's own: any program that walks the folder sets it off. It was recorded on 2026-12-28 on a desktop PC with 32 GB of
+The leak below `Containers\Layers` is not Seekling's own: any program that walks the folder sets it off. It was recorded on 2026-12-28 on a desktop PC with 32 GB of
 memory and Windows 11 build 26300, with a sample every 30 seconds. "Files held" are the live objects with the pool tag of `wcifs`.
 
 | When | What ran | Files held | Kernel memory |
 |---|---|---|---|
-| 11:54 to 16:18 | this project's tests, SwiftFind, a game | 610 in every sample | 1.0 to 2.0 GB |
+| 11:54 to 16:18 | this project's tests, Seekling, a game | 610 in every sample | 1.0 to 2.0 GB |
 | 16:18 to 16:20 | a coding agent adding up the size of `C:\ProgramData` | 610 to 88,000 | 1.8 to 2.8 GB |
 | 16:21 to 16:22 | the same for `ProgramData\Microsoft` | 99,000 to 269,000 | 2.9 to 3.4 GB |
 | 16:22 to 16:24 | the same for the `Windows` folder in it, then for `Containers` | 269,000 to 540,000 | 3.4 to 4.4 GB |
-| 16:24 to 18:19 | other work, SwiftFind too; that agent had finished | 540,200 in every sample | 3.7 to 5.2 GB |
+| 16:24 to 18:19 | other work, Seekling too; that agent had finished | 540,200 in every sample | 3.7 to 5.2 GB |
 
 The agent used plain PowerShell listings. Its commands and the growth match to within a sample, and nothing was given back in the two hours after they ended.
 

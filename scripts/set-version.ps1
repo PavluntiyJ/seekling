@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Sets the SwiftFind release version consistently across VERSION, src\app\core.blood,
+Sets the Seekling release version consistently across VERSION, src\app\core.blood,
 src\app\package.blood, src\cli\package.blood, and CHANGELOG.md.
 .PARAMETER Version
 New semantic version, for example '0.2.1'.

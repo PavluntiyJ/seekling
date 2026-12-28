@@ -1,4 +1,4 @@
-/// The kernel32 calls SwiftFind makes. All are thread-safe.
+/// The kernel32 calls Seekling makes. All are thread-safe.
 namespace native
 
 pub shareable extern service K32 {

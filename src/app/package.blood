@@ -1,4 +1,4 @@
-/// SwiftFind's window: a thin Win32 front end over `engine` and `native`.
+/// Seekling's window: a thin Win32 front end over `engine` and `native`.
 Package {
     name: "app"
     version: "0.2.0"
@@ -6,8 +6,8 @@ Package {
     deps: [Dep { name: "engine" }, Dep { name: "native", allow_ffi: true }]
     windows: Windows {
         icon: "app.ico"
-        product: "SwiftFind"
-        description: "SwiftFind"
+        product: "Seekling"
+        description: "Seekling"
         copyright: "Copyright (c) 2026 PavluntiyJ. MIT License."
     }
     ffi: Ffi {

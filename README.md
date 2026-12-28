@@ -1,8 +1,8 @@
-# SwiftFind
+# Seekling
 
 Finds files and folders by name on Windows 11, as fast as you can type. It is native, works entirely
 offline, and is written in [Blood](https://github.com/anomalyco/blood), a young systems language with ownership checks and no garbage collector.
-"SwiftFind" is a working name. The project is not connected with voidtools or Everything, which inspired it.
+The project is not connected with voidtools or Everything, which inspired it.
 
 - Indexes every local drive that Windows can read by itself (NTFS, ReFS, FAT, FAT32, exFAT). On the development machine a drive with 1.7 million files takes 4 to 8 seconds the first time.
 - Opens with results in about a sixth of a second after that.
@@ -20,7 +20,7 @@ Measured numbers and how to repeat them are in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Run it
 
-Unpack the release and start `SwiftFind.exe`. For a portable copy that keeps its data beside it, put an
+Unpack the release and start `Seekling.exe`. For a portable copy that keeps its data beside it, put an
 empty file named `portable.txt` in the same folder. To install it for your user, run
 `powershell -ExecutionPolicy Bypass -File install.ps1` in the unpacked folder; `uninstall.ps1`, run the same way,
 removes it together with its indexes.
@@ -119,12 +119,12 @@ The table compares with Everything 1.4 only, going by measurements in [PERFORMAN
 [FAQ](https://www.voidtools.com/faq/) and [documentation](https://www.voidtools.com/support/everything/) in December 2026. The numbers are not an
 equal match:
 
-- The times were measured in different ways. SwiftFind's search time is the one it shows in its status bar; Everything's is timed from outside, from
+- The times were measured in different ways. Seekling's search time is the one it shows in its status bar; Everything's is timed from outside, from
   sending the search to getting the first 50 results back.
-- The number of files differs: 1.71 million for SwiftFind, 1.93 million for Everything.
-- Everything ran first, so some of the drive may have been cached for SwiftFind.
+- The number of files differs: 1.71 million for Seekling, 1.93 million for Everything.
+- Everything ran first, so some of the drive may have been cached for Seekling.
 
-| | SwiftFind | Everything |
+| | Seekling | Everything |
 |---|---|---|
 | NTFS without administrator rights or a service | yes, through the unprivileged journal call; the first scan lists folders, so it takes seconds | needs its service or administrator rights |
 | Names, paths, sizes, dates, wildcards, regular expressions, groups | yes | yes |
