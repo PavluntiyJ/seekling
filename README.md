@@ -64,7 +64,7 @@ scripts\ci.ps1
 | `smoke.ps1` | drives the real window and times it; `-AllDrives` includes real drives without a journal |
 | `ui.ps1` | checks names for screen readers, scaling, Enter, selection and DLL loading in the real window |
 | `install-test.ps1` | checks `install.ps1` and `uninstall.ps1` with stand-in files, under the PowerShell that runs it |
-| `mutants.ps1` | puts 85 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
+| `mutants.ps1` | puts 91 bugs into copies of the source, one at a time, and checks that the tests notice (3 minutes) |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A file or folder whose name ends in a dot or a space is no longer opened, because Windows would drop that and could open another file: `x.exe` instead of `x.exe.`. A message says so.
+
 ## 0.1.3
 
 - Searches with `path:`, `exact:` and rare or non-ASCII text are faster, and a search that a newer one replaced stops sooner.

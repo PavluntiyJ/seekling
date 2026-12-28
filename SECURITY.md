@@ -23,7 +23,8 @@ anyone who can read that folder can read your file names.
   file hangs from the root through folders only. Anything wrong means a rebuild. The checksum finds damage; it does not prove who
   wrote the file, so a program running as you can still plant a well-formed index with false names.
 - Opening a result, showing it in its folder and "More options" hand Windows a full path on a drive letter and nothing else, whatever
-  the index says: no empty, `.` or `..` part, no `/`, second colon or control character. Windows itself still drops dots and spaces at the end of a name.
+  the index says: no empty part, none that ends in a dot or a space, no `/`, second colon or control character. Windows drops dots and spaces at the end of a name,
+  so `x.exe.` would open `x.exe`; the program says that it did not open such a file.
 - Journal and MFT records: every length and offset is checked, and bad ones are skipped. Random bytes are part of the tests.
 - Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed. The folder scan
   stops at the same depth, does not enter junctions or links, and on drives without NTFS lists a folder once if the driver gives it an id.

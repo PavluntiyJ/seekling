@@ -95,8 +95,13 @@ test "a path with a part that isn't a name is not opened" {
     for bad in ["C:/", "C:/a", "C:\\a/b", "C:\\a\\..\\/b", "C:\\a.txt:x.exe", "C:\\a:\\b", "C:\\:x", "C:\\a\nb", "C:\\a\tb\\c", "C:\\x\\\u{1}", "C:\\\u{1f}"] { assert openable(bad) is .None }
 }
 
-test "names that NTFS can hold are still opened" {
-    for good in ["C:\\", "C:\\a.", "C:\\a \\b", "C:\\...", "C:\\...\\x", "C:\\.. \\x", "C:\\. ", "C:\\..a\\b..", "C:\\.gitignore", "C:\\Program Files (x86)\\x y.exe", "C:\\Ünïcödé\\файл 文.txt", "c:\\é", "C:\\a;b,c&d%e!f'g^h{i}[j]#k~l+m=n@o$$p\u{7f}"] {
+test "a name that Windows would shorten is not opened" {
+    // NTFS can hold these, but Windows drops the dots and spaces at the end: `x.exe.` would run `x.exe`.
+    for bad in ["C:\\x.exe.", "C:\\x.exe ", "C:\\x.exe...", "C:\\x.exe. .", "C:\\a.\\x.exe", "C:\\a \\x.exe", "C:\\...", "C:\\...\\x", "C:\\.. \\x", "C:\\. ", "C:\\ ", "C:\\..a\\b..", "C:\\файл."] { assert openable(bad) is .None }
+}
+
+test "other names that NTFS can hold are still opened" {
+    for good in ["C:\\", "C:\\ a", "C:\\..a\\..b", "C:\\a. b\\c .txt", "C:\\a..b", "C:\\.gitignore", "C:\\Program Files (x86)\\x y.exe", "C:\\Ünïcödé\\файл 文.txt", "c:\\é", "C:\\a;b,c&d%e!f'g^h{i}[j]#k~l+m=n@o$$p\u{7f}"] {
         assert openable(good) == .Some(good.clone())
     }
     assert openable("C:") == .Some("C:\\")

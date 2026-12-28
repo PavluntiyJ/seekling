@@ -8,6 +8,13 @@ priv fn paths(l: Look, most: u64) -> Vec<str> needs { Win } {
     std.hot.try_with_box<Data, Vec<str>>(l.data) { d => paths_at(d, at) } ?? []
 }
 
+/// Says why nothing happened to `n` results whose paths Windows would take for something else.
+priv fn refused(l: Look, n: u64) needs { Win } {
+    if n == 0 { return }
+    let what = if n == 1 { "This file or folder was" } else { "${grouped(n)} files or folders were" }
+    let _ = Win.message_box(l.h, wide("$what not opened.\n\nA name in the path ends in a dot or a space, or has a character that Windows doesn't allow. Windows could open a different file instead."), wide(NAME), 0x30)
+}
+
 /// Runs a shell verb on a file. `invoke` sends it through the file's own menu, as Properties needs.
 priv fn run(l: Look, path: str, verb: str, invoke: bool) -> bool needs { Win } {
     let .Some(full) = openable(path) else { return false }
@@ -29,23 +36,28 @@ priv fn run(l: Look, path: str, verb: str, invoke: bool) -> bool needs { Win } {
 pub fn open_selected(l: Look) needs { Win } {
     let all = paths(l, 1000)
     if all.len() > 10 && Win.message_box(l.h, wide("Open ${all.len()} files?"), wide(NAME), 0x34) != 6 { return }
-    for p in all { let _ = run(l, p, "", false) }
+    let bad: u64 = 0
+    for p in all { if openable(p) is .None { bad += 1 } else { let _ = run(l, p, "", false) } }
+    refused(l, bad)
 }
 
 /// Opens each file's folder with the file selected.
 pub fn reveal_selected(l: Look) needs { Win } {
+    let bad: u64 = 0
     for p in paths(l, 10) {
-        let .Some(full) = openable(p) else { continue }
+        let .Some(full) = openable(p) else { bad += 1; continue }
         let id = Win.pidl(wide(full))
         if id == 0 { continue }
         let _ = Win.reveal(id, 0, 0, 0)
         Win.drop_pidl(id)
     }
+    refused(l, bad)
 }
 
 pub fn properties(l: Look) needs { Win } {
     let all = paths(l, 1)
-    if all.len() > 0 { let _ = run(l, all[0], "properties", true) }
+    if all.len() == 0 { return }
+    if openable(all[0]) is .None { refused(l, 1) } else { let _ = run(l, all[0], "properties", true) }
 }
 
 /// Copies the selected paths, or only their names, one to a line.
@@ -134,7 +146,7 @@ priv fn method(this: u64, slot: u64) -> u64 needs { Win } {
 priv fn explorer_menu(l: Look, p: Point) needs { Win, Com } {
     let all = paths(l, 1)
     if all.len() == 0 { return }
-    let .Some(full) = openable(all[0]) else { return }
+    let .Some(full) = openable(all[0]) else { refused(l, 1); return }
     let id = Win.pidl(wide(full))
     if id == 0 { return }
     defer Win.drop_pidl(id)
