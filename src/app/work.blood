@@ -25,10 +25,11 @@ pub struct Db {
     pub gen: u64
     /// The query on screen, so that only changes that matter refresh it.
     pub watch: Option<engine.Query>
+    pub runs: Runs = Runs {}
 }
 
-/// `most` is how many files may be asked about, less only in tests.
-pub struct Ask { pub text: str, pub filter: u64, pub sort: engine.SortBy, pub desc: bool, pub mine: u64, pub own: Vec<(str, str)> = [], pub by: ByDisk = .No, pub most: u64 = native.MAX_READ }
+/// `by_runs` sorts by how often files were opened, and `sort` is by name then. `most` is how many files may be asked about, less only in tests.
+pub struct Ask { pub text: str, pub filter: u64, pub sort: engine.SortBy, pub desc: bool, pub mine: u64, pub own: Vec<(str, str)> = [], pub by: ByDisk = .No, pub by_runs: bool = false, pub most: u64 = native.MAX_READ }
 
 /// An order by dates that only the disk knows.
 @derive(Copy)
@@ -91,10 +92,11 @@ pub struct Mail {
     pub dated: Vec<(u64, u64, u32, u32)> = []
 }
 
-/// Asks for the dates that aren't in the index. On a thread of its own, since a server that is gone answers late.
-pub fn dater(mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires) needs { Win, native.K32 } {
+/// Asks for the dates that aren't in the index, and saves what was counted. On a thread of its own, since a server that is gone answers late.
+pub fn dater(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires, dir: str) needs { Win, native.K32, std.sys.Fs } {
     loop {
         let _ = Win.wait(w.dates, 0xFFFF_FFFF)
+        save_runs(db, dir)
         let (rows, quit) = mail.with_mutex { mut m => (std.mem.take(mut m.undated), m.quit) }
         if quit { return }
         let found: Vec<(u64, u64, u32, u32)> = []
@@ -374,10 +376,17 @@ pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.A
     let lists: Vec<Vec<u32>> = []
     let keyed: Vec<engine.Sortable> = []
     let stale = false
+    // The results that were opened before, and how often.
+    let opened: Vec<(u32, u32)> = []
+    let counts = a.by_runs || engine.asks_runs(q)
     db.with_mutex { mut d =>
         out.gen = d.gen
         out.bases = bases(d)
         for i in 0..d.vols.len() {
+            if counts {
+                q.counted = d.runs.rows(d.vols[i].ix)
+                if a.by_runs { for c in q.counted { opened.push((out.bases[i].to_u32() + c.0, c.1)) } }
+            }
             let bits = engine.find_bits_in(d.vols[i].ix, q, std.bytes.of_str(d.vols[i].source), stamp, a.mine)
             if stamp.load(.Relaxed) != a.mine { stale = true; break }
             engine.leave_hidden(mut bits, d.vols[i].cut)
@@ -410,9 +419,10 @@ pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.A
     }
     if stamp.load(.Relaxed) != a.mine { return .None }
     let by_disk = !(a.by is .No)
-    if a.desc && !by_disk { out.rows.reverse() }
+    if a.desc && !by_disk && !a.by_runs { out.rows.reverse() }
     if !refine(db, q, a.most, mut out, stamp, again) { return .None }
     if by_disk && out.error.len() == 0 && !sort_by_disk(db, a, mut out, stamp, again || q.late.len() > 0) { return .None }
+    if a.by_runs { out.rows = engine.by_runs(std.mem.take(mut out.rows), opened, a.desc) }
     if q.limit > 0 { out.rows.truncate(std.num.min(out.rows.len(), q.limit)) }
     out.ns = std.perf.now_ns() - t
     .Some(out)

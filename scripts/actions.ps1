@@ -243,6 +243,57 @@ try {
             Wait-Until { Test-Path "$shelf\in\elf.txt" } 'and can be renamed'
         } finally { Stop-App $app }
     } else { '--  a folder on a server: not tried, this account may not use the share' }
+
+    # What is opened is counted, on the disk soon after, and first when sorted by that.
+    $data = "$tmp\data3"; $shelf = "$tmp\used"
+    New-Item -ItemType Directory $data, $shelf | Out-Null
+    Set-Content "$shelf\go.cmd" '@echo x>>"%~dp0ran.log"'; Set-Content "$shelf\aa.cmd" '@rem'
+    "skip=$skip`nfolder=$shelf`nshow_runs=1`nsort=7`ndesc=1" | Set-Content "$data\settings.ini"
+    $app = Start-App "$Bin\Seekling.exe" $data
+    try {
+        Set-Query $app 'ext:cmd'
+        Wait-Until { (Get-Rows $app) -eq 2 } 'nothing was opened yet'
+        foreach ($i in 1..2) {
+            Select-File $app 'go.cmd'
+            Send-Key $app 0x0D
+            Wait-Until { (Test-Path "$data\runs.txt") -and (Get-Content -Raw "$data\runs.txt") -ceq "$i`t$shelf\go.cmd`n" } "opening a file is counted ($i)"
+        }
+        Wait-Until { (Test-Path "$shelf\ran.log") } 'and it did open'
+        Set-Query $app 'runcount:2'
+        Wait-Until { (Get-Rows $app) -eq 1 } 'it is found by its count'
+        Select-File $app 'go.cmd'
+        $e = Open-Name $app
+        [void][Sf.Ui]::SendText($e, 0x0C, 0, 'zz.cmd')
+        [void][Sf.Ui]::PostMessageW($e, 0x100, 0x0D, 0)
+        Wait-Until { (Get-Content -Raw "$data\runs.txt") -ceq "2`t$shelf\zz.cmd`n" } 'the count follows a renamed file'
+        # Without a selection Enter in the search box opens the first result: by name that would be aa.cmd.
+        Set-Query $app 'ext:cmd'
+        Wait-Until { (Get-Rows $app) -eq 2 } 'both are listed'
+        [void][Sf.Ui]::PostMessageW($app.Edit, 0x100, 0x0D, 0)
+        Wait-Until { (Get-Content -Raw "$data\runs.txt") -ceq "3`t$shelf\zz.cmd`n" } 'the most opened is first'
+    } finally { Stop-App $app }
+    "count_runs=0`n$(Get-Content -Raw "$data\settings.ini")" -replace '(?m)^(count_runs|show_runs)=1\r?\n', '' | Set-Content "$data\settings.ini"
+    $app = Start-App "$Bin\Seekling.exe" $data
+    try {
+        Set-Query $app 'runcount:3'
+        Wait-Until { (Get-Rows $app) -eq 1 } 'the next start knows the counts'
+        $was = (Get-Item "$shelf\ran.log").Length
+        [void][Sf.Ui]::PostMessageW($app.Edit, 0x100, 0x0D, 0)
+        Wait-Until { (Get-Item "$shelf\ran.log").Length -gt $was } 'a file is opened with counting off'
+        # The gear menu, View, Times Opened.
+        [void][Sf.Ui]::PostMessageW([Sf.Ui]::GetDlgItem($app.Window, 3), 0xF5, 0, 0)
+        $c = [Diagnostics.Stopwatch]::StartNew()
+        while (($menu = [Sf.Ui]::Menu($app.Process.Id)) -eq [IntPtr]::Zero) { if ($c.Elapsed.TotalSeconds -gt 5) { throw 'no menu' }; Start-Sleep -Milliseconds 20 }
+        Start-Sleep -Milliseconds 100
+        foreach ($k in 0x28, 0x28, 0x27, 0x28, 0x28, 0x28, 0x0D) { [void][Sf.Ui]::PostMessageW($menu, 0x100, $k, 0); Start-Sleep -Milliseconds 60 }
+        $wide = { $n = 0; foreach ($i in 0..7) { $n += [long][Sf.Ui]::SendMessageW($app.List, 0x101D, $i, 0) }; $n }
+        Wait-Until { [long][Sf.Ui]::SendMessageW($app.List, 0x101D, 7, 0) -gt 0 } 'the column is switched on in the menu'
+        $r = [Sf.Ui]::SendMessageW($app.List, 0x101D, 1, 0)
+        Assert ((& $wide) -le 1080 * [Sf.Ui]::SendMessageW($app.List, 0x101D, 7, 0) / 70 -and [long]$r -ge 160) "and fits into the window (paths are $r wide)"
+        Start-Sleep -Milliseconds 300
+        if ($Picture) { Save-Picture $app ($Picture -replace '(\.\w+)$', '-runs$1') }
+    } finally { Stop-App $app }
+    Assert ((Get-Content -Raw "$data\runs.txt") -ceq "3`t$shelf\zz.cmd`n") 'and is not counted'
 } finally {
     if ($drive) { Remove-TestDrive $drive }
     Remove-Item -Recurse -Force $tmp

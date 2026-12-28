@@ -247,6 +247,7 @@ priv fn test_row(ix: Index, q: Query, l: Leaf, i: u64, ups: Vec<u8>, source: [u8
             false
         }
         .FileListName(text) => has(source, text),
+        .Runs { .. } => i < ups.len() && ups[i] != 0,
         .Path(text) => {
             let p = ix.parent[i]
             let up: u8 = if p == NONE { 0 } else { ups[p.to_u64()] }
@@ -407,6 +408,7 @@ pub fn find_bits_in(ix: Index, q: Query, source: [u8], stamp: std.sync.Atomic<u6
             .InFolder(text) => inside_folders(ix, text, stamp, mine),
             .Parent(text) => exact_folders(ix, text, stamp, mine),
             .Empty => empty_flags(ix),
+            .Runs { lo, hi } => run_flags(ix, q.counted, lo, hi),
             _ => [],
         })
         if stamp.load(.Relaxed) != mine { return [] }
@@ -601,7 +603,7 @@ pub fn any_match(ix: Index, q: Query, rows: Vec<u32>) -> bool {
     // A folder or structural term depends on other rows, so any change might matter.
     for l in q.leaves {
         match l {
-            .Path { .. } | .InFolder { .. } | .Parent { .. } | .Empty | .FileList { .. } => return true,
+            .Path { .. } | .InFolder { .. } | .Parent { .. } | .Empty | .FileList { .. } | .Runs { .. } => return true,
             _ => {}
         }
     }

@@ -47,7 +47,7 @@ part of Windows.
 
 Right-click a result for the rest, such as hiding its folder, or every folder of that name, from the results.
 
-The gear menu has the theme, a global shortcut, bold matches and date columns, the indexed drives, folders and file lists, the hidden folders, running in the notification area, and
+The gear menu has the theme, a global shortcut, bold matches, columns for more dates and for how often you opened a file, the indexed drives, folders and file lists, the hidden folders, running in the notification area, and
 starting with Windows. That last one is off until you tick it. It is one value under `HKCU\...\CurrentVersion\Run`; nothing starts the program again once it
 has ended, and a second start only shows the window there is.
 `settings.ini` in the data folder holds the same settings; `hotkey=` there takes any combination, `skip=` lists the
@@ -83,7 +83,7 @@ scripts\ci.ps1
 | `headless.ps1` | runs one of these scripts on a hidden desktop at low priority, so that no window gets in your way |
 | `install-test.ps1` | checks `install.ps1` and `uninstall.ps1` with stand-in files, under the PowerShell that runs it |
 | `compare.ps1` | times the same searches here and in an installed Everything 1.4, which runs as a separate instance |
-| `mutants.ps1` | puts 237 bugs into copies of the source, one at a time, and checks that the tests notice |
+| `mutants.ps1` | puts 249 bugs into copies of the source, one at a time, and checks that the tests notice |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 
@@ -131,6 +131,7 @@ equal match:
 | Rename, delete, copy, cut, drag, Explorer's menu | yes | yes |
 | Hidden folders, saved and recent searches, type words such as `video:` | yes | yes |
 | Search in file contents, duplicates, created and accessed dates, filters of your own | yes; created and accessed dates are read from the disk when asked for | yes |
+| How often a file was opened, as a column, an order and a search word | yes | yes |
 | Network drives | yes, when switched on; followed while the program runs, no timer | yes |
 | One folder instead of a whole drive | yes, also on a server | yes |
 | Text in Word, Excel, PowerPoint, OpenDocument and EPUB files | yes, built in | through filters that are installed in Windows |

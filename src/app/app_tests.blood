@@ -111,10 +111,10 @@ test "other names that NTFS can hold are still opened" {
 }
 
 test "a column that is not there does not sort" {
-    for col in [-1i32, -2147483648, 7, 8, 2147483647] { assert clicked(col, 0, false) is .None }
+    for col in [-1i32, -2147483648, 8, 9, 2147483647] { assert clicked(col, 0, false) is .None }
     // Another column, the same one again, and the two that start downwards.
     assert clicked(1, 0, true) == .Some((1u64, false)) && clicked(1, 1, false) == .Some((1u64, true)) && clicked(1, 1, true) == .Some((1u64, false))
-    assert clicked(2, 0, false) == .Some((2u64, true)) && clicked(4, 0, false) == .Some((4u64, true)) && clicked(0, 4, true) == .Some((0u64, false))
+    assert clicked(2, 0, false) == .Some((2u64, true)) && clicked(4, 0, false) == .Some((4u64, true)) && clicked(7, 0, false) == .Some((7u64, true)) && clicked(0, 4, true) == .Some((0u64, false))
 }
 
 test "kinds of file are remembered only so far" {

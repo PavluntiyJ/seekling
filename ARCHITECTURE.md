@@ -140,6 +140,9 @@ and memory is bounded by the largest part allowed. Windows has filters for this 
 
 Such results are not refreshed when files change: a search that reads thousands of files would run over and over while anything at all happens on the drive.
 
+How often files were opened is no part of an index. `runs.txt` has at most 2,000 paths; a search that needs the counts first looks up the rows of those paths, by their names in the name order and then up their folders.
+The order by count takes the few counted rows out of the name order and puts them first or last. The thread that asks for dates writes the file.
+
 Duplicates are found by a 64-bit hash of the folded name, the size, or both. With terms that ask the disk they are looked for twice: before, so that
 fewer files are asked, and after, because a file whose twin was ruled out is no duplicate any more.
 

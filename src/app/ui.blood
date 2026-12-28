@@ -61,10 +61,11 @@ pub struct Look {
     pub highlight: bool = true
     pub show_created: bool = false
     pub show_accessed: bool = false
+    pub show_runs: bool = false
 }
 
 /// One row as text.
-pub struct Cell { pub id: u64, pub name: str, pub folder: str, pub size: str, pub kind: str, pub date: str, pub created: str = "", pub accessed: str = "", pub icon: i32 }
+pub struct Cell { pub id: u64, pub name: str, pub folder: str, pub size: str, pub kind: str, pub date: str, pub created: str = "", pub accessed: str = "", pub runs: str = "", pub icon: i32 }
 
 pub linear struct Data {
     pub db: std.sync.Shared<std.sync.Mutex<Db>>
@@ -104,8 +105,10 @@ priv const MAX_DATES: u64 = 4096
 /// The width of their columns.
 pub const DATE_WIDTH: i32 = 126
 
-/// Whether one of the last two columns is there.
-pub fn extra_column(l: Look, col: u64) -> bool { (col == 5 && l.show_created) || (col == 6 && l.show_accessed) }
+pub const RUNS_WIDTH: i32 = 70
+
+/// Whether one of the last three columns is there.
+pub fn extra_column(l: Look, col: u64) -> bool { (col == 7 && l.show_runs) || (col == 5 && l.show_created) || (col == 6 && l.show_accessed) }
 
 pub fn px(l: Look, n: i32) -> i32 { n * l.dpi / 96 }
 
@@ -390,7 +393,7 @@ pub fn ask(l: Look) needs { Win } {
         d.enter = false
         let mine = d.stamp.with { s => s.fetch_add(1, .AcqRel) } + 1
         let by: ByDisk = match l.sort { 5 => .Created, 6 => .Accessed, _ => .No }
-        d.mail.with_mutex { mut m => m.ask = .Some(Ask { text: text.clone(), filter: l.filter, sort, desc: l.desc, mine, own: d.settings.own.clone(), by }) }
+        d.mail.with_mutex { mut m => m.ask = .Some(Ask { text: text.clone(), filter: l.filter, sort, desc: l.desc, mine, own: d.settings.own.clone(), by, by_runs: l.sort == 7 }) }
         let _ = Win.set_event(d.wires.find)
     }
 }
@@ -547,9 +550,12 @@ priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
     d.cell = Cell { id: i, name: "", folder: "", size: "", kind: "", date: "", icon: 0 }
     if i >= d.found.rows.len() { return .None }
     let (v, r) = locate(d.found.bases, d.found.rows[i])
-    let (path, dir, size, mtime, source) = d.db.with_mutex { mut x =>
-        if x.gen != d.found.gen || v >= x.vols.len() { ("", false, 0u64, 0u32, "") } else {
-            (x.vols[v].ix.path(r), x.vols[v].ix.is_dir(r), x.vols[v].ix.size[r], x.vols[v].ix.mtime[r], x.vols[v].source.clone())
+    let count = d.settings.show_runs
+    let (path, dir, size, mtime, source, runs) = d.db.with_mutex { mut x =>
+        if x.gen != d.found.gen || v >= x.vols.len() { ("", false, 0u64, 0u32, "", 0u32) } else {
+            let path = x.vols[v].ix.path(r)
+            let runs = if count { x.runs.of(path) } else { 0 }
+            (path, x.vols[v].ix.is_dir(r), x.vols[v].ix.size[r], x.vols[v].ix.mtime[r], x.vols[v].source.clone(), runs)
         }
     }
     if path.len() == 0 { return .None }
@@ -575,6 +581,7 @@ priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
     d.cell.name = name
     if !dir { d.cell.size = size_text(size) }
     d.cell.date = fmt_time(mtime)
+    if runs > 0 { d.cell.runs = grouped(runs.to_u64()) }
     if d.kinds.lookup(key) is .Some((icon, kind)) {
         d.cell.icon = icon
         d.cell.kind = kind
@@ -636,7 +643,8 @@ priv fn display(l: Look, lp: i64) needs { Win } {
                 3 => wide(d.cell.kind),
                 4 => wide(d.cell.date),
                 5 => wide(d.cell.created),
-                _ => wide(d.cell.accessed),
+                6 => wide(d.cell.accessed),
+                _ => wide(d.cell.runs),
             } }
             if w.len() > room.to_u64() {
                 w.truncate(room.to_u64() - 1)
@@ -874,7 +882,7 @@ pub fn window_proc(h: u64, m: u32, w: u64, lp: i64) -> i64 needs { Win } {
             Win.copy_in(mut b, lp, 16)
             let n = l
             n.dpi = std.num.max((w & 0xFFFF).to_i32(), 48)
-            for i in 0..7u64 {
+            for i in 0..HEADS.len() {
                 let was = Win.send(l.list, 0x101D, i, 0)
                 let _ = Win.send(l.list, 0x101E, i, was * n.dpi.to_i64() / l.dpi.to_i64())
             }
@@ -946,7 +954,7 @@ pub fn set_filter(l: Look, k: u64) needs { Win } {
     ask(n)
 }
 
-pub const HEADS: [str; 7] = ["Name", "Path", "Size", "Type", "Modified", "Created", "Accessed"]
+pub const HEADS: [str; 8] = ["Name", "Path", "Size", "Type", "Modified", "Created", "Accessed", "Opened"]
 
 /// Draws the column headers, which have no dark theme of their own.
 @c_fn("seekling_list")
@@ -982,10 +990,10 @@ pub fn list_proc(h: u64, m: u32, w: u64, lp: i64, id: u64, main: u64) -> i64 nee
                 let hot = std.bytes.load_u32_le(b, 64) & 0x41 != 0
                 flat(dc, r, if hot { l.hover } else { l.panel })
                 flat(dc, Rect { l: r.r - 1, t: r.t + px(l, 5), r: r.r, b: r.b - px(l, 5) }, l.border)
-                if col < 7 {
+                if col < HEADS.len() {
                     let text = HEADS[col].clone()
                     if col == l.sort { text.push(if l.desc { "  ↓" } else { "  ↑" }) }
-                    write_text(dc, l.font, if col == l.sort { l.text } else { l.dim }, text, Rect { l: r.l + px(l, 8), t: r.t, r: r.r - px(l, 8), b: r.b }, if col == 2 { 0x8002 } else { 0x8000 })
+                    write_text(dc, l.font, if col == l.sort { l.text } else { l.dim }, text, Rect { l: r.l + px(l, 8), t: r.t, r: r.r - px(l, 8), b: r.b }, if col == 2 || col == 7 { 0x8002 } else { 0x8000 })
                 }
                 return 4
             }
