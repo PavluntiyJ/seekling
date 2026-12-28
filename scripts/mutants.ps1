@@ -78,7 +78,7 @@ $all = @(
     , @('src\app\core.blood', 'app', 'names that start with a dot are refused', 'path.byte(i - 1) == ''.''', '(path.byte(i - 1) == ''.'' || path.byte(from) == ''.'')')
     , @('src\app\core.blood', 'app', 'a dot at the end of a name is let through', 'path.byte(i - 1) == ''.'' || ', '')
     , @('src\app\core.blood', 'app', 'a space at the end of a name is let through', ' || path.byte(i - 1) == '' ''', '')
-    , @('src\app\core.blood', 'app', 'any column number sorts', 'if col < 0 || col >= 7 { return .None }', 'let _ = col')
+    , @('src\app\core.blood', 'app', 'any column number sorts', 'if col < 0 || col >= 8 { return .None }', 'let _ = col')
     , @('src\app\core.blood', 'app', 'kinds of file grow without end', 'if kinds.len() >= MAX_KINDS { kinds.clear() }', 'let _ = kinds.len()')
     , @('src\app\core.blood', 'app', 'the focused row is not looked for', 'if focus != std.u64.MAX { may[(focus >> 6) & 1023] |= 1u64 << (focus & 63) }', 'let _ = focus')
     , @('src\app\ui.blood', 'app', 'deleted rows are still looked for', 'v < db.vols.len() && r < db.vols[v].ix.len() && db.vols[v].ix.is_dead(r)', 'let _ = v + r; false')
