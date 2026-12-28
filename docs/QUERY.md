@@ -25,7 +25,7 @@ Everything's, but it is not fully compatible with it.
 | `file:` or `files:` | `file:notes` | only files; `file:` alone lists them all |
 | `folder:` or `folders:` | `folder:projects` | only folders |
 | `path:` | `path:downloads`, `path:src/main` | anywhere in the full path; `/` and `\` are the same |
-| `infolder:` | `infolder:C:\src`, `infolder:src` | everything below the folder, at any depth |
+| `infolder:` | `infolder:C:\src`, `infolder:src` | everything below the folder, at any depth. Give whole folder names (`src`, `proj\src` or `C:\src`): `src` is not `src_backup` or `mysrc` |
 | `parent:` | `parent:C:\src` | only what is directly in the folder |
 | `parents:` | `parents:2`, `parents:>10` | how many folders something is in |
 | `root:` | `root: folder:` | what is at the top of a drive, folder index or file list |
@@ -56,6 +56,7 @@ search. So put something with them that leaves few files, such as `ext:` or `pat
 - In `.pdf` it reads the text page by page, also in drawings used on a page. Not read are files over 64 MB, locked ones, and scanned pages, which are pictures. Some files don't say which letters their shapes stand for; if text is missing for such a reason and the search finds nothing in the rest, the file is in no result, with or without `!`.
 - Text in the older binary `.doc` and `.xls`, and in archives such as `.zip`, is not found.
 - It reads at most 100,000 files for one search, and says so if there are more. Files that are only in a cloud are left out, because reading would download them. So are symbolic links; the file they lead to is found by itself.
+- In `sf`, `content:`, `dc:` and `da:` leave out files on network drives and servers unless `--network` comes before the index file.
 - A file that can't be read is in no result, with or without `!`.
 - The reading starts when you stop typing for a moment, and stops as soon as you go on. The results are not refreshed when files change; search again for that.
 - These words and `dupe:` can't be combined with `|`, and not stand in a group after `!`.

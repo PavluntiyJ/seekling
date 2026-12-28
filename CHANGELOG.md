@@ -9,6 +9,16 @@
 - Dates and contents of files on a network drive are no longer asked for because a file list from elsewhere names them.
 - A file list in `settings.ini` has to be a full path in a real folder. Some others switched off the check of servers.
 - After deleting files in a folder on a server the program asked a wrong server whether they are gone.
+- `infolder:` takes whole folder names: `infolder:C:\src` no longer finds what is in `C:\src_backup`, and a part of a name, such as `infolder:sr`, finds nothing.
+- `sf search` with `content:`, `dc:` or `da:` leaves out files on network drives and servers unless `--network` is given, and reads at most 100,000 files.
+- A saved `.csv` puts `'` before a path that a spreadsheet would take for a formula.
+- A path that ends in the name of a device, such as `C:\nul`, is not opened.
+- An index file can no longer make `sf sync` and `sf watch` reach a server by the name of its drive.
+- Opening an `.efu` list with very deep folders takes much less memory.
+- A drive that answers nothing is no longer asked several times a second.
+- `case:README` no longer makes `readme` bold, and the F1 example for sizes by name now works.
+- `uninstall.ps1 -KeepData` keeps the `portable.txt` of a portable copy.
+- `bootstrap.ps1` works in a folder with Cyrillic letters or square brackets in its name.
 
 ## 0.2.0
 
