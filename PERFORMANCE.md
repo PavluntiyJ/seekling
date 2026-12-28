@@ -75,7 +75,7 @@ Everything used less private memory for each file, was faster at `ext:exe`, and 
 | 95th percentile under 30 ms | 12 ms at 1M; 62 ms at 5M; 133 ms at 10M | at 1M only |
 | Changes visible within 1 s | create 0.1 s, rename 0.4 s, delete 0.4 s (NTFS) | yes, NTFS only |
 | Idle CPU near 0% | 0 to 0.3% of one core at rest; 0.3 to 3.4%, and once 8% in 0.1.0, with a query matching millions of files on screen | yes at rest |
-| Under 75 MB per 1M files | app: 69 MB working set, 75 MB private | yes, narrowly |
+| Under 75 MB per 1M files | 0.1.1 with 4.0 million files: 69 MB working set, 75 MB private. 0.2.0 with 1.71 million: 85 MB and 92 MB; why has not been looked into | 0.1.1 narrowly, 0.2.0 no |
 | First index under 10 s per 1M | two drives, 4.0 million files, 9.1 to 11.8 s in all, disk cache warm; the audit of 0.1.0 saw 6.4 to 18.2 s | yes, warm cache |
 
 NTFS changes can take longer to appear while a drive is being indexed for the first time. Changes on drives without a
