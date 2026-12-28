@@ -449,8 +449,9 @@ test "a map of codes that can't be read makes the text doubtful" {
 }
 
 test "how a stream is packed is read or it counts as unreadable" {
-    // Rows of four bytes, each after the number of its predictor.
-    let rows = obj("\0(hi)\0 Tj ")
+    // Rows of four bytes, each after the number of its predictor. That is 2, so the second row, ` Tj `, only has the
+    // differences to the first and means nothing until the settings are used.
+    let rows: Vec<u8> = [2, '(', 'h', 'i', ')', 2, 0xF8, 0xEC, 1, 0xF7]
     let hex = obj("28686929546A>")
     let plain = obj("(hi) Tj")
     let parms = "<< /Predictor 12 /Columns 4 >>"
