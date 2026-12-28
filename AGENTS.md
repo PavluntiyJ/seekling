@@ -2,7 +2,7 @@
 
 Rules that must hold:
 
-- Everything stays on this computer: no remotes, no pushing, no cloud CI, no telemetry, no network use in the app.
+- Everything stays on this computer: no remotes, no pushing, no cloud CI, no telemetry. The app connects to nothing on its own, except to the network drives, folders and file lists that the user added.
 - Never commit an index (`*.sfidx`), a real file name, or anything under `build`, `dist`, `reports` or `.toolchain`.
 - Tests touch real files only inside temporary folders they made.
 - Do not install services, ask for elevation or change system settings.
