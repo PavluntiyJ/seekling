@@ -87,7 +87,7 @@ scripts\ci.ps1
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 
-Of all the scripts, only `bootstrap.ps1` and `update-toolchain.ps1` use the network, to download the compilers. GitHub Actions runs
+Of all the scripts, only `bootstrap.ps1` and `update-toolchain.ps1` use the network, to download the compilers and a library. GitHub Actions runs
 `ci.ps1 -Quick` and a release build on every pull request and every push to `main`; the checks that drive the real window run on your own machine.
 
 `experiments/` is an archive of early prototypes; CI does not build or test it.

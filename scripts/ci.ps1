@@ -14,30 +14,29 @@ $stages = @(
     @{ Name = 'lint'; Run = { & "$PSScriptRoot\lint.ps1" } }
     @{ Name = 'privacy'; Run = {
             $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^\.toolchain/|(^|/)settings\.ini$|(^|/)portable\.txt$' })
-            if ($bad) { throw "These must not be committed: $($bad -join ', ')" }
-            $range = 'HEAD'
-            $hasMain = (& git -C $Root rev-parse --verify origin/main 2>$null)
-            if ($LASTEXITCODE -eq 0 -and $hasMain) { $range = 'origin/main..HEAD' }
-            $commits = @(& git -C $Root log $range --format='%h|%an|%ae|%cn|%ce' 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'Could not check tracked files.' }
+            if ($bad) { throw "Found $($bad.Count) tracked index, settings or output file(s). Check git ls-files locally." }
+            # On a push to main, origin/main already points to HEAD. Check all available history.
+            # Use NUL between fields (names can contain pipes) and keep personal details out of logs.
+            $commits = @(& git -C $Root log HEAD --format='%h%x00%an%x00%ae%x00%cn%x00%ce')
+            if ($LASTEXITCODE -ne 0 -or !$commits.Count) { throw 'Could not check commit identities.' }
             $ownerBad = @()
             $extWarn = @()
             $allowedEmail = '(@users\.noreply\.github\.com$|@noreply\.anthropic\.com$|^renovate\[bot\]@|^github-actions\[bot\]@|^dependabot\[bot\]@)'
             foreach ($line in $commits) {
-                if (-not $line) { continue }
-                $parts = $line -split '\|', 5
-                if ($parts.Count -lt 5) { continue }
+                $parts = $line -split '\x00'
+                if ($parts.Count -ne 5) { throw 'Could not parse a commit identity.' }
                 $sha, $an, $ae, $cn, $ce = $parts
                 foreach ($pair in @(@($an, $ae), @($cn, $ce))) {
                     $who, $mail = $pair[0], $pair[1]
-                    if ($mail -and ($mail -notmatch $allowedEmail)) {
-                        if ($who -eq 'PavluntiyJ') { $ownerBad += "$sha ($who <$mail>)" }
-                        else { $extWarn += "$sha ($who <$mail>)" }
-                    }
+                    if ($who -eq 'PavluntiyJ') {
+                        if ($mail -cne 'PavluntiyJ@users.noreply.github.com') { $ownerBad += $sha }
+                    } elseif ($mail -and $mail -notmatch $allowedEmail) { $extWarn += $sha }
                 }
             }
-            if ($extWarn) { Write-Warning "External contributor commit(s) use non-noreply email: $($extWarn -join '; ')" }
-            if ($ownerBad) { throw "Owner commit(s) must use a GitHub noreply email: $($ownerBad -join '; ')" }
-            'no indexes, outputs or leaked owner emails'
+            if ($extWarn) { Write-Warning "External contributor email needs review in: $(($extWarn | Sort-Object -Unique) -join ', ')" }
+            if ($ownerBad) { throw "Owner must use the GitHub noreply address in: $(($ownerBad | Sort-Object -Unique) -join ', ')" }
+            "Checked tracked files and $($commits.Count) commit identities."
         } }
     @{ Name = 'engine tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine } }
     @{ Name = 'integration tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite native } }

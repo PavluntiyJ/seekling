@@ -20,6 +20,7 @@
 - A drive that answers nothing is no longer asked several times a second.
 - `case:README` no longer makes `readme` bold, and the F1 example for sizes by name now works.
 - `uninstall.ps1 -KeepData` keeps the `portable.txt` of a portable copy.
+- `bootstrap.ps1` also downloads the library in `package.lock`. Without it the first build on a new computer failed.
 - `bootstrap.ps1` works in a folder with Cyrillic letters or square brackets in its name.
 
 ## 0.2.0

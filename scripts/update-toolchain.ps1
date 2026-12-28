@@ -203,7 +203,7 @@ if ($Target -eq 'blood') {
 }
 
 # 3. Bootstrap the newly pinned toolchain
-$bootArgs = if ($SkipBuild) { @('-Only', $Target) } else { @() }
+$bootArgs = @(if ($SkipBuild) { '-Only', $Target }) + @(if ($Target -eq 'blood') { '-NoLibraries' })
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'bootstrap.ps1') @bootArgs
 if ($LASTEXITCODE -ne 0) { throw "bootstrap.ps1 failed for $Target $newVersion" }
 

@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-Downloads the pinned Blood and LLVM into .toolchain. Nothing is installed.
+Downloads the pinned Blood and LLVM into .toolchain, and the libraries in package.lock into Blood's cache. Nothing is installed.
 .PARAMETER Hooks
 Also makes this repository run scripts\ci.ps1 -Quick before each commit.
+.PARAMETER NoLibraries
+Leaves the libraries out. For update-toolchain.ps1, which has a new Blood before package.lock fits it.
 #>
-param([switch]$Hooks, [ValidateSet('all', 'blood', 'llvm')][string]$Only = 'all')
+param([switch]$Hooks, [ValidateSet('all', 'blood', 'llvm')][string]$Only = 'all', [switch]$NoLibraries)
 . "$PSScriptRoot\common.ps1"
 
 # Paths are taken literally everywhere: the repository may be in a folder with [brackets] in its name.
@@ -53,6 +55,8 @@ foreach ($p in $selected) {
     "$($p.Name) $($p.Version) unpacked"
 }
 if ($Only -eq 'all') { Assert-Toolchain }
+# The libraries in package.lock, with the hashes it has. Nothing after this needs the network.
+if (-not $NoLibraries -and (Test-Path -LiteralPath (Join-Path $Tools "$($Pins[0].Dir)\$($Pins[0].Probe)"))) { Invoke-Tool blood @('pkg', 'fetch') }
 if ($Hooks) {
     & git -C $Root config core.hooksPath scripts/hooks
     'Commits in this repository now run scripts\ci.ps1 -Quick first'
