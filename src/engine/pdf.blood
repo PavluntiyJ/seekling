@@ -14,7 +14,7 @@ priv const PDF_MAX_DEPTH: u64 = 32
 /// How deep a drawing may use other drawings.
 priv const PDF_MAX_FORMS: u64 = 8
 /// All the unpacking and looking up for one file together, in bytes. A few pages can ask for the same stream over and
-/// over, so a limit for each stream alone would bound neither the time nor the memory.
+/// over, so a limit for each stream alone would bound neither the time nor the memory. Every filter's output counts.
 priv const PDF_MAX_WORK: u64 = 268_435_456
 /// Of those, what may stay in memory as unpacked object streams.
 priv const PDF_MAX_KEPT: u64 = 67_108_864
@@ -48,9 +48,11 @@ priv struct CMap {
     /// Code lengths seen in `begincodespacerange` (1, 2, 3 or 4 bytes).
     min_len: u64
     max_len: u64
+    /// Entries made, which a short map can repeat over and over.
+    entries: u64
 }
 
-priv fn CMap.new() -> CMap { CMap { codes: Map.new(), min_len: 4, max_len: 0 } }
+priv fn CMap.new() -> CMap { CMap { codes: Map.new(), min_len: 4, max_len: 0, entries: 0 } }
 
 priv fn code_key(bytes: [u8]) -> Option<u64> {
     if bytes.len() == 0 || bytes.len() > 4 { return .None }
@@ -69,6 +71,7 @@ priv struct FontInfo {
 /// What a page or a drawing calls its fonts and the drawings in it.
 priv struct Named { fonts: Map<str, u32>, forms: Map<str, u32> }
 
+/// The methods the tests call are not `priv`, which would hide them from the file the tests are in.
 priv struct PdfDoc {
     raw: [u8]
     objs: Map<u32, PdfObj>
@@ -80,6 +83,10 @@ priv struct PdfDoc {
     named_at: Map<u32, u64>
     left: u64
     whole: bool
+}
+
+pub fn PdfDoc.new(data: [u8]) -> PdfDoc {
+    PdfDoc { raw: data, objs: scan_objects(data), stms: [], fonts: [], font_at: Map.new(), named: [], named_at: Map.new(), left: PDF_MAX_WORK, whole: true }
 }
 
 /// Takes `n` bytes of work. False once there is none left, and then the text is not whole.
@@ -501,68 +508,112 @@ priv fn PdfDoc.bytes_of(doc: PdfDoc, obj: PdfObj) -> ([u8], u64, u64) {
     }
 }
 
-priv fn PdfDoc.resolve_int(doc: PdfDoc, b: [u8], at: u64, end: u64) -> Option<u64> {
+pub fn PdfDoc.resolve_int(doc: PdfDoc, b: [u8], at: u64, end: u64) -> Option<u64> {
     if as_ref(b, at, end) is .Some(num) {
         let .Some(o) = doc.objs.lookup(num) else { return .None }
         let (ob, os, oe) = doc.bytes_of(o)
-        let p = skip_ws(ob, os, oe)
-        return read_u64(ob, mut p, oe)
+        // A number is short. An object padded to megabytes must not be read through each time it is asked for.
+        let near = std.num.min(oe, os + 256)
+        let p = skip_ws(ob, os, near)
+        return read_u64(ob, mut p, near)
     }
     let p = skip_ws(b, at, end)
     read_u64(b, mut p, end)
 }
 
-/// Decodes ASCIIHexDecode.
-priv fn decode_ascii_hex(input: [u8]) -> Vec<u8> {
-    let out: Vec<u8> = []
+/// Decodes ASCIIHexDecode onto `out`. False if that would be more than `limit` bytes: a part is not the whole.
+priv fn decode_ascii_hex(input: [u8], limit: u64, mut out: Vec<u8>) -> bool {
     let have_hi = false
     let hi: u8 = 0
     for c in input {
-        if c == '>' || out.len() >= PDF_MAX_STREAM { break }
+        if c == '>' { break }
         if is_ws(c) { continue }
         let v = hex_val(c)
         if v < 0 { continue }
         if !have_hi { hi = v.to_u8(); have_hi = true }
-        else { out.push((hi << 4) | v.to_u8()); have_hi = false }
+        else {
+            if out.len() >= limit { return false }
+            out.push((hi << 4) | v.to_u8())
+            have_hi = false
+        }
     }
-    if have_hi && out.len() < PDF_MAX_STREAM { out.push(hi << 4) }
-    out
+    if have_hi {
+        if out.len() >= limit { return false }
+        out.push(hi << 4)
+    }
+    true
 }
 
-/// Decodes ASCII85Decode.
-priv fn decode_ascii85(input: [u8]) -> Option<Vec<u8>> {
-    let out: Vec<u8> = []
+/// Decodes ASCII85Decode onto `out`. False if it is damaged or would be more than `limit` bytes.
+priv fn decode_ascii85(input: [u8], limit: u64, mut out: Vec<u8>) -> bool {
     let group: [u32; 5] = [0; 5]
     let n: u64 = 0
     let i: u64 = 0
-    while i < input.len() && out.len() < PDF_MAX_STREAM {
+    while i < input.len() {
         let c = input[i]
         i += 1
         if is_ws(c) { continue }
         if c == '~' { break }
         if c == 'z' {
-            if n != 0 { return .None }
+            if n != 0 || out.len() + 4 > limit { return false }
             for _ in 0..4u64 { out.push(0) }
             continue
         }
-        if c < 33 || c > 117 { return .None }
+        if c < 33 || c > 117 { return false }
         group[n] = (c - 33).to_u32()
         n += 1
         if n == 5 {
             let v: u64 = 0
             for k in 0..5u64 { v = v * 85 + group[k].to_u64() }
-            if v > 0xFFFF_FFFF { return .None }
+            if v > 0xFFFF_FFFF || out.len() + 4 > limit { return false }
             for s in [24u64, 16, 8, 0] { out.push(((v >> s) & 0xFF).to_u8()) }
             n = 0
         }
     }
     if n > 1 {
+        if out.len() + n - 1 > limit { return false }
         let v: u64 = 0
         for k in 0..n { v = v * 85 + group[k].to_u64() }
         for _ in n..5u64 { v = v * 85 + 84 }
         for k in 0..n - 1 { out.push(((v >> ((3 - k) * 8)) & 0xFF).to_u8()) }
     }
-    .Some(out)
+    true
+}
+
+/// How much unpacking a stream that turned out to be damaged took, up to `limit`. A failed attempt leaves no output
+/// behind, so it is done again in steps that double until one gets no further.
+priv fn wasted(data: [u8], limit: u64) -> u64 {
+    let step = std.num.min(4096u64, limit)
+    loop {
+        let out: Vec<u8> = []
+        let opts = std.compress.deflate.Options { max_out: step, max_blocks: 200_000, size_hint: 0 }
+        let got: Option<std.compress.deflate.InflatePrefix> = try std.compress.deflate.inflate_prefix_into(data, opts, std.compress.deflate.WINDOW, mut out)
+        match got {
+            .Some(.Complete { written, .. }) => { return written },
+            .Some(.NeedInput { written, .. }) => { return written },
+            .Some(.PrefixReached { .. }) => { if step >= limit { return limit } }
+            .None => { return step }
+        }
+        step = std.num.min(step * 2, limit)
+    }
+}
+
+/// Unpacks a Flate stream onto `out`, at most `room` bytes. What failed attempts took is added to `used`.
+priv fn inflate(data: [u8], room: u64, mut out: Vec<u8>, mut used: u64) -> bool {
+    let opts = std.compress.deflate.Options { max_out: std.num.min(PDF_MAX_STREAM, room - used), max_blocks: 200_000, size_hint: 0 }
+    let got: Option<std.compress.deflate.InflatedInto> = try std.compress.deflate.inflate_zlib_consumed_into(data, opts, mut out)
+    if got is .Some(_) { return true }
+    // Without the header nothing was unpacked: the first two bytes gave it away.
+    let headed = data.len() > 2 && data[0] & 0x0F == 8 && ((data[0].to_u32() << 8) | data[1].to_u32()) % 31 == 0
+    if headed { used += wasted(data[2..data.len()], std.num.min(PDF_MAX_STREAM, room - used)) }
+    // Some real-world PDFs omit the zlib header and store raw deflate.
+    out.clear()
+    let limit = std.num.min(PDF_MAX_STREAM, room - used)
+    let raw_opts = std.compress.deflate.Options { max_out: limit, max_blocks: 200_000, size_hint: 0 }
+    let got_raw: Option<std.compress.deflate.InflatedInto> = try std.compress.deflate.inflate_consumed_into(data, raw_opts, std.compress.deflate.WINDOW, mut out)
+    if got_raw is .Some(_) { return true }
+    used += wasted(data, limit)
+    false
 }
 
 /// Undoes PNG row predictors used in PDF FlateDecode streams (e.g. XRef/ObjStm).
@@ -623,14 +674,15 @@ priv fn read_filters(b: [u8], dict_at: u64, dict_lim: u64) -> Vec<Vec<u8>> {
 }
 
 /// The unpacked bytes of a stream.
-priv fn PdfDoc.stream_bytes(mut doc: PdfDoc, obj: PdfObj) -> Option<Vec<u8>> {
+pub fn PdfDoc.stream_bytes(mut doc: PdfDoc, obj: PdfObj) -> Option<Vec<u8>> {
     if obj.in_stm || !doc.spend(obj.end - obj.start) { return .None }
     let used: u64 = 0
     let got = doc.unpack(obj, doc.left, mut used)
     if doc.spend(used) { got } else { .None }
 }
 
-/// Undoes what a stream is packed with. `used` counts what that made, of which there may be `room` bytes.
+/// Undoes what a stream is packed with. `used` counts what every step of that made, also one that failed, of which
+/// there may be `room` bytes.
 priv fn PdfDoc.unpack(doc: PdfDoc, obj: PdfObj, room: u64, mut used: u64) -> Option<Vec<u8>> {
     let b = doc.raw
     let dstart = skip_ws(b, obj.start, obj.end)
@@ -658,50 +710,54 @@ priv fn PdfDoc.unpack(doc: PdfDoc, obj: PdfObj, room: u64, mut used: u64) -> Opt
     if send - sdata > PDF_MAX_STREAM { return .None }
     let filters = read_filters(b, dstart, dend)
     let cur: Vec<u8> = b[sdata..send].to_vec()
-    if filters.len() == 0 { return .Some(cur) }
+    if filters.len() == 0 {
+        used += cur.len()
+        return .Some(cur)
+    }
     for f in filters {
         let fv = f.view_of()
-        if fv.eq(b"FlateDecode") || fv.eq(b"Fl") {
-            let unpacked: Vec<u8> = []
-            let opts = std.compress.deflate.Options { max_out: std.num.min(PDF_MAX_STREAM, room), max_blocks: 200_000, size_hint: 0 }
-            let got: Option<std.compress.deflate.InflatedInto> = try std.compress.deflate.inflate_zlib_consumed_into(cur.view_of(), opts, mut unpacked)
-            if got is .None {
-                // Some real-world PDFs omit the zlib header and store raw deflate.
-                unpacked.clear()
-                let got_raw: Option<std.compress.deflate.InflatedInto> = try std.compress.deflate.inflate_consumed_into(cur.view_of(), opts, std.compress.deflate.WINDOW, mut unpacked)
-                if got_raw is .None { return .None }
-            }
-            used += unpacked.len()
-            cur = move unpacked
-            // Check PNG predictor in /DecodeParms.
-            if dict_get(b, dstart, dend, b"DecodeParms") is .Some((ps, pe)) {
-                if dict_get(b, ps, pe, b"Predictor") is .Some((prs, pre)) {
-                    let pred = doc.resolve_int(b, prs, pre) ?? 1
-                    if pred >= 10 && pred <= 15 {
-                        let cols = if dict_get(b, ps, pe, b"Columns") is .Some((cs, ce)) { doc.resolve_int(b, cs, ce) ?? 1 } else { 1 }
-                        let bpc = if dict_get(b, ps, pe, b"BitsPerComponent") is .Some((bs, be)) { doc.resolve_int(b, bs, be) ?? 8 } else { 8 }
-                        let colors = if dict_get(b, ps, pe, b"Colors") is .Some((cls, cle)) { doc.resolve_int(b, cls, cle) ?? 1 } else { 1 }
-                        if colors > 32 || bpc > 16 { return .None }
-                        let bpp = (colors * bpc + 7) / 8
-                        let .Some(fix) = unpredict_png(cur.view_of(), cols, bpp) else { return .None }
-                        cur = move fix
+        let next: Vec<u8> = []
+        let flate = fv.eq(b"FlateDecode") || fv.eq(b"Fl")
+        let ok = if flate {
+            inflate(cur.view_of(), room, mut next, mut used)
+        } else if fv.eq(b"ASCIIHexDecode") || fv.eq(b"AHx") {
+            decode_ascii_hex(cur.view_of(), std.num.min(PDF_MAX_STREAM, room - used), mut next)
+        } else if fv.eq(b"ASCII85Decode") || fv.eq(b"A85") {
+            decode_ascii85(cur.view_of(), std.num.min(PDF_MAX_STREAM, room - used), mut next)
+        } else {
+            false
+        }
+        used += next.len()
+        if !ok { return .None }
+        cur = move next
+        if !flate { continue }
+        // Check PNG predictor in /DecodeParms.
+        if dict_get(b, dstart, dend, b"DecodeParms") is .Some((ps, pe)) {
+            if dict_get(b, ps, pe, b"Predictor") is .Some((prs, pre)) {
+                let pred = doc.resolve_int(b, prs, pre) ?? 1
+                if pred >= 10 && pred <= 15 {
+                    let cols = if dict_get(b, ps, pe, b"Columns") is .Some((cs, ce)) { doc.resolve_int(b, cs, ce) ?? 1 } else { 1 }
+                    let bpc = if dict_get(b, ps, pe, b"BitsPerComponent") is .Some((bs, be)) { doc.resolve_int(b, bs, be) ?? 8 } else { 8 }
+                    let colors = if dict_get(b, ps, pe, b"Colors") is .Some((cls, cle)) { doc.resolve_int(b, cls, cle) ?? 1 } else { 1 }
+                    if colors > 32 || bpc > 16 { return .None }
+                    let bpp = (colors * bpc + 7) / 8
+                    let .Some(fix) = unpredict_png(cur.view_of(), cols, bpp) else {
+                        used += std.num.min(cur.len(), room - used)
+                        return .None
                     }
+                    // No longer than what went in, so the work is bounded before it is counted.
+                    if fix.len() > room - used { used = room; return .None }
+                    used += fix.len()
+                    cur = move fix
                 }
             }
-        } else if fv.eq(b"ASCIIHexDecode") || fv.eq(b"AHx") {
-            cur = decode_ascii_hex(cur.view_of())
-        } else if fv.eq(b"ASCII85Decode") || fv.eq(b"A85") {
-            let .Some(d) = decode_ascii85(cur.view_of()) else { return .None }
-            cur = move d
-        } else {
-            return .None
         }
     }
     .Some(cur)
 }
 
 /// Unpacks the streams that hold other objects, and notes where those are.
-priv fn PdfDoc.expand_obj_streams(mut doc: PdfDoc) {
+pub fn PdfDoc.expand_obj_streams(mut doc: PdfDoc, keep: u64) {
     let packed: Vec<PdfObj> = []
     for o in doc.objs.values_view() {
         if dict_get(doc.raw, o.start, o.end, b"Type") is .Some((ts, te)) && is_name(doc.raw, ts, te, b"ObjStm") { packed.push(o) }
@@ -717,7 +773,7 @@ priv fn PdfDoc.expand_obj_streams(mut doc: PdfDoc) {
         let .Some(buf) = doc.stream_bytes(o) else { doc.whole = false; continue }
         if first > buf.len() || count > PDF_MAX_OBJECTS { doc.whole = false; continue }
         kept += buf.len()
-        if kept > PDF_MAX_KEPT { doc.whole = false; break }
+        if kept > keep { doc.whole = false; break }
         // Number and place of each. One ends where the next in the stream begins, whatever their order in the list.
         let pairs: Vec<(u64, u32)> = []
         let p: u64 = 0
@@ -859,26 +915,38 @@ priv fn parse_cmap(data: [u8]) -> CMap {
         }
     }
     if cm.max_len == 0 { cm.min_len = 1 }
+    cm.entries = entries
     cm
 }
 
 /// The place in `fonts` of the font with this object number.
-priv fn PdfDoc.font(mut doc: PdfDoc, num: u32) -> Option<u64> {
+pub fn PdfDoc.font(mut doc: PdfDoc, num: u32) -> Option<u64> {
     if doc.font_at.lookup(num) is .Some(at) { return .Some(at) }
     let .Some(obj) = doc.objs.lookup(num) else { return .None }
     let glyphs = false
+    let mapped = false
     let map_at: Option<u32> = .None
     {
         let (b, s, e) = doc.bytes_of(obj)
         if dict_get(b, s, e, b"Subtype") is .Some((ts, te)) { glyphs = is_name(b, ts, te, b"Type0") }
-        if dict_get(b, s, e, b"ToUnicode") is .Some((ts, te)) { map_at = as_ref(b, ts, te) }
+        if dict_get(b, s, e, b"ToUnicode") is .Some((ts, te)) {
+            map_at = as_ref(b, ts, te)
+            // `null` is the same as leaving it out. A name such as /Identity-H is a map this reader doesn't have.
+            mapped = !b[ts..te].eq(b"null")
+        }
     }
     let cmap: Option<CMap> = .None
     if map_at is .Some(m) {
         if doc.objs.lookup(m) is .Some(o) {
-            if doc.stream_bytes(o) is .Some(bytes) { cmap = .Some(parse_cmap(bytes)) }
+            if doc.stream_bytes(o) is .Some(bytes) {
+                let cm = parse_cmap(bytes)
+                // What it expands to is work as well, and memory that stays.
+                if doc.spend(cm.entries * 64) && cm.entries > 0 { cmap = .Some(move cm) }
+            }
         }
     }
+    // The font says what its codes mean and that can't be read: whatever is made of them may be wrong.
+    if mapped && cmap is .None { doc.whole = false }
     let at = doc.fonts.len()
     doc.fonts.push(FontInfo { cmap: move cmap, glyphs })
     doc.font_at.insert(num, at)
@@ -988,7 +1056,7 @@ priv fn read_names(b: [u8], at: u64, end: u64, mut out: Map<str, u32>) {
 }
 
 /// The place in `named` of what the dictionary of an object has under `Resources`, if it has that.
-priv fn PdfDoc.resources(mut doc: PdfDoc, obj: PdfObj) -> Option<u64> {
+pub fn PdfDoc.resources(mut doc: PdfDoc, obj: PdfObj) -> Option<u64> {
     let key: u32 = 0
     let made: Option<Named> = .None
     let cost: u64 = 0
@@ -1006,6 +1074,10 @@ priv fn PdfDoc.resources(mut doc: PdfDoc, obj: PdfObj) -> Option<u64> {
             ne = oe
         }
         cost = ne - ns
+        // The lists of names may be objects of their own, read again for each page that has its resources in itself.
+        for list in ["Font", "XObject"] {
+            if dict_get(nb, ns, ne, std.bytes.of_str(list)) is .Some((a, z)) && as_ref(nb, a, z) is .Some(num) && doc.objs.lookup(num) is .Some(o) { cost += o.end - o.start }
+        }
         let fonts: Map<str, u32> = if dict_get(nb, ns, ne, b"Font") is .Some((a, z)) { doc.names(nb, a, z) } else { Map.new() }
         let forms: Map<str, u32> = if dict_get(nb, ns, ne, b"XObject") is .Some((a, z)) { doc.names(nb, a, z) } else { Map.new() }
         made = .Some(Named { fonts: move fonts, forms: move forms })
@@ -1068,14 +1140,18 @@ priv fn PdfDoc.show_array(mut doc: PdfDoc, s: [u8], from: u64, to: u64, font: Op
 }
 
 /// Adds the text of a page or a drawing to `out`.
-priv fn PdfDoc.extract(mut doc: PdfDoc, s: [u8], named: Option<u64>, depth: u64, mut out: Vec<u8>) {
+pub fn PdfDoc.extract(mut doc: PdfDoc, s: [u8], named: Option<u64>, depth: u64, mut out: Vec<u8>, stop: () -> bool) {
     let n = s.len()
     let at: u64 = 0
     let font: Option<u64> = .None
     let name = ""
     // Where the last string or array is. It is read once the operator after it says that it is shown.
     let (from, to) = (0u64, 0u64)
+    let steps: u64 = 0
     while at < n && out.len() < PDF_MAX_TEXT {
+        // One page can take a long time, and nobody may be waiting for it any more.
+        steps += 1
+        if steps % 1024 == 0 && stop() { return }
         at = skip_ws(s, at, n)
         if at >= n { break }
         let start = at
@@ -1105,7 +1181,7 @@ priv fn PdfDoc.extract(mut doc: PdfDoc, s: [u8], named: Option<u64>, depth: u64,
             else if op.eq(b"Td") || op.eq(b"TD") || op.eq(b"T*") || op.eq(b"Tm") { push_space_pdf(mut out, ' ') }
             else if op.eq(b"ID") { at = after_image(s, at) }
             else if op.eq(b"Do") {
-                if named is .Some(k) && doc.named[k].forms.lookup(name) is .Some(num) { doc.draw(num, named, depth, mut out) }
+                if named is .Some(k) && doc.named[k].forms.lookup(name) is .Some(num) { doc.draw(num, named, depth, mut out, stop) }
             }
         }
         if at <= start { at = start + 1 }
@@ -1114,25 +1190,49 @@ priv fn PdfDoc.extract(mut doc: PdfDoc, s: [u8], named: Option<u64>, depth: u64,
 }
 
 /// Adds the text of a drawing that a page uses. Pictures have none.
-priv fn PdfDoc.draw(mut doc: PdfDoc, num: u32, named: Option<u64>, depth: u64, mut out: Vec<u8>) {
+pub fn PdfDoc.draw(mut doc: PdfDoc, num: u32, named: Option<u64>, depth: u64, mut out: Vec<u8>, stop: () -> bool) {
+    if stop() { return }
     let .Some(o) = doc.objs.lookup(num) else { return }
     if o.in_stm || !doc.spend(64) { return }
+    // Its dictionary is read each time it is used, also that of a picture, and it may be long.
+    if !doc.spend((dict_end(doc.raw, o.start, o.end) ?? o.end) - o.start) { return }
     let form = if dict_get(doc.raw, o.start, o.end, b"Subtype") is .Some((a, z)) { is_name(doc.raw, a, z, b"Form") } else { false }
     if !form { return }
     if depth >= PDF_MAX_FORMS { doc.whole = false; return }
     let .Some(body) = doc.stream_bytes(o) else { doc.whole = false; return }
     let own = doc.resources(o)
     push_space_pdf(mut out, '\n')
-    doc.extract(body, if own is .Some(_) { own } else { named }, depth + 1, mut out)
+    doc.extract(body, if own is .Some(_) { own } else { named }, depth + 1, mut out, stop)
+}
+
+/// The content streams of a page as one text, of at most `limit` bytes: what one begins, such as a font, goes on in the
+/// next. Nothing once `stop` says so.
+pub fn PdfDoc.page_body(mut doc: PdfDoc, parts: Vec<u32>, limit: u64, stop: () -> bool) -> Option<Vec<u8>> {
+    let body: Vec<u8> = []
+    for num in parts {
+        if stop() { return .None }
+        let .Some(o) = doc.objs.lookup(num) else { continue }
+        let .Some(more) = doc.stream_bytes(o) else { doc.whole = false; continue }
+        if body.len() + more.len() > limit { doc.whole = false; break }
+        body.append_move(more)
+        body.push('\n')
+    }
+    .Some(body)
 }
 
 /// The text of a PDF file, page by page. Nothing if it is no PDF, too large or encrypted, or once `stop` says so.
 pub fn pdf_text(data: [u8], stop: () -> bool) -> Option<PdfText> {
     if data.len() > PDF_MAX_FILE || !has_header(data) { return .None }
-    let doc = PdfDoc { raw: data, objs: scan_objects(data), stms: [], fonts: [], font_at: Map.new(), named: [], named_at: Map.new(), left: PDF_MAX_WORK, whole: true }
+    let doc = PdfDoc.new(data)
     if doc.objs.len() == 0 || is_encrypted(data, doc.objs) || stop() { return .None }
+    let .Some(out) = doc.read(stop) else { return .None }
+    .Some(PdfText { text: move out, whole: doc.whole })
+}
+
+/// The text of every page. Nothing once `stop` says so.
+pub fn PdfDoc.read(mut doc: PdfDoc, stop: () -> bool) -> Option<Vec<u8>> {
     if doc.objs.len() >= PDF_MAX_OBJECTS { doc.whole = false }
-    doc.expand_obj_streams()
+    doc.expand_obj_streams(PDF_MAX_KEPT)
     let pages: Vec<(u32, PdfObj)> = []
     for num in doc.objs.keys_view() {
         let .Some(o) = doc.objs.lookup(num) else { continue }
@@ -1150,26 +1250,30 @@ pub fn pdf_text(data: [u8], stop: () -> bool) -> Option<PdfText> {
             let (b, s, e) = doc.bytes_of(page)
             if dict_get(b, s, e, b"Contents") is .Some((a, z)) {
                 parts = collect_refs(b, a, z)
-                // A reference can lead to a list of them.
-                if parts.len() == 1 && doc.objs.lookup(parts[0]) is .Some(o) {
-                    let (lb, ls, le) = doc.bytes_of(o)
-                    let p = skip_ws(lb, ls, le)
-                    if p < le && lb[p] == '[' { parts = collect_refs(lb, p, le) }
-                }
             }
         }
-        // The parts are one text: what one begins, such as a font, goes on in the next.
-        let body: Vec<u8> = []
-        for num in parts {
-            let .Some(o) = doc.objs.lookup(num) else { continue }
-            let .Some(more) = doc.stream_bytes(o) else { doc.whole = false; continue }
-            if body.len() + more.len() > PDF_MAX_STREAM { doc.whole = false; break }
-            body.append_move(more)
-            body.push('\n')
+        // A reference can lead to a list of them.
+        if parts.len() == 1 && doc.objs.lookup(parts[0]) is .Some(o) {
+            let listed: Option<u64> = .None
+            {
+                let (lb, ls, le) = doc.bytes_of(o)
+                let p = skip_ws(lb, ls, le)
+                if p < le && lb[p] == '[' { listed = .Some(le - p) }
+            }
+            // Many pages can name one long list.
+            if listed is .Some(size) {
+                if doc.spend(size) {
+                    let (lb, ls, le) = doc.bytes_of(o)
+                    parts = collect_refs(lb, ls, le)
+                } else { parts = [] }
+            }
         }
+        let .Some(body) = doc.page_body(parts, PDF_MAX_STREAM, stop) else { return .None }
         let named = doc.page_resources(page)
-        doc.extract(body, named, 0, mut out)
+        doc.extract(body, named, 0, mut out, stop)
         push_space_pdf(mut out, '\n')
     }
-    .Some(PdfText { text: move out, whole: doc.whole })
+    // A page that was left half way must not pass for one that was read.
+    if stop() { return .None }
+    .Some(out)
 }
