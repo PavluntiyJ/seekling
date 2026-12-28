@@ -92,8 +92,29 @@ pub fn open_selected(l: Look) needs { Win } {
     let all = paths(l, 1000)
     if all.len() > 10 && tell_box(l, "Open ${all.len()} files?", NAME, 0x34) != 6 { return }
     let bad: u64 = 0
-    for p in all { if may_open(l, p) is .None { bad += 1 } else { let _ = run(l, p, "", false) } }
+    let opened: Vec<str> = []
+    for p in all { if may_open(l, p) is .None { bad += 1 } else if run(l, p, "", false) { opened.push(p.clone()) } }
+    count_runs(l, opened)
     refused(l, bad)
+}
+
+/// Counts files that were opened. The order of the list stays until the next search, so that nothing jumps away.
+priv fn count_runs(l: Look, opened: Vec<str>) needs { Win } {
+    if opened.len() == 0 { return }
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        if d.settings.count_runs {
+            d.db.with_mutex { mut x => for p in opened { x.runs.add(p) } }
+            let _ = Win.set_event(d.wires.dates)
+        }
+    }
+    show_runs(l)
+}
+
+/// Draws the counts again.
+priv fn show_runs(l: Look) needs { Win } {
+    if !l.show_runs { return }
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d => d.cell.id = std.u64.MAX }
+    let _ = Win.invalidate(l.list, 0, 0)
 }
 
 /// Opens each file's folder with the file selected.
@@ -340,6 +361,10 @@ pub fn finish_rename(l: Look) needs { Win, native.K32 } {
         return
     }
     let to = renamed_path(path, name) ?? ""
+    let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+        d.db.with_mutex { mut x => x.runs.moved(path, to) }
+        let _ = Win.set_event(d.wires.dates)
+    }
     report(l, [engine.Event { kind: engine.OLD_NAME, path: path.clone() }, engine.Event { kind: engine.NEW_NAME, path: to }])
 }
 
@@ -529,6 +554,7 @@ pub const HELP: str = """
     utf8content: utf16content: utf16becontent: ansicontent:
     filelist:a.txt;b*  filelistfilename:list.efu
     dc:today   da:2026  created, last read
+    runcount:  runcount:>5  opened from here before
     work:=path:x !tmp  then Ctrl+H: a filter of your own
     &quot: &amp: &lt: &gt: &vert: &#n:  such characters
 
@@ -606,6 +632,17 @@ priv fn change_extras(l: Look, f: (mut Settings) -> bool) -> bool needs { Win } 
     } ?? false
 }
 
+/// Narrows the paths so that a column that was switched on isn't past the edge of the window.
+priv fn make_room(l: Look) needs { Win } {
+    let r = Rect { l: 0, t: 0, r: 0, b: 0 }
+    let _ = Win.client(l.list, mut r)
+    let all: i64 = 0
+    for i in 0..HEADS.len() { all += Win.send(l.list, 0x101D, i, 0) }
+    let path = Win.send(l.list, 0x101D, 1, 0)
+    let least = px(l, 160).to_i64()
+    if all > r.r.to_i64() && path > least { let _ = Win.send(l.list, 0x101E, 1, std.num.max(path - (all - r.r.to_i64()), least)) }
+}
+
 /// The settings menu. Returns true to quit.
 pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
     let s = std.hot.try_with_box<Data, Settings>(l.data) { d => d.settings.clone() } ?? Settings {}
@@ -619,6 +656,11 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
     line(cols_m)
     item(cols_m, 31, "Date Created column", s.show_created)
     item(cols_m, 32, "Date Accessed column", s.show_accessed)
+    item(cols_m, 35, "Times Opened column", s.show_runs)
+    line(cols_m)
+    item(cols_m, 36, "Count what I open", s.count_runs)
+    let counted = std.hot.try_with_box<Data, u64>(l.data) { d => d.db.with_mutex { mut x => x.runs.len() } } ?? 0
+    if counted > 0 { item(cols_m, 37, "Forget what I opened", false) }
     let fl_m = Win.menu()
     item(fl_m, 33, "Add folder…", false)
     if s.folders.len() > 0 { line(fl_m) }
@@ -704,12 +746,22 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
         set_look(n)
         let _ = Win.invalidate(l.list, 0, 0)
     }
-    else if id == 31 || id == 32 {
-        let col_ix: u64 = if id == 31 { 5 } else { 6 }
-        let on = if id == 31 { !s.show_created } else { !s.show_accessed }
-        change(l) { mut s => if id == 31 { s.show_created = on } else { s.show_accessed = on } }
+    else if id == 36 { change(l) { mut s => s.count_runs = !s.count_runs } }
+    else if id == 37 {
+        if tell_box(l, "Forget how often each file was opened? This can't be undone.", NAME, 0x134) != 6 { return false }
+        let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d =>
+            d.db.with_mutex { mut x => x.runs.clear() }
+            let _ = Win.set_event(d.wires.dates)
+        }
+        show_runs(l)
+        ask(l)
+    }
+    else if id == 31 || id == 32 || id == 35 {
+        let col_ix: u64 = if id == 31 { 5 } else if id == 32 { 6 } else { 7 }
+        let on = if id == 31 { !s.show_created } else if id == 32 { !s.show_accessed } else { !s.show_runs }
+        change(l) { mut s => if id == 31 { s.show_created = on } else if id == 32 { s.show_accessed = on } else { s.show_runs = on } }
         let n = look(l.h) ?? l
-        if id == 31 { n.show_created = on } else { n.show_accessed = on }
+        if id == 31 { n.show_created = on } else if id == 32 { n.show_accessed = on } else { n.show_runs = on }
         // Nobody could tell the order by a column that is not there.
         let back = !on && n.sort == col_ix
         if back { n.sort = 0; n.desc = false }
@@ -718,7 +770,9 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
             let _ = Win.invalidate(l.header, 0, 0)
             ask(n)
         }
-        let _ = Win.send(l.list, 0x101E, col_ix, if on { px(l, DATE_WIDTH).to_i64() } else { 0 })
+        let width = if on { px(l, if id == 35 { RUNS_WIDTH } else { DATE_WIDTH }).to_i64() } else { 0 }
+        let _ = Win.send(l.list, 0x101E, col_ix, width)
+        if on { make_room(l) }
         let _ = std.hot.try_with_box_mut<Data, ()>(l.data) { mut d => d.cell.id = std.u64.MAX }
         let _ = Win.invalidate(l.list, 0, 0)
     }

@@ -1,0 +1,43 @@
+<#
+.SYNOPSIS
+Writes the Markdown for a GitHub release to standard output. Reads VERSION and CHANGELOG.md.
+#>
+param([string]$Repository = 'PavluntiyJ/seekling')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$version = (Get-Content -Raw -LiteralPath "$root\VERSION").Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION '$version'" }
+
+$changelog = Get-Content -Raw -LiteralPath "$root\CHANGELOG.md"
+$heading = [regex]::Escape($version)
+if ($changelog -notmatch "(?ms)^## $heading\r?\n(.*?)(?=^## |\z)") {
+    throw "Missing CHANGELOG.md section for $version"
+}
+$notes = $Matches[1].Trim()
+if (!$notes -or $notes -match 'TODO: summarize changes') {
+    throw "Finish the CHANGELOG.md section for $version before drafting the release."
+}
+
+$base = "https://github.com/$Repository"
+$assets = "$base/releases/download/v$version"
+$zip = "Seekling-$version-x64.zip"
+@"
+**[Download $zip]($assets/$zip)** · [SHA-256 checksums]($assets/SHA256SUMS.txt) · [Search guide]($base/blob/v$version/docs/QUERY.md)
+
+Windows 11 x64 with AVX2. Extract the ZIP and open ``Seekling.exe``. For portable use, create an empty ``portable.txt`` beside the executable before the first launch.
+
+---
+
+$notes
+
+<details>
+<summary>Verify the download in PowerShell</summary>
+
+Run this in the download folder and compare the hash with the line for ``$zip`` in [SHA256SUMS.txt]($assets/SHA256SUMS.txt).
+
+~~~powershell
+Get-FileHash .\$zip -Algorithm SHA256
+~~~
+
+</details>
+"@

@@ -1,120 +1,171 @@
-# Seekling
+# ![Seekling — Offline file search for Windows 11](docs/seekling.svg)
 
-Finds files and folders by name on Windows 11, as fast as you can type. It is native, works entirely
-offline, and is written in [Blood](https://github.com/anomalyco/blood), a young systems language with ownership checks and no garbage collector.
+<p align="center">
+  <strong><a href="https://github.com/PavluntiyJ/seekling/releases/latest">Download for Windows x64</a></strong>
+  &nbsp; · &nbsp; <a href="docs/QUERY.md">Search syntax</a>
+  &nbsp; · &nbsp; <a href="CHANGELOG.md">What's new</a>
+  &nbsp; · &nbsp; <a href="PERFORMANCE.md">Benchmarks</a>
+</p>
 
-- Indexes every local drive that Windows can read by itself (NTFS, ReFS, FAT, FAT32, exFAT). On the development machine a drive with 1.7 million files takes 4 to 8 seconds the first time.
-- Opens with results in about a sixth of a second after that.
-- NTFS drives stay current through their change journal, usually within half a second. Other fixed drives are scanned once
-  and then watched while the program runs, which needs no further scan. USB drives are not watched, so that you can eject them.
-- Renames, deletes, copies and cuts files, and drags them to other programs, with Windows' own questions and recycle bin.
-- Searches in file contents, also of Office documents and PDFs, for duplicates, and by the dates files were made or last read, only when you ask for it.
-- Network drives, single folders (also on a server) and `.efu` file lists can be added in the gear menu. Drives and folders on a server are scanned when you
-  add them or press F5, and followed while the program runs if the server reports changes.
-- Drives that need another driver, such as Btrfs, are experimental and off. The gear menu switches them on.
-- Needs no administrator rights, installs no service, and sends nothing anywhere.
+**Find files and folders as you type.** Seekling indexes names, sizes and modification dates on your PC.
+Search inside a PDF, narrow the list to today's downloads, or drag a result straight into another app.
 
-Measured numbers and how to repeat them are in [PERFORMANCE.md](PERFORMANCE.md). The search syntax is in
-[docs/QUERY.md](docs/QUERY.md).
+Seekling runs without administrator rights or a background service. It sends no telemetry or crash reports
+and never checks for updates. It only uses the network for sources you add yourself.
 
-## Run it
+## Get started
 
-Unpack the release and start `Seekling.exe`. For a portable copy that keeps its data beside it, put an
-empty file named `portable.txt` in the same folder. To install it for your user, run
-`powershell -ExecutionPolicy Bypass -File install.ps1` in the unpacked folder; `uninstall.ps1`, run the same way,
-removes it together with its indexes.
+1. On **Windows 11 x64 with AVX2**, [download the latest release](https://github.com/PavluntiyJ/seekling/releases/latest) and extract the ZIP for x64.
+2. Open **`Seekling.exe`**. For a portable copy, create an empty `portable.txt` beside it **before the first launch**.
+3. Start typing. Press **Enter** to open a result or **Ctrl+Enter** to see it in its folder.
 
-It needs 64-bit Windows 11 and a processor with AVX2. Everything else it needs is
-part of Windows.
+<details>
+<summary><strong>Install for your account, use the terminal or uninstall</strong></summary>
 
-| Key | Does |
-|---|---|
-| Ctrl+F | go to the search box |
-| Enter, double-click | open |
-| Ctrl+Enter | open the containing folder |
-| Ctrl+C, Ctrl+X | copy or cut the files, to paste them in Explorer; pasted as text they give their paths |
-| Ctrl+Shift+C | copy the paths |
-| Ctrl+S | save the whole list as a table (`.csv`), a file list (`.efu`), or plain paths (`.txt`) |
-| F2 | rename in the list; an existing file is never replaced |
-| Delete, Shift+Delete | to the recycle bin, for good (Windows asks first) |
-| Alt+Enter | properties |
-| Ctrl+1 to Ctrl+8 | filter buttons |
-| Down, Up | move between the search box and the results |
-| Escape | back to the search box, then clear it |
-| Ctrl+H | save this search or filter; saved and recent searches |
-| F5, F1 | check drives for changes, search help |
-
-Right-click a result for the rest, such as hiding its folder, or every folder of that name, from the results.
-
-The gear menu has the theme, a global shortcut, bold matches and date columns, the indexed drives, folders and file lists, the hidden folders, running in the notification area, and
-starting with Windows. That last one is off until you tick it. It is one value under `HKCU\...\CurrentVersion\Run`; nothing starts the program again once it
-has ended, and a second start only shows the window there is.
-`settings.ini` in the data folder holds the same settings; `hotkey=` there takes any combination, `skip=` lists the
-drives switched off, `include=` the experimental ones switched on, and each
-`hide=` line a folder to hide: a full path, or a bare name such as `node_modules`. `saved=` lines are saved searches, `filter=` lines your own filters,
-`folder=` lines single folders and `filelist=` lines `.efu` files.
-
-`sf.exe` does the same from a terminal. Run `sf help`.
-
-## Build it
-
-You need PowerShell 7, the MSVC 2022 build tools with a Windows SDK, and Node 22.15 or later (only to
-unpack LLVM). Everything else is downloaded into this folder, pinned and checked by hash.
+For a Start menu shortcut, run this from the extracted folder in PowerShell.
 
 ```powershell
-scripts\bootstrap.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+The installer copies the app to `%LOCALAPPDATA%\Programs\Seekling`. For command-line searches,
+run `.\sf.exe help` from the folder containing the executables.
+
+To uninstall, quit Seekling and run the following command from the copy you want to remove.
+Omit `-KeepData` to remove its settings and indexes as well.
+
 ```powershell
-scripts\build.ps1
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -KeepData
 ```
+
+</details>
+
+## Try a search
+
+| Type this | Find |
+| --- | --- |
+| `orbit ext:pdf` | PDFs with “orbit” anywhere in the name |
+| `infolder:Downloads dm:today` | Items modified today under a folder named Downloads |
+| `video: size:>1gb` | Videos larger than 1 GB |
+| `dupe: ext:jpg` | JPG files with the same name, even in different folders |
+| `ext:docx;pdf content:"launch window"` | Word documents and PDFs containing that phrase |
+
+Seekling reads file contents only when you ask. Add a folder or extension to a `content:` search
+to open fewer files. Scanned pages need a text layer.
+
+**Save a shortcut for a frequent search.** Type `work:=path:projects !ext:tmp` and press **Ctrl+H**.
+Now `work: report` looks for reports in project paths and skips temporary files.
+
+[Explore all filters, wildcards and regular expressions](docs/QUERY.md) or press **F1** in Seekling.
+
+## Work with results
+
+| Keys | Action |
+| --- | --- |
+| **Ctrl+F** · **Esc** | Focus the search box. Press Esc again to clear it. |
+| **↑** · **↓** | Move between the search box and the results. |
+| **Ctrl+1** to **Ctrl+8** | Switch filters. |
+| **Ctrl+H** | Save a search or revisit saved and recent searches. |
+| **Ctrl+C** · **Ctrl+X** | Copy or cut files for Explorer. Pasting as text gives their paths. |
+| **Ctrl+Shift+C** | Copy just the paths. |
+| **Ctrl+S** | Export results as a table (`.csv`), file list (`.efu`) or paths (`.txt`). |
+| **F2** · **Alt+Enter** | Rename without replacing an existing file, or open Properties. |
+| **Delete** · **Shift+Delete** | Move to the Recycle Bin or delete permanently after confirmation. |
+| **F5** | Check for changes. |
+
+Right-click a result to hide its folder, hide all folders with the same name or open Explorer's
+**More options** menu. Drag selected files to another app to use them there.
+
+## Drives and privacy
+
+Seekling automatically indexes local NTFS, ReFS, FAT, FAT32 and exFAT drives.
+Use the **gear menu** to choose drives, add a single folder or network share, or load an `.efu`
+file list to search a drive while it's disconnected.
+
+| Source | When results change |
+| --- | --- |
+| NTFS with a change journal | Seekling follows changes and catches up after you reopen it. |
+| Other fixed drives | Changes appear while the app runs. Press **F5** to catch up after a break. |
+| USB drives | Press **F5** to refresh. Seekling leaves them free to eject. |
+| Network drives and folders you add | Seekling scans on addition and follows changes if the server reports them. Otherwise use **F5**. |
+
+<details>
+<summary><strong>Settings and local data</strong></summary>
+
+The gear menu controls the theme, global shortcut, bold matches, date columns, hidden folders and
+notification icon. **Start with Windows** is off by default. It adds one per-user startup entry.
+Launching Seekling again brings the existing window forward.
+
+Settings and indexes live in `%LOCALAPPDATA%\Seekling` or in `data` beside a portable copy.
+Indexes contain file names and paths. Keep them private. Recent searches stay in memory.
+
+| In `settings.ini` | Controls |
+| --- | --- |
+| `hotkey=` | Global shortcut |
+| `skip=` · `include=` | Disabled drives and experimental drives you enabled |
+| `folder=` · `filelist=` | Added folders and `.efu` lists |
+| `hide=` | A full folder path or a name such as `node_modules` |
+| `saved=` · `filter=` | Saved searches and custom filters |
+
+**New since 0.2.1.** Development builds count how often you open files from results by default.
+Under **View**, enable **Times Opened column**, turn off **Count what I open** or choose
+**Forget what I opened**. The local `runs.txt` stores up to 2,000 paths with counts and no timestamps.
+
+</details>
+
+<details>
+<summary><strong>Indexing limits, experimental drives and file actions</strong></summary>
+
+- Seekling skips folders your account cannot read and Windows container layers, where opening folders can consume kernel memory until a restart.
+- If the NTFS journal has rolled over, Seekling rebuilds the index while the previous one stays searchable.
+- If too many changes arrive at once on a watched drive, Seekling asks you to press **F5**.
+  It retries disconnected folders and shares after 30 seconds, backing off to 32 minutes, and rescans when they return.
+- Drives that require extra drivers, including WinBtrfs, are experimental and off by default.
+  Each full WinBtrfs scan can consume kernel memory until a restart. Enabling a drive, refreshing it and rebuilding its index require confirmation.
+- Seekling reads creation and access dates from disk for visible rows and when sorting up to 100,000 results.
+  File lists lack these dates.
+- You can delete or drag up to 1,000 files at once. Explorer may show fewer commands for selections across folders.
+  Submenus such as **Send to** may be empty. Windows menus stay light in dark mode.
+
+</details>
+
+## Build from source
+
+Seekling is a native Windows app written in [Blood](https://github.com/anomalyco/blood).
+Use **PowerShell 7**, **MSVC 2022 Build Tools** with a Windows SDK and **Node.js 22.15+** to unpack LLVM.
+
 ```powershell
-scripts\ci.ps1
+.\scripts\bootstrap.ps1
+.\scripts\build.ps1
+.\scripts\ci.ps1
 ```
 
-| Script | Does |
-|---|---|
-| `dev.ps1` | quick build, then starts the app |
-| `test.ps1`, `lint.ps1`, `format.ps1` | one kind of check |
-| `benchmark.ps1` | synthetic benchmarks up to 10 million files |
-| `smoke.ps1` | drives the real window and times it; `-AllDrives` includes real drives without a journal |
-| `ui.ps1` | checks names for screen readers, scaling, Enter, selection and DLL loading in the real window |
-| `actions.ps1` | checks renaming, deleting, a watched drive, a folder and a file list, 15 starts at once, and that handles and memory do not grow |
-| `headless.ps1` | runs one of these scripts on a hidden desktop at low priority, so that no window gets in your way |
-| `install-test.ps1` | checks `install.ps1` and `uninstall.ps1` with stand-in files, under the PowerShell that runs it |
-| `mutants.ps1` | puts 237 bugs into copies of the source, one at a time, and checks that the tests notice |
-| `release.ps1` | all checks, then a zip and checksums in `dist` |
-| `clean.ps1` | deletes build output |
+Bootstrap downloads the pinned toolchain and library and verifies their hashes.
+For a shorter check, run `.\scripts\ci.ps1 -Quick`.
 
-Of all the scripts, only `bootstrap.ps1` and `update-toolchain.ps1` use the network, to download the compilers and a library. GitHub Actions runs
-`ci.ps1 -Quick` and a release build on every pull request and every push to `main`; the checks that drive the real window run on your own machine.
+<details>
+<summary><strong>Development and verification scripts</strong></summary>
 
-`experiments/` is an archive of early prototypes; CI does not build or test it.
+| Under `scripts\` | Purpose |
+| --- | --- |
+| `dev.ps1` | Build and launch the app. |
+| `test.ps1` · `lint.ps1` · `format.ps1` | Run tests, lint or whitespace checks. |
+| `benchmark.ps1` | Run synthetic benchmarks with up to 10 million files. |
+| `smoke.ps1` | Time the real window. `-AllDrives` includes drives without a journal. |
+| `ui.ps1` | Check accessibility, scaling, selection, opening files and DLL loading. |
+| `actions.ps1` | Check file operations, watched sources, concurrent starts, memory and handle use. |
+| `headless.ps1` | Run a window check on a hidden desktop at low priority. |
+| `install-test.ps1` | Exercise installation and removal with temporary stand-ins. |
+| `mutants.ps1` | Introduce one bug at a time to see whether tests catch it. |
+| `release.ps1` | Run all checks and create the ZIP and checksums in `dist`. |
+| `release-notes.ps1` | Preview the GitHub release notes for the version in `VERSION`. |
+| `clean.ps1` | Remove build output. |
 
-## Known limits
+GitHub Actions runs quick checks and a release build on pushes to `main` and pull requests.
+Run the window checks locally. The prototypes in `experiments/` are outside CI.
 
-- Folders your account may not read are not indexed. Neither is what is in `C:\ProgramData\Microsoft\Windows\Containers\Layers`, copies of Windows' own files
-  that Windows Sandbox and the like use: opening them costs memory until Windows restarts.
-- Changes made while the app is closed are found from the journal of the drive. If the journal has been overwritten since,
-  the drive is indexed again while the old index stays searchable.
-- Drives without a change journal are current only while the program runs. What changed while it was closed shows up after F5.
-  If more happens at once than fits in the buffer, a note asks for F5; nothing is scanned on its own. USB drives need F5 for every change.
-- A folder or network drive that went away while it was followed is looked for again after 30 seconds, then ever more rarely, up to every 32 minutes, and scanned once it is back. Some servers report no changes at all; those need F5.
-- The Created and Accessed columns are read from the disk, for the rows on screen and to sort by them. Sorting that way takes up to 100,000 results. Rows from a file list have none.
-- Up to 1,000 files can be deleted or dragged at once.
-- With the WinBtrfs driver every full scan of a Btrfs drive takes kernel memory that Windows gives back only when it restarts:
-  about 250 MB for 2.3 million files. That is why such drives are off. Switching one on, F5 and a rebuild
-  ask first, and nothing else scans it.
-- Menus are light even in the dark theme, because Windows has no documented way to change that.
-- "More options" shows Explorer's own menu for the selected files; for files of several folders it is shorter. Submenus such as Send to can be empty.
-- The rest is in [ROADMAP.md](ROADMAP.md).
+</details>
 
-## Memory
+[Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-A program that sits in memory all day must not grow. Scripts drive the real window over and over and fail if handles, drawing objects or private memory
-grow. What is read from disk, such as indexes and documents, is treated as untrusted. Some drivers for other file systems make Windows keep memory until
-it restarts, which is why such drives are off by default. [ARCHITECTURE.md](ARCHITECTURE.md) has the details, and [PERFORMANCE.md](PERFORMANCE.md) the numbers.
-
-## License
-
-[MIT](LICENSE). Use it, change it, take parts of it; keep the copyright notice. The programs contain parts of Blood's library, whose notices are in the release
-archive. [CONTRIBUTING.md](CONTRIBUTING.md) says how to help.
+[MIT license](LICENSE) · The release archive includes notices for Blood and Unicode.

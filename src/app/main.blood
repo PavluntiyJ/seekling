@@ -70,6 +70,7 @@ priv fn end_session(l: Look) needs { Win, native.K32, std.sys.Fs } {
     // If it fails, the old settings stay; there is nobody left to tell.
     if kept is .Some((dir, text)) { let _ = try { std.sys.Fs.write_atomic("$dir\\settings.ini", text)?; true } catch { std.sys.IoError { .. } => false } }
     let _ = std.hot.try_with_box<Data, i32>(l.data) { d =>
+        save_runs(d.db, d.dir)
         stop_all(d.mail, d.stamp, d.halt, d.halt_slow, d.wires)
         0
     }
@@ -106,7 +107,7 @@ priv fn build(cls: str, s: Settings, dpi: i32) -> Look needs { Win, Procs } {
     let small = Win.icon(inst, 1, 1, dpi / 6, dpi / 6, 0x8000)
     let c = WndClass { size: 80, style: 0, proc: Procs.window(), cls_extra: 0, wnd_extra: 8, inst, icon, cursor: Win.cursor(0, 32512), brush: 0, menu: 0, name: wide_static(cls), icon_sm: small }
     let _ = Win.register(c)
-    let l = Look { dpi, sort: if (s.sort == 5 && !s.show_created) || (s.sort == 6 && !s.show_accessed) { 0 } else { s.sort }, desc: s.desc, highlight: s.highlight, show_created: s.show_created, show_accessed: s.show_accessed }
+    let l = Look { dpi, sort: if (s.sort == 5 && !s.show_created) || (s.sort == 6 && !s.show_accessed) || (s.sort == 7 && !s.show_runs) { 0 } else { s.sort }, desc: s.desc, highlight: s.highlight, show_created: s.show_created, show_accessed: s.show_accessed, show_runs: s.show_runs }
     let r = Rect { l: s.x.to_i32(), t: s.y.to_i32(), r: (s.x + s.w).to_i32(), b: (s.y + s.h).to_i32() }
     // A remembered place may be on a screen that is gone.
     let known = s.w > 0 && Win.on_screen(r, 0) != 0
@@ -131,13 +132,13 @@ priv fn build(cls: str, s: Settings, dpi: i32) -> Look needs { Win, Procs } {
     l.left = Win.create(0, wide("STATIC"), wide(""), 0x5000_4280, 0, 0, 10, 10, l.h, ID_LEFT, inst, 0)
     l.right = Win.create(0, wide("STATIC"), wide(""), 0x5000_4282, 0, 0, 10, 10, l.h, ID_RIGHT, inst, 0)
     l.header = Win.send(l.list, 0x101F, 0, 0).to_u64()
-    for i in 0..7u64 {
+    for i in 0..HEADS.len() {
         let title = wide_static(HEADS[i])
         // LVCOLUMN: format, width and text.
-        let wide = if i < 5 { s.cols[i].to_i32() } else if extra_column(l, i) { DATE_WIDTH } else { 0 }
+        let wide = if i < 5 { s.cols[i].to_i32() } else if extra_column(l, i) { if i == 7 { RUNS_WIDTH } else { DATE_WIDTH } } else { 0 }
         let b: Vec<u8> = Vec.filled(56, 0u8)
         b.put_u32_le(0, 7)
-        b.put_u32_le(4, if i == 2 { 1 } else { 0 })
+        b.put_u32_le(4, if i == 2 || i == 7 { 1 } else { 0 })
         b.put_u32_le(8, px(l, wide).to_u32())
         b.put_u64_le(16, title)
         let _ = Win.send_bytes(l.list, 0x1061, i, mut b.view_of_mut())
@@ -275,7 +276,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             return 1
         }
         let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0), dates: Win.event(0, 0, 0, 0) }
-        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide) })
+        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide), runs: Runs.parse(std.sys.Fs.read_text("$dir\\runs.txt") ?? "") })
         // Started in the notification area, nobody is looking until the window is asked for.
         // Without the icon there, the window waits as a button in the taskbar.
         let quiet = args.contains("--hidden")
@@ -303,7 +304,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             let finding = fork { searcher(db, mail, stamp, w) }
             let indexing = fork { indexer(db, mail, halt, w, dir, false) }
             let scanning = fork { indexer(db, mail, halt_slow, w, dir, true) }
-            let dating = fork { dater(mail, w) }
+            let dating = fork { dater(db, mail, w, dir) }
             if s.tray { set_tray(l, true) }
             if quiet && !hidden { let _ = Win.show(l.h, 7) }
             else if !hidden {

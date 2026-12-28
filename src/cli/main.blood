@@ -76,6 +76,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         let at: u64 = if network { 2 } else { 1 }
         let ix = open(args[at])?
         let q = native.parse("", std.text.join(args.slice(at + 1, args.len()), " "), std.sys.Clock.wall().ns / 1_000_000_000)?
+        if engine.asks_runs(q) {
+            std.sys.Stdio.eprintln("runcount: works only in the window, which counts what is opened there")
+            return 2
+        }
         let t = std.perf.now_ns()
         let stamp = std.sync.Atomic.new(1u64)
         let bits = engine.find_bits(ix, q, stamp, 1)

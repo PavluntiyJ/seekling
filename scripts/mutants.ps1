@@ -271,6 +271,18 @@ $all = @(
     , @('src\engine\document.blood', 'engine', 'a packed part may be of any size', 'p.packed > MAX_PACKED || p.size > MAX_PART ||', 'p.size > MAX_PART ||')
     , @('src\engine\document.blood', 'engine', 'the list of parts may be of any size', 'if at + len > size - tail.len() + i || len > MAX_DIRECTORY { return .None }', 'if at + len > size - tail.len() + i { return .None }')
     , @('src\engine\document.blood', 'engine', 'META-INF counts as document text', ' || name.starts_with("meta-inf/") { return false }', ' { return false }')
+    , @('src\engine\runs.blood', 'engine', 'a path is looked for only by its last names', 'if up == NONE { return cmp_fold(path[0..end], name) is .Equal }', 'if up == NONE { return true }')
+    , @('src\engine\runs.blood', 'engine', 'deleted files are counted', 'if !ix.is_dead(r.to_u64()) && is_at', 'if is_at')
+    , @('src\engine\runs.blood', 'engine', 'a separator is not asked for', 'if end == 0 || path[end - 1] != 92 { return false }', 'if end == 0 { return false }')
+    , @('src\engine\runs.blood', 'engine', 'rows with the same bit count as opened', 'if times.lookup(r) is .Some(n) {', 'if Option.Some(times.lookup(r) ?? 0) is .Some(n) {')
+    , @('src\engine\runs.blood', 'engine', 'the least opened come first', 'if desc { 0xFFFF_FFFF - n.to_u64() } else { n.to_u64() }', 'n.to_u64()')
+    , @('src\engine\query.blood', 'engine', 'runcount: alone finds everything', '.Runs { lo: 1, hi', '.Runs { lo: 0, hi')
+    , @('src\app\runs.blood', 'app', 'capitals make another file', "let key = path.lower()`n    for x", "let key = path.clone()`n    for x")
+    , @('src\app\runs.blood', 'app', 'the counts have no limit', 'if r.list.len() >= MAX_RUNS {', 'if false {')
+    , @('src\app\runs.blood', 'app', 'a folder takes its neighbour along', 'x.key.starts_with("$now\\")', 'x.key.starts_with(now)')
+    , @('src\app\runs.blood', 'app', 'counts that could not be saved are forgotten', 'if !kept { db', 'if false { db')
+    , @('src\app\work.blood', 'app', 'the counts of a second drive go to the first', 'opened.push((out.bases[i].to_u32() + c.0, c.1))', 'opened.push((c.0, c.1))')
+    , @('src\app\work.blood', 'app', 'the most opened are turned around', ' && !a.by_runs { out.rows.reverse', ' { out.rows.reverse')
 )
 $dir = Join-Path $Root 'build\mutants'
 # The unchanged code comes first: if its tests fail in a copy, no other result means anything.

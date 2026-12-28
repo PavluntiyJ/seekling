@@ -51,6 +51,8 @@ pub enum Leaf {
     FileList { items: Vec<Vec<u8>> }
     /// Matches rows belonging to an indexed EFU file list whose filename contains `text`.
     FileListName { text: Vec<u8> }
+    /// Opened from the results this often. `Query.counted` says how often each row was.
+    Runs { lo: u64, hi: u64 }
 }
 
 @derive(Copy)
@@ -88,6 +90,8 @@ pub struct Query {
     pub nodes: Vec<Node>
     pub regexes: Vec<regex.Matcher>
     pub root: u32
+    /// For `runcount:`: the rows of the index at hand that were opened, and how often. Whoever searches fills it in.
+    pub counted: Vec<(u32, u32)> = []
 }
 
 /// What is wrong with a query, and the byte where it starts.
@@ -279,7 +283,7 @@ priv fn spelled(s: [u8], at: u64) -> Option<(u32, u64)> {
     .None
 }
 
-priv const PREFIXES: [str; 46] = [
+priv const PREFIXES: [str; 47] = [
     "content:", "utf8content:", "utf16content:", "utf16lecontent:", "utf16becontent:", "ansicontent:",
     "dc:", "da:", "dupe:", "sizedupe:", "dmdupe:", "datemodifieddupe:", "namepartdupe:",
     "attribdupe:", "attributesdupe:", "attributedupe:",
@@ -287,7 +291,7 @@ priv const PREFIXES: [str; 46] = [
     "file:", "folder:", "exact:", "files:", "folders:", "name:",
     "startwith:", "endwith:", "wholeword:", "ww:", "wfn:", "wholefilename:",
     "infolder:", "parent:", "parents:", "root:", "empty:", "len:",
-    "attrib:", "attributes:", "filelist:", "filelistfilename:", "count:",
+    "attrib:", "attributes:", "filelist:", "filelistfilename:", "count:", "runcount:",
 ]
 
 /// Whether a word such as `size:` means something already.
@@ -417,7 +421,7 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
         if items.len() == 0 { fail BadQuery { at, why: "filelist: needs names with ';' between them" } }
         return leaf(mut p, .FileList(items))?
     }
-    if key == "size:" || key == "dm:" || key == "date:" || key == "dc:" || key == "da:" || key == "len:" || key == "parents:" {
+    if key == "size:" || key == "dm:" || key == "date:" || key == "dc:" || key == "da:" || key == "len:" || key == "parents:" || key == "runcount:" {
         // A comparison starts with '>', so only stop on it after the first character.
         let lead: Vec<u8> = []
         while peek(p) == '>' || peek(p) == '<' || peek(p) == '=' {
@@ -427,6 +431,8 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
         let (w, _) = word(mut p, true, true)?
         let text = std.text.from_utf8_lossy(w).trim()
         let op = std.text.from_utf8_lossy(lead)
+        // Alone it finds whatever was opened at all.
+        if key == "runcount:" && text == "" && op == "" { return leaf(mut p, .Runs { lo: 1, hi: std.u64.MAX })? }
         if text == "" { fail BadQuery { at, why: "$key needs a value" } }
         return if key == "size:" {
             let (lo, hi) = size_range(op, text) catch { std.Malformed { .. } => fail BadQuery { at, why: "size: needs a number such as >1gb or 1mb..5mb" } }
@@ -437,6 +443,9 @@ priv fn parse_term(mut p: Parser) -> u32 fails { BadQuery } {
         } else if key == "parents:" {
             let (lo, hi) = parse_u64_range(op, text) catch { std.Malformed { .. } => fail BadQuery { at, why: "parents: needs a number such as 2 or 1..4" } }
             leaf(mut p, .Parents { lo, hi })?
+        } else if key == "runcount:" {
+            let (lo, hi) = parse_u64_range(op, text) catch { std.Malformed { .. } => fail BadQuery { at, why: "runcount: needs a number such as >5 or 1..4, or nothing" } }
+            leaf(mut p, .Runs { lo, hi })?
         } else {
             let (lo, hi) = date_range(op, text, p.now) catch { std.Malformed { .. } => fail BadQuery { at, why: "dates look like 2026, 2026-12, 2026-12-26, today or yesterday" } }
             if key == "dc:" { put_off(mut p, at, .Created { lo, hi }, false)? } else if key == "da:" { put_off(mut p, at, .Accessed { lo, hi }, false)? } else { leaf(mut p, .Date { lo, hi })? }
