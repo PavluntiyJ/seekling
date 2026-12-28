@@ -32,39 +32,6 @@ Terms that ask the disk, with `sf search` on the same drive (1.7 million files),
 
 PDFs on that drive (123 files), peak memory with the loaded index 313 MB: `ext:pdf content:" the "` found 61 in 0.23 s. All text of 15 could not be read for certain.
 
-## Next to Everything
-
-`scripts\compare.ps1` on 2026-12-28, same machine, Everything 1.4.1.1032 with its service, drive C: only, second of two runs. Each search 15 times with another one in between; medians in ms.
-This is not an equal match:
-
-- The times were measured in different ways. Everything's is timed from outside, from sending the search over its IPC to getting the first 50 results back.
-  Seekling's is the one in its status bar, which does not include that round trip.
-- Everything also has the files that only administrators may see, so it has more files: 1.93 million against 1.71 million (13% more), and more under `C:\Windows`.
-- Everything came first, so some of the drive may have been cached for Seekling.
-- Only Everything 1.4 was measured.
-
-Everything used less private memory for each file, was faster at `ext:exe`, and covers more of the drive.
-
-| Search | Seekling | Results | Everything | Results |
-|---|---|---|---|---|
-| `e` | 4.2 | 1,207,212 | 5.5 | 1,365,277 |
-| `re` | 2.1 | 225,785 | 9.6 | 271,184 |
-| `report` | 1.2 | 1,880 | 11.0 | 2,537 |
-| `zzzzqq` | 0.7 | 0 | 9.5 | 0 |
-| `ext:exe` | 2.5 | 8,873 | 1.6 | 11,589 |
-| `*.zip` | 1.2 | 339 | 2.0 | 340 |
-| `regex:^main.*\.md$` | 2.1 | 6 | 32 | 6 |
-| `size:>1gb` | 1.1 | 39 | 1.5 | 40 |
-| `path:windows` | 8.7 | 413,364 | 44 | 638,886 |
-
-| | Seekling | Everything |
-|---|---|---|
-| First index, two runs | 4.4 s, 3.0 s | 12.2 s, 8.6 s |
-| Ready with a saved index | 0.13 s | 0.30 s |
-| Private memory, working set | 158 MB, 145 MB | 171 MB, 182 MB |
-| Files | 1.71 million | 1.93 million |
-| Private memory for each million files | about 92 MB | about 89 MB |
-
 ## Goals
 
 | Goal | Measured | Met |

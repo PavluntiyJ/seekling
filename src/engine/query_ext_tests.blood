@@ -87,7 +87,7 @@ test "extended content encodings and dupe flags" {
     assert twins([ix.twin_key(r0, SAME_ATTRIB), ix.twin_key(r1, SAME_ATTRIB), ix.twin_key(r2, SAME_ATTRIB)]) == [true, true, false]
 }
 
-test "size constants match Everything ranges" {
+test "named size ranges" {
     assert size_range("", "empty")? == (0, 0)
     assert size_range("", "tiny")? == (1, 10 * 1024)
     assert size_range("", "small")? == (10 * 1024 + 1, 100 * 1024)
