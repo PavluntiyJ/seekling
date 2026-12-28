@@ -21,6 +21,8 @@ $Pins = @(
 
 $env:PATH = "$Tools\$($Pins[0].Dir)\bin;$Tools\$($Pins[1].Dir)\bin;$env:PATH"
 $env:BLOOD_CC = ("$Tools\$($Pins[1].Dir)\bin\clang.exe" -replace '\\', '/')
+# Milliseconds for one test. Blood's own 30 seconds are too short for those that make thousands of folders on GitHub's slow disks.
+if (-not $env:BLOOD_TEST_TIMEOUT_MS) { $env:BLOOD_TEST_TIMEOUT_MS = '120000' }
 $Version = (Get-Content -Raw -LiteralPath (Join-Path $Root 'VERSION')).Trim()
 
 # Runs a program with stdin closed, shows its output, and throws if it fails.
