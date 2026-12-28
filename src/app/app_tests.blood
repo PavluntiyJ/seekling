@@ -921,8 +921,22 @@ test "a path on a server is opened only below a folder that was added" {
 }
 
 test "no server is asked because a file list names it" {
-    assert elsewhere("\\\\evil\\x\\a", "C:\\l.efu") && elsewhere("\\\\nas\\other\\a", "\\\\nas\\l\\a.efu")
-    assert !elsewhere("\\\\NAS\\l\\a", "\\\\nas\\l\\a.efu") && !elsewhere("C:\\a", "D:\\l.efu") && !elsewhere("\\\\srv\\x\\a", "")
+    assert elsewhere("\\\\evil\\x\\a", "C:\\l.efu", 0) && elsewhere("\\\\nas\\other\\a", "\\\\nas\\l\\a.efu", 0)
+    assert !elsewhere("\\\\NAS\\l\\a", "\\\\nas\\l\\a.efu", 0) && !elsewhere("C:\\a", "D:\\l.efu", 0) && !elsewhere("\\\\srv\\x\\a", "", 0)
+    // Z: stands for a server. A list on it may name what is beside it.
+    let z = 1u32 << 25
+    assert elsewhere("Z:\\a", "C:\\l.efu", z) && elsewhere("z:\\a", "\\\\nas\\l\\a.efu", z)
+    assert !elsewhere("Z:\\a", "z:\\l.efu", z) && !elsewhere("Z:\\a", "", z) && !elsewhere("Y:\\a", "C:\\l.efu", z)
+}
+
+test "a file list has to be in a real folder" {
+    let s = Settings {}
+    // The folder of the first would be a single backslash, and every server would be in it.
+    for no in ["\\\\a.efu", "\\\\srv\\a.efu", "a.efu", "\\a.efu", "C:a.efu", "//srv/x/a.efu", "\\\\?\\C:\\a.efu", "\\\\.\\C:\\a.efu", "\\\\srv\\x\\..\\a.efu", "\\\\\\x\\a.efu"] {
+        assert !add_list(mut s, no)
+    }
+    assert s.lists.len() == 0 && shares(s).len() == 0
+    assert add_list(mut s, "C:\\a.efu") && add_list(mut s, "\\\\srv\\x\\a.efu") && shares(s) == ["\\\\srv\\x"]
 }
 
 test "looking for what went away gets rarer, and a long watch counts anew" {

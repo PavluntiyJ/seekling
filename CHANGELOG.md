@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `content:` no longer follows symbolic links. One that leads to a foreign server made Windows sign in there.
+- A damaged PDF, or `ansicontent:` with a character that the encoding doesn't have, could end the program.
+- A small document that claims to hold endless text no longer keeps a search busy: over 512 MB of text it is not read.
+- Dates and contents of files on a network drive are no longer asked for because a file list from elsewhere names them.
+- A file list in `settings.ini` has to be a full path in a real folder. Some others switched off the check of servers.
+- After deleting files in a folder on a server the program asked a wrong server whether they are gone.
+
 ## 0.2.0
 
 - F2 renames a file in the list and never replaces another. Delete moves the selected files to the recycle bin, Shift+Delete deletes them for good; Windows asks before anything is gone for good.

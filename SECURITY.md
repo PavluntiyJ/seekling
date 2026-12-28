@@ -12,7 +12,7 @@ It opens drives only to list folders, read names, sizes and dates, and read the 
 `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`. That journal call gives record numbers without names. Each one is
 then opened with your own rights, so files you may not see are never added. File contents are read only for a search
 with `content:`, only of the files the rest of the search finds, and nothing of them is kept. Documents are unpacked by the program itself, with limits on every size and a check of every
-offset; no filter or other code of another program is loaded for it, for PDFs neither. Files that are only in a cloud are not read.
+offset; no filter or other code of another program is loaded for it, for PDFs neither. Files that are only in a cloud are not read, and neither are links: one could lead to any server, and Windows would sign in there as you.
 
 It makes no network connection of its own. A network drive that you switched on is read through Windows, as Explorer does; until then nothing on it is touched. The same goes for
 folders and file lists on a server that you added: they are opened when the program starts, and Windows then signs in to that server as you. `WS2_32.dll` is in the import table because Blood's runtime links it.
@@ -42,9 +42,10 @@ anyone who can read that folder can read your file names.
   random bytes are part of the tests.
 - PDF files: one budget of 256 MB of work covers everything a file asks for, whatever it nests or repeats, and there are limits on objects, text, and drawings within
   drawings. What was cut short is never taken for a file without the text.
+- Documents: at most 512 MB of text in one, and parts that claim the same bytes of the file twice make it damaged.
 - `.efu` lists: at most 512 MB, 64 columns and 256 roots; sizes, dates and attributes that are no numbers count as unknown. A damaged list leaves the old one in place. The paths in it
   are only names until you open one, and then the same check as for an index applies. A list can name files on any server, and Windows would sign in there as you. So the program never opens,
-  reads or asks for the dates of a file on a server unless it is in a folder that you added, or in the one the list itself is in.
+  reads or asks for the dates of a file on a server unless it is in a folder that you added, or in the one the list itself is in. The same goes for a drive letter that stands for a server, unless the list is on that drive.
 - Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed. The folder scan
   stops at the same depth, does not enter junctions or links, and on drives without NTFS lists a folder once if the driver gives it an id.
 - Queries: limits on length and nesting, and a regular expression engine with a run-time budget.

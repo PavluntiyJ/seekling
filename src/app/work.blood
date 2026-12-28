@@ -86,7 +86,7 @@ pub struct Mail {
     pub reading: bool = false
     /// Rows on screen whose other dates are wanted, with their paths, and those that were found. The number in front is
     /// that of the screenful, because a row is another one after the next search.
-    pub undated: Vec<(u64, u64, str)> = []
+    pub undated: Vec<(u64, u64, str, str)> = []
     pub dated: Vec<(u64, u64, u32, u32)> = []
 }
 
@@ -97,9 +97,11 @@ pub fn dater(mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires) needs { Win,
         let (rows, quit) = mail.with_mutex { mut m => (std.mem.take(mut m.undated), m.quit) }
         if quit { return }
         let found: Vec<(u64, u64, u32, u32)> = []
+        let far = native.far_letters()
         for r in rows {
             // Those of an older screenful are no use to anybody.
             if mail.with_mutex({ mut m => m.quit || (m.undated.len() > 0 && m.undated[0].0 != r.0) }) { break }
+            if elsewhere(r.2, r.3, far) { continue }
             if native.file_times(r.2) is .Some((made, read)) { found.push((r.0, r.1, made, read)) }
         }
         if found.len() == 0 { continue }
@@ -306,7 +308,8 @@ priv fn twins_only(db: std.sync.Shared<std.sync.Mutex<Db>>, how: u32, mut out: F
 }
 
 /// The paths of some of the results, empty for one that no server may be asked about. Nothing if the rows lost their meaning.
-priv fn paths_of(db: std.sync.Shared<std.sync.Mutex<Db>>, out: Found, from: u64, upto: u64) -> Option<Vec<Vec<u8>>> {
+priv fn paths_of(db: std.sync.Shared<std.sync.Mutex<Db>>, out: Found, from: u64, upto: u64) -> Option<Vec<Vec<u8>>> needs { native.K32 } {
+    let far = native.far_letters()
     let paths = Vec.with_capacity<Vec<u8>>(upto - from)
     let same = db.with_mutex { mut d =>
         if d.gen == out.gen {
@@ -314,7 +317,7 @@ priv fn paths_of(db: std.sync.Shared<std.sync.Mutex<Db>>, out: Found, from: u64,
                 let (v, r) = locate(out.bases, out.rows[k])
                 let p: Vec<u8> = []
                 d.vols[v].ix.path_into(r, mut p)
-                if d.vols[v].source.len() > 0 && elsewhere(std.text.from_utf8_lossy(p), d.vols[v].source) { p.clear() }
+                if d.vols[v].source.len() > 0 && elsewhere(std.text.from_utf8_lossy(p), d.vols[v].source, far) { p.clear() }
                 paths.push(p)
             }
         }

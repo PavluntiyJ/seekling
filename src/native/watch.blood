@@ -159,6 +159,15 @@ pub fn is_far(path: str) -> bool needs { K32 } {
     path.starts_with("\\\\") || (path.len() >= 2 && K32.drive_type(std.sys.utf8_to_utf16_nul("${path[0..2]}\\")) == 4)
 }
 
+/// The drive letters that stand for a folder on another computer, as bits. Asks no server.
+pub fn far_letters() -> u32 needs { K32 } {
+    let out: u32 = 0
+    for i in 0..26u32 {
+        if K32.drive_type([(65 + i).to_u16(), 58, 92, 0]) == 4 { out |= 1u32 << i }
+    }
+    out
+}
+
 /// What Windows has about a file, or about the link itself if it is one. This neither reads it nor counts as an access.
 priv fn info_of(path: str) -> Option<[u8; 52]> needs { K32 } {
     let info: [u8; 52] = [0; 52]

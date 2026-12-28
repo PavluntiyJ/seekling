@@ -180,7 +180,7 @@ $all = @(
     if h == INVALID { return false }', 'OPEN_EXISTING, BACKUP, 0)')
     , @($work, 'app', 'a list on C: is taken for the drive', '"$path|$root"', 'root.clone()')
     , @($work, 'app', 'a damaged list empties the results', 'let .Some(parts) = engine.read_efu(raw, split_path(path).0) else { return false }', 'let parts = engine.read_efu(raw, split_path(path).0) ?? []')
-    , @('src\app\core.blood', 'app', 'a list may send the program to any server', 'source.len() > 0 && path.starts_with("\\\\") &&', 'false &&')
+    , @('src\app\core.blood', 'app', 'a list may send the program to any server', 'if path.starts_with("\\\\") { return !path', 'if false { return !path')
     , @('src\app\core.blood', 'app', 'a folder beside an added one opens too', 'low.starts_with("$top\\")', 'low.starts_with(top)')
     , @('src\app\core.blood', 'app', 'a way to a device counts as a server', ' && p.byte(2) != ''.'' && p.byte(2) != ''?''', '')
     , @('src\native\win32.blood', 'native', 'names on a server are tidied by Windows', 'if far { for c in b"UNC"', 'if false { for c in b"UNC"')
@@ -189,6 +189,24 @@ $all = @(
     , @($work, 'app', 'the pauses never get longer', '30u64 << std.num.min(tries, 6)', '30u64')
     , @($work, 'app', 'created and accessed are mixed up', 'if a.by is .Created { both.0 }', 'if a.by is .Accessed { both.0 }')
     , @($work, 'app', 'an order from the disk is asked for after every change', ' && a.by is .No {', ' {')
+    , @($pdf, 'engine', 'a map of codes that ends early is read past its end', 'if at >= n || data[at] != ''<'' { at += 1; continue }
+                let lo = read_hex_string(data, mut at, n)
+                at = skip_ws(data, at, n)
+                if at < n', 'if data[at] != ''<'' { at += 1; continue }
+                let lo = read_hex_string(data, mut at, n)
+                at = skip_ws(data, at, n)
+                if at < n')
+    , @($pdf, 'engine', 'a range of codes that ends early is read past its end', '{ at += 10; break }
+                if at >= n || data', '{ at += 10; break }
+                if data')
+    , @('src\engine\document.blood', 'engine', 'a document may unpack to any size', 'if text > MAX_TEXT || stored', 'if stored')
+    , @('src\engine\document.blood', 'engine', 'parts of a document may share their bytes', ' || stored > size { return', ' { return')
+    , @('src\native\probe.blood', 'native', 'text is looked for behind links', ' || is_link(attrs, tag) }', ' }')
+    , @('src\native\probe.blood', 'native', 'every file in OneDrive counts as a link', ' || is_link(attrs, tag) }', ' || attrs & 0x400 != 0 }')
+    , @('src\native\probe.blood', 'native', 'a character of no code page is looked for', 'if n.longest == 0 { return .Some(false) }', '')
+    , @('src\app\core.blood', 'app', 'a file list may be in no real folder', 'if !near && !far || !engine', 'if !engine')
+    , @('src\app\core.blood', 'app', 'a file list may be on a server itself', 'path.split("\\").len() > 4', 'true')
+    , @('src\app\core.blood', 'app', 'a list can ask a server by its drive letter', 'c >= ''a'' && c <= ''z'' && far &', 'false && far &')
 )
 $dir = Join-Path $Root 'build\mutants'
 # The unchanged code comes first: if its tests fail in a copy, no other result means anything.

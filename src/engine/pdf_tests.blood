@@ -225,6 +225,16 @@ test "a small pdf can't ask for endless work" {
     assert pdf_text(obj("%PDF-1.4 1 0 obj << >> endobj $trailers")) { false } is .None
 }
 
+test "text that ends anywhere is no reason to stop" {
+    // A map of codes and the text of a page, each cut off after every one of its bytes, with and without white space after.
+    let map = "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <0041> <02> <0042> endbfchar 2 beginbfrange <03> <05> <0043> <06> <07> [<0044> <0045>] <08> <07> [<00>] endbfrange"
+    let page = "BT /F1 12 Tf 1 0 0 1 0 0 Tm (a\\(b\\051\\) Tj <0041> Tj [(c) -200 <42>] TJ (d)' 1 2 (e)\" /X << /A [1 (f)] >> BDC EMC BI /W 1 ID x EI ET"
+    for n in 0..map.len() + 1 { for end in ["", " ", "<", "["] { let _ = parse_cmap(std.bytes.of_str("${map[0..n]}$end")) } }
+    for n in 0..page.len() + 1 { for end in ["", " ", "<", "\\"] { let _ = pdf_text(one_page("/Contents 4 0 R", "${page[0..n]}$end", [])) { false } } }
+    let whole = parse_cmap(std.bytes.of_str(map))
+    assert whole.codes.len() == 7
+}
+
 test "a pdf is given up when asked to" {
     let pdf = one_page("/Contents 4 0 R", "BT (x) Tj ET", [])
     assert pdf_text(pdf) { true } is .None && pdf_text(pdf) { false } is .Some(_)

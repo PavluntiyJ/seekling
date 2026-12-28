@@ -750,6 +750,8 @@ priv fn documents_run(top: str) needs { std.sys.Fs, std.sys.Clock, K32, std.test
     // A letter that isn't in the page must not become one that looks like it.
     put_file("$top\\like.txt", b"Hello L".to_vec())?
     assert !probed("content:Ł", "$top\\like.txt")
+    // One that is in no code page can't be in the file, which is an answer.
+    assert !probed("ansicontent:😀", "$top\\like.txt") && probed("!ansicontent:😀", "$top\\like.txt")
 }
 
 test "documents and old text files are read" {
@@ -786,6 +788,27 @@ test "pdf files are read, and files have times and a stamp" {
         let out: Option<()> = try pdf_extra_run(tmp.path().clone())
         tmp.close()?
         assert out is .Some(_)
+    }
+}
+
+test "links are not read, wherever they lead" {
+    // A symbolic link, a junction and one that doesn't say; then a plain file and one that OneDrive keeps here.
+    for (attrs, tag) in [(0x420u32, 0xA000_000Cu32), (0x410, 0xA000_0003), (0x420, 0), (0x10, 0), (0x40_0020, 0), (0x1020, 0)] { assert unread(attrs, tag) }
+    assert !unread(0x20, 0) && !unread(0x420, 0x9000_001A)
+    provide { std.sys.Host, K32 } {
+        let tmp = std.r#test.TempDir.with_prefix("swiftfind-test")?
+        let top = tmp.path().clone()
+        let out: Option<()> = try {
+            put_file("$top\\real.txt", b"needle".to_vec())?
+            // Windows allows this only to some users; the numbers above are checked for all.
+            let _ = cmd(["/c", "mklink", "$top\\link.txt", "$top\\real.txt"])?
+            assert probed("content:needle", "$top\\real.txt")
+            assert !probed("content:needle", "$top\\link.txt") && !probed("!content:needle", "$top\\link.txt")
+        }
+        tmp.close()?
+        assert out is .Some(_)
+        // The system drive is on this computer.
+        assert far_letters() & 4 == 0 && far_letters() >> 26 == 0
     }
 }
 

@@ -269,7 +269,8 @@ pub fn delete_selected(l: Look, forever: bool) needs { Win, Com, native.K32 } {
     let never = std.sync.Atomic.new(0u64)
     for p in files {
         // Only what is gone: the user may have said no.
-        let f = native.facts(p[0..3].clone(), [p[3..].clone()], never)
+        let (folder, name) = split_path(p)
+        let f = native.facts(folder, [name], never)
         if f[0] is .Gone { events.push(engine.Event { kind: engine.REMOVED, path: p.clone() }) }
     }
     report(l, events)

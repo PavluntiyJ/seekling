@@ -766,7 +766,7 @@ priv fn parse_cmap(data: [u8]) -> CMap {
             while at < n {
                 at = skip_ws(data, at, n)
                 if slice_eq(data, at, b"endcodespacerange") { at += 17; break }
-                if data[at] != '<' { at += 1; continue }
+                if at >= n || data[at] != '<' { at += 1; continue }
                 let lo = read_hex_string(data, mut at, n)
                 at = skip_ws(data, at, n)
                 if at < n && data[at] == '<' {
@@ -801,7 +801,7 @@ priv fn parse_cmap(data: [u8]) -> CMap {
             while at < n && entries < PDF_MAX_CMAP {
                 at = skip_ws(data, at, n)
                 if slice_eq(data, at, b"endbfrange") { at += 10; break }
-                if data[at] != '<' { at += 1; continue }
+                if at >= n || data[at] != '<' { at += 1; continue }
                 let lo = read_hex_string(data, mut at, n)
                 at = skip_ws(data, at, n)
                 if at >= n || data[at] != '<' { at += 1; continue }

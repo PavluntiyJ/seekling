@@ -52,10 +52,10 @@ search. So put something with them that leaves few files, such as `ext:` or `pat
 
 - `content:` finds text in any case, written as UTF-8, as UTF-16, in the code page of the system or in Windows-1251.
 - `utf8content:`, `utf16content:`, `utf16becontent:` and `ansicontent:` look for the text in that encoding only, in the bytes as they are on the disk, also in documents.
-- In `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub` and their variants with macros or as templates it looks at the text and not at the packed bytes. White space counts as one space. A document with a part over 32 MB packed or 128 MB unpacked is not read.
+- In `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub` and their variants with macros or as templates it looks at the text and not at the packed bytes. White space counts as one space. A document with a part over 32 MB packed or 128 MB unpacked, or with more than 512 MB of text, is not read.
 - In `.pdf` it reads the text page by page, also in drawings used on a page. Not read are files over 64 MB, locked ones, and scanned pages, which are pictures. Some files don't say which letters their shapes stand for; if text is missing for such a reason and the search finds nothing in the rest, the file is in no result, with or without `!`.
 - Text in the older binary `.doc` and `.xls`, and in archives such as `.zip`, is not found.
-- It reads at most 100,000 files for one search, and says so if there are more. Files that are only in a cloud are left out, because reading would download them.
+- It reads at most 100,000 files for one search, and says so if there are more. Files that are only in a cloud are left out, because reading would download them. So are symbolic links; the file they lead to is found by itself.
 - A file that can't be read is in no result, with or without `!`.
 - The reading starts when you stop typing for a moment, and stops as soon as you go on. The results are not refreshed when files change; search again for that.
 - These words and `dupe:` can't be combined with `|`, and not stand in a group after `!`.

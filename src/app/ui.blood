@@ -553,7 +553,7 @@ priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
         }
     }
     if path.len() == 0 { return .None }
-    if (d.settings.show_created || d.settings.show_accessed) && !elsewhere(path, source) {
+    if (d.settings.show_created || d.settings.show_accessed) && !elsewhere(path, source, 0) {
         if d.dates.lookup(i) is .Some((made, read)) {
             d.cell.created = fmt_time(made)
             d.cell.accessed = fmt_time(read)
@@ -564,7 +564,7 @@ priv fn fill_cell(mut d: Data, i: u64) -> Option<str> needs { Win } {
             let screen = d.screen
             d.mail.with_mutex { mut m =>
                 if m.undated.len() >= MAX_DATES || (m.undated.len() > 0 && m.undated[0].0 != screen) { m.undated.clear() }
-                m.undated.push((screen, i, path.clone()))
+                m.undated.push((screen, i, path.clone(), source.clone()))
             }
             let _ = Win.set_event(d.wires.dates)
         }

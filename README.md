@@ -83,7 +83,7 @@ scripts\ci.ps1
 | `headless.ps1` | runs one of these scripts on a hidden desktop at low priority, so that no window gets in your way |
 | `install-test.ps1` | checks `install.ps1` and `uninstall.ps1` with stand-in files, under the PowerShell that runs it |
 | `compare.ps1` | times the same searches here and in an installed Everything 1.4, which runs as a separate instance |
-| `mutants.ps1` | puts 163 bugs into copies of the source, one at a time, and checks that the tests notice |
+| `mutants.ps1` | puts 173 bugs into copies of the source, one at a time, and checks that the tests notice |
 | `release.ps1` | all checks, then a zip and checksums in `dist` |
 | `clean.ps1` | deletes build output |
 

@@ -89,6 +89,25 @@ test "a document gives the text of its parts" {
     assert read_document(short) == "no directory" && read_document([]) == "no directory"
 }
 
+/// A list of `n` parts named `a.xml`.
+priv fn part_list(n: u64, size: u32, packed: u32) -> Vec<u8> {
+    let d: Vec<u8> = Vec.filled(51, 0u8)
+    for (at, v) in [(0u64, 0x0201_4b50u32), (20, packed), (24, size)] { for k in 0..4u64 { d[at + k] = (v >> (8 * k.to_u32()) & 0xFF).to_u8() } }
+    d[10] = 8
+    d[28] = 5
+    for k in 0..5u64 { d[46 + k] = "a.xml".byte(k) }
+    let out: Vec<u8> = []
+    for _ in 0..n { for b in d { out.push(b) } }
+    out
+}
+
+test "a small file can't claim to hold endless text" {
+    // Four parts of 128 MB are the most, and no two can be the same bytes of the file.
+    assert text_parts(part_list(4, 134_217_728, 100), 9000) is .Some(all) && all.len() == 4
+    assert text_parts(part_list(5, 134_217_728, 100), 9000) is .None
+    assert text_parts(part_list(2, 10, 970), 2000) is .Some(_) && text_parts(part_list(3, 10, 970), 2000) is .None
+}
+
 test "a damaged document is refused, never read out of bounds" {
     let good = zipped([("word/document.xml", "<w:t>some text that is long enough to be packed, packed, packed</w:t>"), ("a.xml", "<p>b</p>")])
     let want = read_document(good)

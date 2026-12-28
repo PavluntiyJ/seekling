@@ -252,10 +252,15 @@ pub fn shares(s: Settings) -> Vec<str> {
     out
 }
 
-/// Whether a path from the file list `source` leads to a server other than by the folder the list is in. Nothing asks
-/// that server by itself: Windows would sign in to it as the user, whoever wrote the list.
-pub fn elsewhere(path: str, source: str) -> bool {
-    source.len() > 0 && path.starts_with("\\\\") && !path.lower().starts_with("${split_path(source).0.lower()}\\")
+/// Whether a path from the file list `source` leads to a server other than by the folder the list is in, or by the drive
+/// letter it is on. `far` has the letters that stand for servers. Nothing asks that server by itself: Windows would sign
+/// in to it as the user, whoever wrote the list.
+pub fn elsewhere(path: str, source: str, far: u32) -> bool {
+    if source.len() == 0 { return false }
+    if path.starts_with("\\\\") { return !path.lower().starts_with("${split_path(source).0.lower()}\\") }
+    if path.len() < 2 || path.byte(1) != ':' { return false }
+    let c = engine.fold(path.byte(0))
+    c >= 'a' && c <= 'z' && far & (1u32 << (c - 'a').to_u32()) != 0 && c != engine.fold(source.byte(0))
 }
 
 /// The path to hand to Windows for a result, or nothing if it isn't a full path on a drive or in one of `shares`. Anything
@@ -500,9 +505,12 @@ pub fn add_folder(mut s: Settings, path: str) -> bool {
     true
 }
 
-/// Adds a file list to search too.
+/// Adds a file list to search too. Its folder is trusted as far as the list is, so it has to be a real one: on a drive, or in
+/// a shared folder of a server.
 pub fn add_list(mut s: Settings, path: str) -> bool {
-    if !engine.is_efu(std.bytes.of_str(path)) || s.lists.len() >= MAX_LISTS || s.lists.any({ f => f.lower() == path.lower() }) { return false }
+    let near = path.len() > 3 && path.byte(1) == ':' && path.byte(2) == 92 && plain_parts(path, 3)
+    let far = path.len() > 4 && path.starts_with("\\\\") && path.byte(2) != '?' && plain_parts(path, 2) && path.split("\\").len() > 4
+    if !near && !far || !engine.is_efu(std.bytes.of_str(path)) || s.lists.len() >= MAX_LISTS || s.lists.any({ f => f.lower() == path.lower() }) { return false }
     s.lists.push(path.clone())
     true
 }
