@@ -6,6 +6,15 @@ Thanks for looking. Seekling is a small project: a bug report with steps to repe
 
 Building and running tests requires 64-bit Windows 11 (x64 with AVX2), PowerShell 7, the MSVC 2022 build tools with a Windows SDK, and Node 22.15 or later (used only to unpack LLVM). Documentation-only changes (`README.md`, `docs/`, `CHANGELOG.md`, templates) can be edited and sent as a PR from any operating system.
 
+If you don't have the tools yet, these commands install them. In the Visual Studio Installer, the C++ part is the workload
+**Desktop development with C++** with its recommended components, which include a Windows SDK.
+
+```powershell
+winget install Microsoft.PowerShell
+winget install OpenJS.NodeJS.LTS
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
 The build scripts are for PowerShell 7 (`pwsh`), not Windows PowerShell 5.1. If the execution policy refuses to run them, for example in a copy downloaded as a zip,
 start them like this, which changes no setting:
 
@@ -22,6 +31,19 @@ scripts\bootstrap.ps1 -Hooks
 That downloads the pinned compiler into `.toolchain`, checks its SHA-256 hash against `scripts\toolchain.json`, and makes Git run the quick checks before each commit.
 
 `scripts\dev.ps1` builds and starts the app.
+
+## New to Blood?
+
+Few people know the language yet, and its reference comes with the compiler. Bootstrap doesn't put `blood` on your `PATH`, so add it for the current terminal, from the repository folder:
+
+```powershell
+$env:PATH = "$(Convert-Path .toolchain\blood-*\bin);$env:PATH"
+blood guide list
+blood show --sig NAME
+```
+
+The second command lists the guides, the third shows the signature of `NAME`. [AGENTS.md](AGENTS.md) collects the surprises we ran into.
+Documentation, the PowerShell scripts, and trying the app with Narrator or a contrast theme need no Blood at all. [ROADMAP.md](ROADMAP.md) lists what is worth doing next.
 
 ## Before you send a pull request
 

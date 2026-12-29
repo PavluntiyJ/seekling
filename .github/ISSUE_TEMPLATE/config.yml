@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Search syntax
+    url: https://github.com/PavluntiyJ/seekling/blob/main/docs/QUERY.md
+    about: How filters, wildcards and content searches work, with examples.
+  - name: Security problem
+    url: https://github.com/PavluntiyJ/seekling/security/advisories/new
+    about: Report it privately here, not in a public issue.
