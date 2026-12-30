@@ -49,6 +49,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "libc"
+version = "0.2.192"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,6 +134,7 @@ version = "0.0.0"
 dependencies = [
  "rayon",
  "seekling-engine",
+ "seekling-linux",
  "seekling-native",
 ]
 
@@ -139,6 +146,15 @@ dependencies = [
  "miniz_oxide",
  "rayon",
  "regex",
+]
+
+[[package]]
+name = "seekling-linux"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rayon",
+ "seekling-engine",
 ]
 
 [[package]]

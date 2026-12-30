@@ -24,7 +24,7 @@ if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$sh
 want=$(printf '%s' "$HOME/.local/lib/seekling/seekling" | python3 -Ic 'import sys; p=sys.stdin.read(); q="".join("\\"+c if c in "\\\"`$" else c for c in p); print("Exec=\""+q.replace("\\","\\\\").replace("%","%%")+"\"")')
 grep -Fx "$want" "$share/applications/$id.desktop"
 mkdir -p "$share/seekling"
-ours="settings.ini settings.ini.lock index.sfidx runs.txt .settings.ini.blood-tmp-7-1 .index.sfidx.blood-tmp-7-1 .runs.txt.blood-tmp-7-1"
+ours="settings.ini settings.ini.lock index.sfidx runs.txt .settings.ini.blood-tmp-7-1 .index.sfidx.blood-tmp-7-1 .runs.txt.blood-tmp-7-1 index.sfidx.7.tmp runs.txt.7.tmp"
 for f in $ours mine; do touch "$share/seekling/$f"; done
 "$HOME/.local/lib/seekling/uninstall.sh"
 [ -f "$share/seekling/settings.ini" ] && [ -f "$share/seekling/runs.txt" ] && [ ! -e "$HOME/.local/lib/seekling" ] && [ ! -L "$HOME/.local/bin/seekling" ]
