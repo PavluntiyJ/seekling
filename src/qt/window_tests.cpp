@@ -3,6 +3,7 @@
 #include "window.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QMenu>
@@ -17,6 +18,15 @@ static void put(const QByteArray &path, const QByteArray &what = "x") {
     std::fwrite(what.constData(), 1, size_t(what.size()), f);
     std::fclose(f);
 }
+
+// Takes the files that would be opened, so that no program starts.
+class Opener : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> got;
+public slots:
+    void take(const QUrl &u) { got << u; }
+};
 
 class WindowTests : public QObject {
     Q_OBJECT
@@ -37,6 +47,18 @@ class WindowTests : public QObject {
         QSignalSpy done(w_, &Window::searched);
         w_->box()->setText(t);
         QTRY_VERIFY(done.count() > 0);
+    }
+
+    // Chooses from a menu, by the start of the entry's text.
+    void choose(QMenu *m, const QString &start) {
+        emit m->aboutToShow();
+        for (QAction *a : m->actions()) if (a->text().startsWith(start)) { a->trigger(); return; }
+        QFAIL(qPrintable(QStringLiteral("not in the menu: ") + start));
+    }
+    QMenu *searches() { return w_->findChild<QMenu *>(QStringLiteral("searches")); }
+    QMenu *gear() {
+        for (QMenu *m : w_->findChildren<QMenu *>()) for (QAction *a : m->actions()) if (a->text() == QStringLiteral("Count what I open")) return m;
+        return nullptr;
     }
 
 private slots:
@@ -97,7 +119,7 @@ private slots:
         QCOMPARE(names(), QStringList{});
         QSignalSpy done(w_, &Window::searched);
         QAction *a = nullptr;
-        for (QAction *x : w_->actions()) if (x->isCheckable()) a = x;
+        for (QAction *x : w_->actions()) if (x->text() == QStringLiteral("Show hidden files")) a = x;
         QVERIFY(a);
         a->trigger();
         QTRY_VERIFY(done.count() > 0);
@@ -153,6 +175,80 @@ private slots:
         QVERIFY(there(top_ + "/one"));
         QCOMPARE(renameTo(top_ + "/one", QStringLiteral("три")), QString());
         QVERIFY(there(top_ + "/три") && !there(top_ + "/one"));
+    }
+    void openedFilesAreCounted() {
+        Opener o;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &o, "take");
+        auto open = [&](const QString &t) {
+            type(t);
+            QCOMPARE(names().size(), 1);
+            const auto before = o.got.size();
+            QTest::keyClick(w_->box(), Qt::Key_Return);
+            QTRY_COMPARE(o.got.size(), before + 1);
+        };
+        open(QStringLiteral("small.txt"));
+        open(QStringLiteral("large.txt"));
+        open(QStringLiteral("large.txt"));
+        QCOMPARE(o.got.last(), QUrl::fromLocalFile(QFile::decodeName(top_ + "/large.txt")));
+        type(QStringLiteral("runcount:"));
+        QCOMPARE(names(), (QStringList{"large.txt", "small.txt"}));
+        QCOMPARE(w_->model()->row(0)->opened, 2u);
+        type(QStringLiteral("runcount:>1"));
+        QCOMPARE(names(), QStringList{"large.txt"});
+        // The column, and the most opened first.
+        QVERIFY(w_->list()->isColumnHidden(Model::Opened));
+        choose(gear(), QStringLiteral("Times Opened"));
+        QVERIFY(!w_->list()->isColumnHidden(Model::Opened));
+        type(QStringLiteral("small.txt | large.txt | apple"));
+        auto *h = w_->list()->header();
+        QSignalSpy done(w_, &Window::searched);
+        QTest::mouseClick(h->viewport(), Qt::LeftButton, {}, QPoint(h->sectionViewportPosition(Model::Opened) + 10, h->height() / 2));
+        QTRY_VERIFY(done.count() > 0);
+        QCOMPARE(names(), (QStringList{"large.txt", "small.txt", "apple.txt"}));
+        QCOMPARE(w_->model()->index(0, Model::Opened).data().toString(), QStringLiteral("2"));
+        choose(gear(), QStringLiteral("Times Opened"));
+        QCOMPARE(h->sortIndicatorSection(), int(Model::Name));
+        // The counts are on the disk, for nobody else to read.
+        const QByteArray file = QFile::encodeName(tmp_.path() + QStringLiteral("/runs.txt"));
+        struct stat st;
+        QTRY_VERIFY(::stat(file.constData(), &st) == 0);
+        QCOMPARE(int(st.st_mode & 0777), 0600);
+        choose(gear(), QStringLiteral("Count what"));
+        open(QStringLiteral("apple.txt"));
+        type(QStringLiteral("runcount:"));
+        QCOMPARE(names().size(), 2);
+        choose(gear(), QStringLiteral("Count what"));
+        choose(gear(), QStringLiteral("Forget what"));
+        QTRY_COMPARE(w_->model()->rowCount(), 0);
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
+    void searchesAndFiltersAreKept() {
+        type(QStringLiteral("large"));
+        choose(searches(), QStringLiteral("Save this search"));
+        type(QStringLiteral("Txts:=ext:txt !bold"));
+        QVERIFY(w_->said().contains(QStringLiteral("txts:")));
+        {
+            QSignalSpy done(w_, &Window::searched);
+            choose(searches(), QStringLiteral("Save the filter txts:"));
+            QTRY_VERIFY(done.count() > 0);
+        }
+        QCOMPARE(w_->box()->text(), QStringLiteral("txts: "));
+        QCOMPARE(names(), (QStringList{"apple.txt", "large.txt", "small.txt"}));
+        type(QStringLiteral("!txts: apple"));
+        QCOMPARE(names().size(), 0);
+        choose(searches(), QStringLiteral("large"));
+        QTRY_COMPARE(names(), QStringList{"large.txt"});
+        choose(searches(), QStringLiteral("txts:"));
+        QCOMPARE(w_->box()->text(), QStringLiteral("txts: large"));
+        type(QStringLiteral("large"));
+        choose(searches(), QStringLiteral("Forget this search"));
+        type(QStringLiteral("txts:="));
+        choose(searches(), QStringLiteral("Remove the filter txts:"));
+        type(QStringLiteral("txts:"));
+        QCOMPARE(names().size(), 0);
+        // What was opened above is recent.
+        choose(searches(), QStringLiteral("apple.txt"));
+        QTRY_COMPARE(names(), QStringList{"apple.txt"});
     }
     void theIndexIsPrivate() {
         struct stat st;

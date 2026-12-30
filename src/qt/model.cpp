@@ -50,7 +50,7 @@ void Model::want(int n) const {
 
 QVariant Model::data(const QModelIndex &at, int role) const {
     if (!at.isValid()) return {};
-    if (role == Qt::TextAlignmentRole && at.column() == Size) return int(Qt::AlignRight | Qt::AlignVCenter);
+    if (role == Qt::TextAlignmentRole && (at.column() == Size || at.column() == Opened)) return int(Qt::AlignRight | Qt::AlignVCenter);
     if (role != Qt::DisplayRole && role != Qt::DecorationRole && role != Qt::ToolTipRole && role != Qt::EditRole) return {};
     const Row *r = row(at.row());
     if (!r) {
@@ -76,6 +76,7 @@ QVariant Model::data(const QModelIndex &at, int role) const {
     case Folder: return shown(folderOf(r->path));
     case Size: return r->dir() ? QVariant() : QLocale().formattedDataSize(qint64(r->size));
     case Time: return r->time == 0 ? QVariant() : QLocale().toString(QDateTime::fromSecsSinceEpoch(r->time), QLocale::ShortFormat);
+    case Opened: return r->opened == 0 ? QVariant() : QLocale().toString(r->opened);
     }
     return {};
 }
@@ -87,6 +88,7 @@ QVariant Model::headerData(int n, Qt::Orientation o, int role) const {
     case Folder: return tr("Folder");
     case Size: return tr("Size");
     case Time: return tr("Modified");
+    case Opened: return tr("Opened");
     }
     return {};
 }

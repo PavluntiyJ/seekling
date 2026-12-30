@@ -62,6 +62,12 @@ private:
     void menuAt(const QPoint &at);
     void chooseFolders();
     void help();
+    // The search is remembered as a recent one, because something was done with a result.
+    void used();
+    void fillSearches();
+    void keepFilter(const QString &name, const QString &query);
+    void insert(const QString &text);
+    QStringList own() const;
     void setUpdates(bool on);
     void lookForNews();
     void banner(const QString &version);
@@ -78,13 +84,16 @@ private:
     QLabel *status_, *note_, *news_text_;
     QProgressBar *busy_;
     QFrame *news_bar_;
-    QMenu *menu_, *row_menu_;
-    QAction *hidden_, *updates_, *tray_action_;
+    QMenu *menu_, *row_menu_, *searches_;
+    QAction *counting_, *hidden_, *updates_, *tray_action_;
     QSystemTrayIcon *tray_ = nullptr;
     QTimer typing_, again_, hourly_;
     quint64 id_ = 0, count_ = 0, micros_ = 0, files_ = 0, denied_ = 0, unwatched_ = 0;
     bool more_ = false, scanning_ = false, fresh_ = true, leaving_ = false, late_ = false;
     QString wrong_;
+    // The filter that the text in the box makes or ends.
+    QString made_, made_query_;
+    QStringList recent_;
     // What was selected before the same search was made again.
     QSet<QByteArray> kept_;
     QByteArray kept_current_;

@@ -51,7 +51,16 @@ static const struct { const char *name, *query; } FILTERS[] = {
 };
 // More at once is hardly meant, and each one may be opened or moved.
 static constexpr int MAX_SELECTED = 10000;
-static const QByteArray SORTS[] = {"name", "path", "size", "date"};
+static const QByteArray SORTS[] = {"name", "path", "size", "date", "runs"};
+// As many as on Windows.
+static constexpr int MAX_SAVED = 50, MAX_OWN = 50, MAX_RECENT = 20;
+
+// A search as a menu shows it: not too long, and a single & would underline a letter.
+static QString brief(const QString &text) {
+    QString s = shown(text.toUtf8());
+    if (s.size() > 60) s = s.left(59) + u'…';
+    return s.replace(u'&', QStringLiteral("&&"));
+}
 
 Window::Window(const QString &program, const QString &data, QWidget *parent)
     : QMainWindow(parent), settings_(data + QStringLiteral("/settings.ini"), QSettings::IniFormat), server_(program, data + QStringLiteral("/index.sfidx")) {
@@ -71,6 +80,19 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
     box_->addAction(QIcon::fromTheme(QStringLiteral("search"), QIcon::fromTheme(QStringLiteral("edit-find"))), QLineEdit::LeadingPosition);
     box_->installEventFilter(this);
     bar->addWidget(box_);
+    auto *star = new QToolButton;
+    star->setIcon(QIcon::fromTheme(QStringLiteral("bookmarks"), QIcon::fromTheme(QStringLiteral("user-bookmarks"))));
+    if (star->icon().isNull()) star->setText(QStringLiteral("☆"));
+    star->setToolTip(tr("Saved and recent searches (Ctrl+D)"));
+    star->setAccessibleName(tr("Saved and recent searches"));
+    star->setPopupMode(QToolButton::InstantPopup);
+    star->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none}"));
+    star->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    searches_ = new QMenu(this);
+    searches_->setObjectName(QStringLiteral("searches"));
+    connect(searches_, &QMenu::aboutToShow, this, &Window::fillSearches);
+    star->setMenu(searches_);
+    bar->addWidget(star);
     auto *gear = new QToolButton;
     gear->setIcon(QIcon::fromTheme(QStringLiteral("application-menu"), QIcon::fromTheme(QStringLiteral("open-menu-symbolic"))));
     if (gear->icon().isNull()) gear->setText(QStringLiteral("☰"));
@@ -142,6 +164,9 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
         // Reading files starts only when the typing has stopped for a moment.
         static const QRegularExpression slow(QStringLiteral("(content|dc|da):"), QRegularExpression::CaseInsensitiveOption);
         late_ = t.contains(slow);
+        // Or one of the user's own filters does.
+        const QStringList mine = own();
+        for (int i = 0; i + 1 < mine.size(); i += 2) late_ = late_ || (t.contains(mine[i] + u':', Qt::CaseInsensitive) && mine[i + 1].contains(slow));
         typing_.start(late_ ? 400 : 0);
     });
     connect(filters_, &QButtonGroup::idClicked, this, [this] { search(); });
@@ -149,6 +174,16 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
     connect(&server_, &Server::bad, this, [this](quint64 id, const QString &why) {
         if (id != id_) return;
         wrong_ = why;
+        count_ = 0;
+        model_->show(id, 0);
+        status();
+        emit searched();
+    });
+    connect(&server_, &Server::filter, this, [this](quint64 id, const QString &name, const QString &query) {
+        if (id != id_) return;
+        made_ = name;
+        made_query_ = query;
+        wrong_ = query.isEmpty() ? tr("Ctrl+D removes the filter %1:").arg(name) : tr("Ctrl+D saves this as the filter %1:").arg(name);
         count_ = 0;
         model_->show(id, 0);
         status();
@@ -175,6 +210,7 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
 
     restoreGeometry(settings_.value(QStringLiteral("window/geometry")).toByteArray());
     list_->header()->restoreState(settings_.value(QStringLiteral("window/columns")).toByteArray());
+    list_->setColumnHidden(Model::Opened, !settings_.value(QStringLiteral("view/opened"), false).toBool());
     box_->setFocus();
 }
 
@@ -205,6 +241,7 @@ void Window::buildList() {
     h->resizeSection(Model::Name, 340);
     h->resizeSection(Model::Size, 90);
     h->resizeSection(Model::Time, 150);
+    h->resizeSection(Model::Opened, 80);
     connect(h, &QHeaderView::sectionClicked, this, [this, h, was = 0](int n) mutable {
         // The largest and the newest are what people look for first.
         if (n != was && n >= Model::Size) h->setSortIndicator(n, Qt::DescendingOrder);
@@ -249,6 +286,23 @@ void Window::buildMenu() {
     hidden_->setShortcuts({QKeySequence(Qt::ALT | Qt::Key_Period), QKeySequence(Qt::CTRL | Qt::Key_H)});
     addAction(hidden_);
     connect(hidden_, &QAction::toggled, this, [this](bool on) { settings_.setValue(QStringLiteral("view/hidden"), on); search(); });
+    auto *column = menu_->addAction(tr("Times Opened column"));
+    column->setCheckable(true);
+    column->setChecked(settings_.value(QStringLiteral("view/opened"), false).toBool());
+    connect(column, &QAction::toggled, this, [this](bool on) {
+        settings_.setValue(QStringLiteral("view/opened"), on);
+        list_->setColumnHidden(Model::Opened, !on);
+        // Sorted by something that can't be seen would be a riddle.
+        if (on || list_->header()->sortIndicatorSection() != Model::Opened) return;
+        list_->header()->setSortIndicator(Model::Name, Qt::AscendingOrder);
+        search();
+    });
+    counting_ = menu_->addAction(tr("Count what I open"));
+    counting_->setCheckable(true);
+    counting_->setChecked(settings_.value(QStringLiteral("runs/count"), true).toBool());
+    connect(counting_, &QAction::toggled, this, [this](bool on) { settings_.setValue(QStringLiteral("runs/count"), on); });
+    menu_->addAction(tr("Forget what I opened"), this, [this] { server_.forget(); });
+    menu_->addSeparator();
     tray_action_ = menu_->addAction(tr("Keep running when closed"));
     tray_action_->setCheckable(true);
     tray_action_->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
@@ -297,6 +351,7 @@ void Window::setRoots(const QList<QByteArray> &roots) {
 
 void Window::begin(bool ask) {
     server_.start();
+    server_.setOwn(own());
     if (roots().isEmpty() && ask) chooseFolders();
     if (!roots().isEmpty()) server_.setRoots(roots());
     if (ask && !settings_.contains(QStringLiteral("updates/on"))) {
@@ -316,12 +371,13 @@ void Window::search() {
     fresh_ = true;
     kept_.clear();
     kept_current_.clear();
+    made_.clear();
     const auto *h = list_->header();
     // Whoever indexes a hidden folder wants to see what is in it.
     const auto chosen = roots();
     const bool all = hidden_->isChecked() || std::any_of(chosen.begin(), chosen.end(), [](const QByteArray &r) { return r.contains("/."); });
     const QString show = all ? QString() : QStringLiteral(" !path:/.");
-    server_.find(++id_, SORTS[qBound(0, h->sortIndicatorSection(), 3)], h->sortIndicatorOrder() == Qt::DescendingOrder, QString::fromLatin1(FILTERS[qMax(0, filters_->checkedId())].query) + show, box_->text());
+    server_.find(++id_, SORTS[qBound(0, h->sortIndicatorSection(), int(std::size(SORTS)) - 1)], h->sortIndicatorOrder() == Qt::DescendingOrder, QString::fromLatin1(FILTERS[qMax(0, filters_->checkedId())].query) + show, box_->text());
 }
 
 void Window::refresh() {
@@ -435,14 +491,20 @@ void Window::act(const std::function<void(const QList<QByteArray> &)> &what) {
 void Window::open() {
     act([this](const QList<QByteArray> &paths) {
         if (paths.size() > 10 && QMessageBox::question(this, tr("Open"), tr("Open %1 files?").arg(paths.size())) != QMessageBox::Yes) return;
+        used();
         int failed = 0;
-        for (const QByteArray &p : paths) failed += !QDesktopServices::openUrl(QUrl::fromLocalFile(usable(p)));
+        QList<QByteArray> opened;
+        for (const QByteArray &p : paths) {
+            if (QDesktopServices::openUrl(QUrl::fromLocalFile(usable(p)))) opened << p; else ++failed;
+        }
+        if (counting_->isChecked() && !opened.isEmpty()) server_.opened(opened);
         if (failed) complain(tr("%1 could not be opened.").arg(failed));
     });
 }
 
 void Window::reveal() {
     act([this](const QList<QByteArray> &paths) {
+        used();
         QStringList urls;
         for (const QByteArray &p : paths) urls << QString::fromLatin1(QUrl::fromLocalFile(usable(p)).toEncoded());
         auto m = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("/org/freedesktop/FileManager1"), QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
@@ -458,10 +520,11 @@ void Window::reveal() {
 }
 
 void Window::copy(bool cut) {
-    act([cut](const QList<QByteArray> &paths) { QApplication::clipboard()->setMimeData(mimeOf(paths, cut)); });
+    act([this, cut](const QList<QByteArray> &paths) { used(); QApplication::clipboard()->setMimeData(mimeOf(paths, cut)); });
 }
 void Window::copyPaths() {
-    act([](const QList<QByteArray> &paths) {
+    act([this](const QList<QByteArray> &paths) {
+        used();
         QStringList s;
         for (const QByteArray &p : paths) s << usable(p);
         QApplication::clipboard()->setText(s.join(u'\n'));
@@ -494,7 +557,9 @@ void Window::rename() {
         bool ok = false;
         const QString name = QInputDialog::getText(this, tr("Rename"), tr("New name:"), QLineEdit::Normal, was, &ok);
         if (!ok || name == was) return;
-        if (const QString why = renameTo(paths[0], name); !why.isEmpty()) complain(why);
+        if (const QString why = renameTo(paths[0], name); !why.isEmpty()) { complain(why); return; }
+        const QByteArray up = folderOf(paths[0]);
+        server_.moved(paths[0], (up == "/" ? up : up + '/') + QFile::encodeName(name));
     });
 }
 
@@ -559,9 +624,66 @@ void Window::help() {
         "<tr><td><code>size:&gt;1gb</code>, <code>dm:today</code></td><td>size and date of the last change</td></tr>"
         "<tr><td><code>dupe:</code></td><td>files that share their name</td></tr>"
         "<tr><td><code>ext:pdf content:\"to do\"</code></td><td>text inside files</td></tr>"
+        "<tr><td><code>runcount:&gt;5</code></td><td>files opened from here more than five times</td></tr>"
+        "<tr><td><code>work:=infolder:Projects !tmp</code></td><td>makes <code>work:</code> a filter of your own; Ctrl+D saves it</td></tr>"
         "<tr><td><code>regex:^main.*\\.md$</code></td><td>regular expressions</td></tr></table>"
         "<p><a href=\"https://github.com/PavluntiyJ/seekling/blob/main/docs/QUERY.md\">Everything a search can do</a></p>"));
     m.exec();
+}
+
+QStringList Window::own() const { return settings_.value(QStringLiteral("filters/own")).toStringList(); }
+
+void Window::used() {
+    const QString t = box_->text().trimmed();
+    if (t.isEmpty()) return;
+    recent_.removeAll(t);
+    recent_.prepend(t);
+    if (recent_.size() > MAX_RECENT) recent_.removeLast();
+}
+
+void Window::insert(const QString &text) {
+    box_->setText(text);
+    box_->setFocus();
+    box_->setCursorPosition(int(text.size()));
+}
+
+void Window::keepFilter(const QString &name, const QString &query) {
+    QStringList list = own();
+    for (int i = 0; i + 1 < list.size(); i += 2) if (list[i] == name) { list.remove(i, 2); break; }
+    if (!query.isEmpty()) {
+        if (list.size() >= MAX_OWN * 2) { complain(tr("There are already %1 filters. Remove one first.").arg(MAX_OWN)); return; }
+        list << name << query;
+    }
+    settings_.setValue(QStringLiteral("filters/own"), list);
+    server_.setOwn(list);
+    insert(query.isEmpty() ? QString() : name + QStringLiteral(": "));
+}
+
+void Window::fillSearches() {
+    searches_->clear();
+    const QString text = box_->text().trimmed();
+    const QStringList saved = settings_.value(QStringLiteral("searches/saved")).toStringList(), mine = own();
+    // Known only once the search for this very text was answered.
+    const QString name = typing_.isActive() ? QString() : made_, query = made_query_;
+    if (!name.isEmpty()) searches_->addAction(query.isEmpty() ? tr("Remove the filter %1:").arg(name) : tr("Save the filter %1:").arg(name), this, [this, name, query] { keepFilter(name, query); });
+    else if (!text.isEmpty()) {
+        const bool known = saved.contains(text);
+        auto *a = searches_->addAction(known ? tr("Forget this search") : tr("Save this search"), this, [this, text, known, saved] {
+            QStringList list = saved;
+            if (known) list.removeAll(text); else list << text;
+            settings_.setValue(QStringLiteral("searches/saved"), list);
+        });
+        a->setEnabled(known || saved.size() < MAX_SAVED);
+    } else if (saved.isEmpty() && mine.isEmpty() && recent_.isEmpty()) searches_->addAction(tr("No searches yet"))->setEnabled(false);
+    searches_->addSeparator();
+    for (int i = 0; i + 1 < mine.size(); i += 2) {
+        const QString put = (mine[i] + QStringLiteral(": ") + (name.isEmpty() ? text : QString()));
+        searches_->addAction(brief(mine[i] + QStringLiteral(":   ") + mine[i + 1]), this, [this, put] { insert(put); });
+    }
+    searches_->addSeparator();
+    for (const QString &s : saved) searches_->addAction(brief(s), this, [this, s] { insert(s); });
+    searches_->addSeparator();
+    for (const QString &s : recent_) searches_->addAction(brief(s), this, [this, s] { insert(s); });
 }
 
 void Window::setUpdates(bool on) {

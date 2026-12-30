@@ -321,3 +321,11 @@ test "a day is a local one for every kind of date" {
         assert same_day("dc")? && same_day("da")?
     }
 }
+
+@target(os: "linux")
+test "only paths that can be told apart are counted" {
+    assert countable(b"/home/a b") == .Some("\\home\\a b")
+    let none: Vec<u8> = []
+    assert countable(none) is .None
+    for bad in [b"home".to_vec(), b"/a\\b".to_vec(), b"/a\nb".to_vec(), b"/\xFF".to_vec()] { assert countable(bad) is .None }
+}

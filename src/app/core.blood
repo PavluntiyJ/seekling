@@ -55,7 +55,6 @@ pub struct Settings {
 
 pub const MAX_FOLDERS: u64 = 50
 pub const MAX_LISTS: u64 = 50
-pub const MAX_OWN: u64 = 50
 
 pub const MAX_SAVED: u64 = 50
 /// How many recent searches are remembered. They are never written to the disk.
@@ -106,7 +105,7 @@ pub fn Settings.parse(text: str) -> Settings {
         } else if key == "include" {
             s.include.append_move(drive_list(val))
         } else if key == "filter" {
-            if definition(val) is .Some((name, query)) { set_own(mut s.own, name, query) }
+            if engine.definition(val) is .Some((name, query)) { engine.set_own(mut s.own, name, query) }
         } else if key == "saved" {
             if val.len() > 0 && s.saved.len() < MAX_SAVED && !s.saved.contains(val) { s.saved.push(val.clone()) }
         } else if key == "hide" {
@@ -368,60 +367,6 @@ pub fn toggle_saved(mut list: Vec<str>, text: str) {
     let q = text.trim().clone()
     if q.len() == 0 { return }
     if list.contains(q) { list.retain { x => x != q } } else if list.len() < MAX_SAVED { list.push(q) }
-}
-
-priv fn word_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' }
-
-/// The filter that a text such as `work:=path:projects !ext:tmp` describes. Words the program knows itself can't be
-/// used. Nothing after `:=` takes the filter away.
-pub fn definition(text: str) -> Option<(str, str)> {
-    let at = text.find(":=") ?? 0
-    let name = text[0..at].trim().lower()
-    if name.len() < 2 || name.len() > 20 { return .None }
-    for i in 0..name.len() { if !word_byte(name.byte(i)) { return .None } }
-    if engine.is_word("$name:") { return .None }
-    .Some((name, text[at + 2..].trim().clone()))
-}
-
-/// Adds or changes a filter, or takes it away if its search is empty.
-pub fn set_own(mut own: Vec<(str, str)>, name: str, query: str) {
-    own.retain { f => f.0 != name }
-    if query.len() > 0 && own.len() < MAX_OWN { own.push((name.clone(), query.clone())) }
-}
-
-/// Puts the searches in the place of the filter words. Words inside a filter's search stay as they are, so nothing goes in circles.
-pub fn expand(text: str, own: Vec<(str, str)>) -> str {
-    if own.len() == 0 { return text.clone() }
-    let out = ""
-    let quoted = false
-    // Whether a term can start here.
-    let fresh = true
-    let i: u64 = 0
-    let from: u64 = 0
-    while i < text.len() {
-        if fresh && !quoted {
-            let n = i
-            while n < text.len() && word_byte(engine.fold(text.byte(n))) { n += 1 }
-            if n > i && n < text.len() && text.byte(n) == ':' {
-                let name = text[i..n].lower()
-                for f in own {
-                    if f.0 != name { continue }
-                    out.push(text[from..i])
-                    out.push("<${f.1}> ")
-                    from = n + 1
-                    i = n + 1
-                    break
-                }
-                if from == n + 1 { continue }
-            }
-        }
-        let c = text.byte(i)
-        if c == 34 { quoted = !quoted }
-        fresh = c == ' ' || c == '\t' || c == '!' || c == '<' || c == '|'
-        i += 1
-    }
-    out.push(text[from..])
-    out
 }
 
 /// Puts a search at the front of the recent ones.

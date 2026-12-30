@@ -44,6 +44,7 @@ Server::Server(QString program, QString cache, QObject *parent) : QObject(parent
             return;
         }
         start();
+        setOwn(own_);
         setRoots(roots_);
         emit restarted();
     });
@@ -78,6 +79,15 @@ void Server::setRoots(const QList<QByteArray> &roots) {
     roots_ = roots;
     send(QList<QByteArray>{"roots"} + roots);
 }
+void Server::setOwn(const QStringList &own) {
+    own_ = own;
+    QList<QByteArray> f{"own"};
+    for (const QString &s : own) f << s.toUtf8();
+    send(f);
+}
+void Server::opened(const QList<QByteArray> &paths) { send(QList<QByteArray>{"opened"} + paths); }
+void Server::moved(const QByteArray &from, const QByteArray &to) { send({"moved", from, to}); }
+void Server::forget() { send({"forget"}); }
 void Server::scan() { send({"scan"}); }
 void Server::find(quint64 id, const QByteArray &sort, bool desc, const QString &filter, const QString &text) {
     send({"find", QByteArray::number(id), sort, desc ? "1" : "0", filter.toUtf8(), text.toUtf8()});
@@ -101,6 +111,7 @@ void Server::obey(const QByteArray &line) {
     else if (verb == "found" && f.size() == 5) emit found(f[1].toULongLong(), f[2].toULongLong(), f[3].toULongLong(), f[4] == "1");
     else if (verb == "bad" && f.size() == 3) emit bad(f[1].toULongLong(), QString::fromUtf8(f[2]));
     else if (verb == "end" && f.size() == 2) emit end(f[1].toULongLong());
-    else if (verb == "row" && f.size() == 7)
-        emit row(f[1].toULongLong(), f[2].toULongLong(), Row{f[6], f[3].toULongLong(), f[4].toUInt(), quint8(f[5].toUInt())});
+    else if (verb == "filter" && f.size() == 4) emit filter(f[1].toULongLong(), QString::fromUtf8(f[2]), QString::fromUtf8(f[3]));
+    else if (verb == "row" && f.size() == 8)
+        emit row(f[1].toULongLong(), f[2].toULongLong(), Row{f[7], f[3].toULongLong(), f[4].toUInt(), quint8(f[5].toUInt()), f[6].toUInt()});
 }

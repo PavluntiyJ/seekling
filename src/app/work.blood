@@ -25,7 +25,7 @@ pub struct Db {
     pub gen: u64
     /// The query on screen, so that only changes that matter refresh it.
     pub watch: Option<engine.Query>
-    pub runs: Runs = Runs {}
+    pub runs: engine.Runs = engine.Runs {}
 }
 
 /// `by_runs` sorts by how often files were opened, and `sort` is by name then. `most` is how many files may be asked about, less only in tests.
@@ -239,7 +239,7 @@ pub fn searcher(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<s
         }
         owed = false
         if move ask is .Some(a) { last = move a }
-        let reads = asks_disk(expand(last.text, last.own))
+        let reads = asks_disk(engine.expand(last.text, last.own))
         if reads {
             mail.with_mutex { mut m => m.reading = true }
             let _ = Win.post(w.hwnd, M_STATUS, 0, 0)
@@ -372,11 +372,11 @@ priv fn sort_by_disk(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, mut out: F
 pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.Atomic<u64>, again: bool) -> Option<Found> needs { native.K32, std.sys.Clock, std.tasks.Tasks } {
     let t = std.perf.now_ns()
     let out = Found { gen: 0, mine: a.mine, bases: [], rows: [], ns: 0, error: "", again }
-    if definition(a.text) is .Some((name, query)) {
+    if engine.definition(a.text) is .Some((name, query)) {
         out.error = if query.len() > 0 { "Ctrl+H saves this as the filter $name:" } else { "Ctrl+H removes the filter $name:" }
         return .Some(out)
     }
-    let q = try { native.parse(FILTERS[a.filter].1, expand(a.text, a.own), std.sys.Clock.wall().ns / 1_000_000_000)? } catch { engine.BadQuery { why, .. } => { out.error = why; return .Some(out) } }
+    let q = try { native.parse(FILTERS[a.filter].1, engine.expand(a.text, a.own), std.sys.Clock.wall().ns / 1_000_000_000)? } catch { engine.BadQuery { why, .. } => { out.error = why; return .Some(out) } }
     out.terms = engine.highlight_terms(q)
     let lists: Vec<Vec<u32>> = []
     let keyed: Vec<engine.Sortable> = []

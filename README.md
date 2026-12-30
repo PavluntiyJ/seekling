@@ -47,8 +47,8 @@ You need an x64 processor with AVX2, glibc 2.39 and Qt 6.4 or later. Extract `Se
 `./install.sh`: it installs for your account only, and Seekling appears in the application menu. Running the script of a newer version updates it, and
 `~/.local/lib/seekling/uninstall.sh` removes it. On the first start you choose which folders are indexed. After that the list follows changes while Seekling runs.
 
-The window uses Qt, so on KDE it looks like the other programs there. Searches are the same as on Windows, except that `runcount:`, filters of your
-own and saved searches are not there yet. For a global shortcut, add Seekling under **Shortcuts** in the settings of your desktop.
+The window uses Qt, so on KDE it looks like the other programs there. Searches are the same as on Windows, with `runcount:`,
+filters of your own and saved searches; the menu for those is on Ctrl+D, since Ctrl+H shows hidden files on Linux. For a global shortcut, add Seekling under **Shortcuts** in the settings of your desktop.
 
 ## Try a search
 

@@ -1,0 +1,108 @@
+/// The counts of how often files were opened from the results, as they are remembered between two starts.
+namespace engine
+
+/// How many files are remembered.
+pub const MAX_RUNS: u64 = 2000
+priv const MAX_COUNT: u32 = 1_000_000_000
+
+/// `key` is what two paths of one file have in common: the path in small letters, or as it is if capitals matter.
+pub struct Run { priv key: str, priv path: str, priv count: u32 }
+
+pub struct Runs {
+    /// The one opened last is at the end. There is no time in it.
+    pub list: Vec<Run> = []
+    /// Not on the disk yet.
+    pub news: bool = false
+    /// `A.txt` and `a.txt` are two files, as on Linux.
+    pub exact: bool = false
+}
+
+priv fn key_of(r: Runs, path: str) -> str { if r.exact { path.clone() } else { path.lower() } }
+
+/// Reads lines such as `12<tab>C:\a.txt`. Anything else is passed over.
+pub fn Runs.parse(text: str, exact: bool = false) -> Runs {
+    let r = Runs { exact }
+    for line in text.lines() {
+        let tab = line.find("\t") ?? 0
+        if tab == 0 || line.len() - tab > 100_000 { continue }
+        let n = std.num.parse_u64(line[0..tab]) ?? 0
+        let path = line[tab + 1..].clone()
+        if n == 0 || n > MAX_COUNT.to_u64() || path.len() == 0 { continue }
+        put_run(mut r, path, n.to_u32())
+    }
+    r
+}
+
+pub fn Runs.text(r: Runs) -> str {
+    let out = ""
+    for x in r.list { out.push("${x.count}\t${x.path}\n") }
+    out
+}
+
+pub fn Runs.len(r: Runs) -> u64 { r.list.len() }
+
+/// How often a file was opened.
+pub fn Runs.of(r: Runs, path: str) -> u32 {
+    if r.list.len() == 0 { return 0 }
+    let key = key_of(r, path)
+    for x in r.list { if x.key == key { return x.count } }
+    0
+}
+
+/// Puts a file at the end with this count. If there are too many, the one opened least goes, and of those the oldest.
+priv fn put_run(mut r: Runs, path: str, count: u32) {
+    let key = key_of(r, path)
+    r.list.retain { x => x.key != key }
+    if r.list.len() >= MAX_RUNS {
+        let least: u64 = 0
+        for i in 0..r.list.len() { if r.list[i].count < r.list[least].count { least = i } }
+        let gone = r.list[least].key.clone()
+        r.list.retain { x => x.key != gone }
+    }
+    r.list.push(Run { key, path: path.clone(), count })
+}
+
+/// Counts that a file was opened.
+pub fn Runs.add(mut r: Runs, path: str) {
+    let n = r.of(path)
+    put_run(mut r, path, if n >= MAX_COUNT { n } else { n + 1 })
+    r.news = true
+}
+
+/// Follows a file or folder that was renamed, with what is in it. What had the new name before is gone.
+pub fn Runs.moved(mut r: Runs, from: str, to: str) {
+    let was = key_of(r, from)
+    let now = key_of(r, to)
+    // Only other capitals: that is still the same file.
+    if was != now { r.list.retain { x => x.key != now && !x.key.starts_with("$now\\") } }
+    for i in 0..r.list.len() {
+        // Both paths come from the index, so the folder is written the same way in both.
+        let own = r.list[i].path.clone()
+        if r.list[i].key != was && !(r.list[i].key.starts_with("$was\\") && own.len() > from.len() && own.starts_with(from)) { continue }
+        let path = if r.list[i].key == was { to.clone() } else { "$to${own[from.len()..]}" }
+        r.list[i] = Run { key: key_of(r, path), path, count: r.list[i].count }
+        r.news = true
+    }
+}
+
+/// Forgets them all.
+pub fn Runs.clear(mut r: Runs) {
+    r.list.clear()
+    r.news = true
+}
+
+/// The rows of an index that were opened, and how often.
+pub fn Runs.rows(r: Runs, ix: Index) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for x in r.list {
+        for i in ix.rows_at(std.bytes.of_str(x.path)) {
+            if r.exact {
+                let p: Vec<u8> = []
+                ix.path_into(i.to_u64(), mut p)
+                if !p.view_of().eq(std.bytes.of_str(x.path)) { continue }
+            }
+            out.push((i, x.count))
+        }
+    }
+    out
+}

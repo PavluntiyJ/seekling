@@ -5,19 +5,24 @@
 ///
 ///     roots  PATH...                     index these folders from now on
 ///     scan                               scan them again
-///     find   ID SORT DESC FILTER QUERY   both have to match; SORT is name, path, size or date, and DESC 0 or 1
+///     own    NAME QUERY...               the user's own filters from now on, in pairs
+///     opened PATH...                     count that these were opened
+///     moved  FROM TO                     a file or folder was renamed, so its count goes along
+///     forget                             forget all counts
+///     find   ID SORT DESC FILTER QUERY   both have to match; SORT is name, path, size, date or runs, and DESC 0 or 1
 ///     rows   ID FROM COUNT               the results of that search from there on
 ///
 ///     state  WORD FILES DENIED UNWATCHED scanning, or ready
 ///     changed                            the results may be others now
 ///     found  ID COUNT MICROSECONDS MORE  MORE is 1 if there were too many files to read
 ///     bad    ID WHY                      the query can't be understood
-///     row    ID PLACE SIZE TIME FLAGS PATH
+///     row    ID PLACE SIZE TIME FLAGS OPENED PATH
+///     filter ID NAME QUERY               this was no search but a filter to keep, or to forget without a QUERY
 ///     end    ID                          no more rows for that request; there are none if the index changed since
 namespace linux
 
 /// What was asked last.
-pub struct Wish { pub id: u64, pub by: engine.SortBy, pub desc: bool, pub filter: str, pub text: str }
+pub struct Wish { pub id: u64, pub by_runs: bool, pub by: engine.SortBy, pub desc: bool, pub filter: str, pub text: str }
 
 priv struct Desk {
     ix: engine.Index
@@ -29,6 +34,8 @@ priv struct Desk {
     shown: u64 = 0
     shown_gen: u64 = 0
     roots: Vec<Vec<u8>> = []
+    own: Vec<(str, str)> = []
+    runs: engine.Runs
     again: bool = false
     quit: bool = false
 }
@@ -80,13 +87,19 @@ priv fn tell(out: std.sync.Shared<std.sync.Mutex<u64>>, lines: [u8]) needs { std
 priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.sync.Atomic<u64>) -> Option<str> needs { std.sys.Clock, std.os.Libc, Sys, std.tasks.Tasks } {
     let t = std.perf.now_ns()
     let why = ""
-    let q: Option<engine.Query> = try { .Some(parse_both(w.filter, w.text)?) } catch {
+    if engine.definition(w.text) is .Some((name, query)) {
+        let line: Vec<u8> = []
+        line.push_str("filter\t${w.id}\t$name\t")
+        escape(std.bytes.of_str(query), mut line)
+        line.push('\n')
+        return .Some(std.text.from_utf8_lossy(line))
+    }
+    let text = desk.with_mutex { mut d => engine.expand(w.text, d.own) }
+    let q: Option<engine.Query> = try { .Some(parse_both(w.filter, text)?) } catch {
         engine.BadQuery { why: y, .. } => { why = y; .None }
         std.sys.IoError { .. } => { why = "The time zone can't be read."; .None }
     }
-    if q is .Some(x) { if engine.asks_runs(x) { why = "runcount: isn't counted on Linux." } }
     let .Some(query) = q else { return .Some("bad\t${w.id}\t$why\n") }
-    if why.len() > 0 { return .Some("bad\t${w.id}\t$why\n") }
     let more = false
     let rows: Vec<u32> = []
     let paths: Vec<Vec<u8>> = []
@@ -94,6 +107,7 @@ priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.
     let gen: u64 = 0
     desk.with_mutex { mut d =>
         gen = d.gen
+        if w.by_runs || engine.asks_runs(query) { query.counted = d.runs.rows(d.ix) }
         let bits = engine.find_bits(d.ix, query, stamp, w.id)
         rows = engine.pick(bits, d.ix, engine.count_bits(bits), stamp, w.id)
         if late {
@@ -112,8 +126,11 @@ priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.
     let same = desk.with_mutex { mut d =>
         if d.gen == gen && stamp.load(.Relaxed) == w.id {
             if query.dupe != 0 { rows = pairs(d.ix, rows, query.dupe) }
-            rows = engine.order_by(d.ix, rows, w.by)
-            if w.desc { rows.reverse() }
+            if w.by_runs { rows = engine.by_runs(std.mem.take(mut rows), query.counted, w.desc) }
+            else {
+                rows = engine.order_by(d.ix, rows, w.by)
+                if w.desc { rows.reverse() }
+            }
             if query.limit > 0 { rows.truncate(std.num.min(rows.len(), query.limit)) }
             d.shown = w.id
             d.shown_gen = gen
@@ -143,7 +160,7 @@ priv fn page(desk: std.sync.Shared<std.sync.Mutex<Desk>>, id: u64, from: u64, co
         if d.shown == id && d.shown_gen == d.gen && from < d.rows.len() {
             for i in from..from + std.num.min(std.num.min(count, MAX_ROWS), d.rows.len() - from) {
                 let r = d.rows[i].to_u64()
-                out.push_str("row\t$id\t$i\t${d.ix.size[r]}\t${d.ix.mtime[r]}\t${d.ix.flags[r]}\t")
+                out.push_str("row\t$id\t$i\t${d.ix.size[r]}\t${d.ix.mtime[r]}\t${d.ix.flags[r]}\t${d.runs.of(d.ix.path(r))}\t")
                 let p: Vec<u8> = []
                 path_of(d.ix, r, mut p)
                 escape(p, mut out)
@@ -208,8 +225,29 @@ priv fn indexing(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shar
     }
 }
 
+/// The path as the index has it, which is how it is counted. Nothing for one that can't be told from another in a file of lines.
+pub fn countable(path: [u8]) -> Option<str> {
+    if path.len() == 0 || path[0] != '/' { return .None }
+    for c in path { if c == 92 || c == '\n' || c == '\r' { return .None } }
+    let s = std.text.from_utf8_lossy(turned(path))
+    if std.bytes.of_str(s).view_of().eq(turned(path)) { .Some(s) } else { .None }
+}
+
+/// Does what one of the lines about counts asks for, and keeps the counts in `file`.
+priv fn count(verb: str, f: Vec<Vec<u8>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, file: str) needs { std.sys.Stdio, std.os.Libc } {
+    let text = desk.with_mutex { mut d =>
+        if verb == "forget" { d.runs.clear() }
+        else if verb == "opened" { for i in 1..f.len() { if countable(f[i]) is .Some(p) { d.runs.add(p) } } }
+        else if f.len() == 3 { if countable(f[1]) is .Some(a) { if countable(f[2]) is .Some(b) { d.runs.moved(a, b) } } }
+        if std.mem.replace(mut d.runs.news, false) { Option.Some(d.runs.text()) } else { Option.None }
+    }
+    let .Some(t) = text else { return }
+    if file.len() == 0 { return }
+    try { std.os.save_atomic(file, std.bytes.of_str(t))? } catch { std.os.Errno { code } => std.sys.Stdio.eprintln("the counts were not saved: ${std.os.Errno { code }.message()}") }
+}
+
 /// Does what one line asks for.
-priv fn obey(line: [u8], desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shared<std.sync.Mutex<u64>>, stamp: std.sync.Atomic<u64>, stop: std.sync.Atomic<u64>, finder: i32, indexer: i32) needs { std.sys.Stdio, Sys } {
+priv fn obey(line: [u8], file: str, desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shared<std.sync.Mutex<u64>>, stamp: std.sync.Atomic<u64>, stop: std.sync.Atomic<u64>, finder: i32, indexer: i32) needs { std.sys.Stdio, std.os.Libc, Sys } {
     let f = fields(line)
     let verb = text_of(f[0])
     if verb == "roots" || verb == "scan" {
@@ -219,9 +257,17 @@ priv fn obey(line: [u8], desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.s
             stop.store(1, .Relaxed)
         }
         ring(indexer)
+    } else if verb == "opened" || verb == "moved" || verb == "forget" {
+        count(verb, f, desk, file)
+        tell(out, std.bytes.of_str("changed\n"))
+    } else if verb == "own" {
+        desk.with_mutex { mut d =>
+            d.own = []
+            for i in 0..(f.len() - 1) / 2 { engine.set_own(mut d.own, text_of(f[1 + i * 2]), text_of(f[2 + i * 2])) }
+        }
     } else if verb == "find" && f.len() == 6 {
         let by: engine.SortBy = match text_of(f[2]) { "path" => .Path, "size" => .Size, "date" => .Date, _ => .Name }
-        let w = Wish { id: number_of(f[1]), by, desc: text_of(f[3]) == "1", filter: text_of(f[4]), text: text_of(f[5]) }
+        let w = Wish { id: number_of(f[1]), by_runs: text_of(f[2]) == "runs", by, desc: text_of(f[3]) == "1", filter: text_of(f[4]), text: text_of(f[5]) }
         stamp.store(w.id, .Relaxed)
         desk.with_mutex { mut d => d.wish = .Some(w) }
         ring(finder)
@@ -230,11 +276,16 @@ priv fn obey(line: [u8], desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.s
     }
 }
 
-/// Serves until the input ends. `cache` is a file to start with and to save the index in, or nothing.
+/// Serves until the input ends. `cache` is a file to start with and to save the index in, or nothing. The counts of opened
+/// files are in `runs.txt` beside it.
 pub fn serve(cache: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } {
     let old: Option<engine.Index> = if cache.len() == 0 { .None } else { try { .Some(engine.load(std.sys.Fs.read(cache)?)?) } catch { std.sys.IoError { .. } => .None, engine.BadFile { .. } => .None } }
     let first = old ?? engine.Builder.new().finish()
-    let desk = std.sync.Shared.new_mutex(Desk { ix: move first })
+    let slash: u64 = 0
+    for i in 0..cache.len() { if cache.byte(i) == '/' { slash = i + 1 } }
+    let file = if cache.len() == 0 { "" } else { "${cache[0..slash]}runs.txt" }
+    let counts = if file.len() == 0 { "" } else { std.sys.Fs.read_text(file) ?? "" }
+    let desk = std.sync.Shared.new_mutex(Desk { ix: move first, runs: engine.Runs.parse(counts, true) })
     let out = std.sync.Shared.new_mutex(0u64)
     let stamp = std.sync.Atomic.new(0u64)
     let stop = std.sync.Atomic.new(0u64)
@@ -250,7 +301,7 @@ pub fn serve(cache: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.o
             let from: u64 = 0
             for i in 0..buf.len() {
                 if buf.byte(i) != '\n' { continue }
-                obey(buf.view_of()[from..i], desk, out, stamp, stop, finder, indexer)
+                obey(buf.view_of()[from..i], file, desk, out, stamp, stop, finder, indexer)
                 from = i + 1
             }
             let rest = buf.view_of()[from..].to_vec()

@@ -34,7 +34,7 @@ Results update as you type. Capitals matter only after `case:`.
 | `filelist:` | `filelist:a.txt;b*.txt` | any of these names; `*` and `?` work, and an entry with `\` is compared with the full path |
 | `filelistfilename:` | `filelistfilename:backup` | only from `.efu` lists whose file has this in its name |
 | `count:` | `count:50` | at most this many results |
-| `runcount:` | `runcount:`, `runcount:>5`, `runcount:2..9` | opened from the list of this program at all, or that often. Only in the window on Windows, not in `sf` or on Linux |
+| `runcount:` | `runcount:`, `runcount:>5`, `runcount:2..9` | opened from the list of this program at all, or that often. Only in the window, not in `sf` |
 | `size:` | `size:>1gb`, `size:10kb..2mb`, `size:1mb`, `size:huge` | units b, kb, mb, gb, tb of 1024; `1mb` means 1 MB up to just under 2 MB, and `1.5mb` up to just under 1.6 MB. In words: `empty`, `tiny` (to 10 KB), `small` (100 KB), `medium` (1 MB), `large` (16 MB), `huge` (128 MB), `gigantic`. Folders never match |
 | `dm:` or `date:` | `dm:today`, `dm:yesterday`, `dm:2026`, `dm:2026-01..2026-03`, `dm:>=2026-12-01` | when the file was last modified, in local time; files without a known date never match |
 | `regex:` | `regex:^main.*\.md$` | matched against the name; ends at a space, so put quotes around a pattern with spaces |
@@ -63,8 +63,8 @@ search. So put something with them that leaves few files, such as `ext:` or `pat
 
 ## Filters of your own
 
-Type `work:=path:projects !ext:tmp` and press Ctrl+H to keep it. From then on `work:` stands for that search: `work: report`, `!work:`. `work:=` with nothing after it and
-Ctrl+H takes it away. Names have 2 to 20 letters, digits, `-` or `_`. In `settings.ini` they are the `filter=` lines.
+Type `work:=path:projects !ext:tmp` and press Ctrl+H (Ctrl+D on Linux) to keep it. From then on `work:` stands for that search: `work: report`, `!work:`. `work:=` with nothing after it and
+the same key takes it away. Names have 2 to 20 letters, digits, `-` or `_`. In `settings.ini` they are the `filter=` lines.
 
 ## More rules
 
@@ -81,6 +81,6 @@ wildcards there or after `path:`.
 
 ## Saved and recent searches
 
-Ctrl+H, or the gear menu, saves the search in the box, forgets it again, and brings back a saved or recent one. Up to 50 are saved, as `saved=` lines in
+Ctrl+H, or Ctrl+D on Linux, saves the search in the box, forgets it again, and brings back a saved or recent one. Up to 50 are saved, as `saved=` lines in
 `settings.ini`. A search counts as recent once you opened, showed or copied one of its results; the last 20 are kept in memory only and are gone when
 the program ends.

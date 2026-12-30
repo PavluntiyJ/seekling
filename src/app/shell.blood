@@ -62,7 +62,7 @@ pub fn saved_menu(l: Look) needs { Win } {
     let text = box_text(l.edit).trim().clone()
     let (saved, recent) = std.hot.try_with_box<Data, (Vec<str>, Vec<str>)>(l.data) { d => (d.settings.saved.clone(), d.recent.clone()) } ?? ([], [])
     let own = std.hot.try_with_box<Data, Vec<(str, str)>>(l.data) { d => d.settings.own.clone() } ?? []
-    let made = definition(text)
+    let made = engine.definition(text)
     let m = Win.menu()
     if made is .Some((name, query)) { item(m, 2, if query.len() > 0 { "Save the filter $name:" } else { "Remove the filter $name:" }, false) }
     else if text.len() > 0 { item(m, 1, if saved.contains(text) { "Forget this search" } else { "Save this search" }, false) }
@@ -79,7 +79,7 @@ pub fn saved_menu(l: Look) needs { Win } {
     if id == 1 { change(l) { mut s => toggle_saved(mut s.saved, text) } }
     let pick = if id == 2 {
         let .Some((name, query)) = made else { return }
-        change(l) { mut s => set_own(mut s.own, name, query) }
+        change(l) { mut s => engine.set_own(mut s.own, name, query) }
         if query.len() > 0 { "$name: " } else { "" }
     } else if id >= 300 && id < 300 + own.len() { if made is .Some(_) { "${own[id - 300].0}: " } else { "${own[id - 300].0}: $text".trim_end().clone() } } else if id >= 100 && id < 100 + saved.len() { saved[id - 100].clone() } else if id >= 200 && id < 200 + recent.len() { recent[id - 200].clone() } else { return }
     let _ = Win.set_text(l.edit, wide(pick))

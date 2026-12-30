@@ -82,7 +82,7 @@ priv fn has_slash(t: [u8]) -> bool {
 }
 
 /// The same text with the separator that the index uses.
-priv fn turned(t: [u8]) -> Vec<u8> {
+pub fn turned(t: [u8]) -> Vec<u8> {
     let out: Vec<u8> = []
     for c in t { out.push(if c == '/' { 92 } else { c }) }
     out

@@ -277,7 +277,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             return 1
         }
         let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0), dates: Win.event(0, 0, 0, 0), news: Win.event(0, 0, 0, 0) }
-        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide), runs: Runs.parse(std.sys.Fs.read_text("$dir\\runs.txt") ?? "") })
+        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide), runs: engine.Runs.parse(std.sys.Fs.read_text("$dir\\runs.txt") ?? "") })
         // Started in the notification area, nobody is looking until the window is asked for.
         // Without the icon there, the window waits as a button in the taskbar.
         let quiet = args.contains("--hidden")

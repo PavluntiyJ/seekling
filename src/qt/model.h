@@ -11,7 +11,7 @@
 class Model : public QAbstractTableModel {
     Q_OBJECT
 public:
-    enum Column { Name, Folder, Size, Time, Columns };
+    enum Column { Name, Folder, Size, Time, Opened, Columns };
     static constexpr int Page = 256;
     explicit Model(Server *server, QObject *parent = nullptr);
 
