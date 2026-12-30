@@ -20,6 +20,9 @@ priv fn numbers(text: str) -> Option<(u64, u64, u64)> {
     .Some((n[0], n[1], n[2]))
 }
 
+/// Whether it is time to look: switched on, and not done yet today. A clock that was set back counts as another day.
+pub fn release_due(on: bool, checked: u64, today: u64) -> bool { on && checked != today }
+
 /// The newest version that GitHub's answer names, if that is newer than `current`.
 pub fn newer_release(answer: [u8], current: str) -> Option<str> {
     // Quotes inside the text of a release have a backslash before them, so this is found only as a key.

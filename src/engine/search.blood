@@ -249,12 +249,15 @@ priv fn test_row(ix: Index, q: Query, l: Leaf, i: u64, ups: Vec<u8>, source: [u8
         .FileListName(text) => has(source, text),
         .Runs { .. } => i < ups.len() && ups[i] != 0,
         .Path(text) => {
+            let cut = last_slash(text)
             let p = ix.parent[i]
             let up: u8 = if p == NONE { 0 } else { ups[p.to_u64()] }
+            if cut == text.len() {
+                // `mark_folders` already marked every matching file and directory in `ups`.
+                return ups[i] & UP_HAS != 0 || up & UP_HAS != 0
+            }
             if up & UP_HAS != 0 { return true }
-            let cut = last_slash(text)
             let wide = ix.flags[i] & F_WIDE != 0
-            if cut == text.len() { return if wide { fold_into(ix.name(i), mut buf); has(buf, text) } else { has(ix.name(i), text) } }
             // The text holds a separator, so it must end inside this name, right after its folder.
             up & UP_ENDS != 0 && if wide { fold_into(ix.name(i), mut buf); starts(buf, text.view_of()[cut + 1..]) } else { starts(ix.name(i), text.view_of()[cut + 1..]) }
         }
@@ -323,6 +326,153 @@ priv fn empty(w: [u64]) -> bool {
     any == 0
 }
 
+/// Fast path for `ext:` over a chunk when all extensions are ASCII. Says false, with nothing changed, if it can't answer.
+/// Single extension uses AVX2 `scan` on `.ext\0`; multiple short extensions scan backwards to `.` once and compare packed `u64` keys.
+priv fn eval_ext(ix: Index, list: Vec<Vec<u8>>, from: u64, to: u64, mut keep: [u64], few: u64) -> bool {
+    if list.len() == 0 {
+        for w in 0..keep.len() { keep[w] = 0 }
+        return true
+    }
+    let max_len: u64 = 0
+    let len_mask: u64 = 0
+    let odd = false
+    let dotted = false
+    for e in list {
+        if e.len() == 0 || has_wide(e) { return false }
+        for c in e { if c == '.' { dotted = true } }
+        if e.len() > max_len { max_len = e.len() }
+        if e.len() < 64 { len_mask |= 1u64 << e.len() }
+        if tricky(e) { odd = true }
+    }
+    if list.len() == 1 {
+        let e = list[0]
+        if few > 4096 {
+            let pat = Vec.with_capacity<u8>(e.len() + 2)
+            pat.push('.')
+            pat.push_bytes(e)
+            pat.push(0)
+            let hit: [u64; 256] = [0; 256]
+            scan(ix, pat, from, to, mut hit)
+            let buf: Vec<u8> = []
+            if odd {
+                for i in from..to {
+                    if ix.flags[i] & (F_WIDE | F_DIR | F_DEAD) != F_WIDE || !has_tricky(ix.name(i)) { continue }
+                    fold_into(ix.name(i), mut buf)
+                    if ext_hit(buf, list) { hit[(i - from) >> 6] |= 1u64 << (i & 63) }
+                }
+            }
+            for w in 0..keep.len() {
+                let bits = keep[w] & hit[w]
+                let m = bits
+                while m != 0 {
+                    let low = m & (0u64.wrapping_sub(m))
+                    let i = from + w * 64 + m.trailing_zeros()
+                    if ix.is_dir(i) { bits &= ~low }
+                    m &= ~low
+                }
+                keep[w] = bits
+            }
+            return true
+        }
+        let elen = e.len()
+        let buf: Vec<u8> = []
+        for w in 0..keep.len() {
+            let bits = keep[w]
+            while bits != 0 {
+                let low = bits & (0u64.wrapping_sub(bits))
+                let i = from + w * 64 + bits.trailing_zeros()
+                bits &= ~low
+                if ix.is_dir(i) { keep[w] &= ~low; continue }
+                let nm = ix.name(i)
+                let ok = nm.len() > elen && nm[nm.len() - elen - 1] == '.' && fold_eq(nm, nm.len() - elen, e)
+                if !ok && odd && (ix.flags[i] & F_WIDE != 0) && has_tricky(nm) {
+                    fold_into(nm, mut buf)
+                    ok = ext_hit(buf, list)
+                }
+                if !ok { keep[w] &= ~low }
+            }
+        }
+        return true
+    }
+    // The names below are cut at their last dot, so `tar.gz` has to be looked for in the plain way.
+    if max_len > 8 || dotted { return false }
+    let packed = Vec.with_capacity<u64>(list.len())
+    for e in list { packed.push(sort_key(e)) }
+    let buf: Vec<u8> = []
+    for w in 0..keep.len() {
+        let bits = keep[w]
+        let kept = bits
+        while bits != 0 {
+            let low = bits & (0u64.wrapping_sub(bits))
+            let i = from + w * 64 + bits.trailing_zeros()
+            bits &= ~low
+            if ix.is_dir(i) { kept &= ~low; continue }
+            let nm = ix.name(i)
+            let n = nm.len()
+            let stop = if n > max_len + 1 { n - max_len - 1 } else { 0 }
+            let dot = n
+            let j = n
+            while j > stop {
+                j -= 1
+                if nm[j] == '.' { dot = j; break }
+            }
+            let ok = false
+            if dot < n {
+                let elen = n - dot - 1
+                if elen > 0 && (len_mask >> elen) & 1 != 0 {
+                    let key = sort_key(nm[dot + 1..n])
+                    for x in 0..packed.len() { if packed[x] == key && list[x].len() == elen { ok = true; break } }
+                }
+            }
+            if !ok && odd && (ix.flags[i] & F_WIDE != 0) && has_tricky(nm) {
+                fold_into(nm, mut buf)
+                ok = ext_hit(buf, list)
+            }
+            if !ok { kept &= ~low }
+        }
+        keep[w] = kept
+    }
+    true
+}
+
+/// Fast path for `path:` over a chunk, computing `last_slash` once instead of per row.
+priv fn eval_path(ix: Index, text: [u8], from: u64, mut keep: [u64], ups: Vec<u8>) {
+    let cut = last_slash(text)
+    if cut == text.len() {
+        for w in 0..keep.len() {
+            let bits = keep[w]
+            let kept = bits
+            while bits != 0 {
+                let low = bits & (0u64.wrapping_sub(bits))
+                let i = from + w * 64 + bits.trailing_zeros()
+                bits &= ~low
+                if ups[i] & UP_HAS != 0 { continue }
+                let p = ix.parent[i]
+                if p == NONE || ups[p.to_u64()] & UP_HAS == 0 { kept &= ~low }
+            }
+            keep[w] = kept
+        }
+        return
+    }
+    let tail = text[cut + 1..]
+    let buf: Vec<u8> = []
+    for w in 0..keep.len() {
+        let bits = keep[w]
+        let kept = bits
+        while bits != 0 {
+            let low = bits & (0u64.wrapping_sub(bits))
+            let i = from + w * 64 + bits.trailing_zeros()
+            bits &= ~low
+            let p = ix.parent[i]
+            let up: u8 = if p == NONE { 0 } else { ups[p.to_u64()] }
+            if up & UP_HAS != 0 { continue }
+            let ok = up & UP_ENDS != 0 && if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); starts(buf, tail) } else { starts(ix.name(i), tail) }
+            if !ok { kept &= ~low }
+        }
+        keep[w] = kept
+    }
+}
+
 /// Clears from `keep` every row of the chunk that fails node `at`.
 priv fn eval(ix: Index, q: Query, at: u32, from: u64, to: u64, mut keep: [u64], ups: Vec<Vec<u8>>, source: [u8]) {
     if empty(keep) { return }
@@ -349,6 +499,13 @@ priv fn eval(ix: Index, q: Query, at: u32, from: u64, to: u64, mut keep: [u64], 
             let buf: Vec<u8> = []
             let few: u64 = 0
             for w in keep { few += w.popcount() }
+            if q.leaves[k.to_u64()] is .Ext(list) {
+                if eval_ext(ix, list, from, to, mut keep, few) { return }
+            }
+            if q.leaves[k.to_u64()] is .Path(text) {
+                eval_path(ix, text, from, mut keep, ups[k.to_u64()])
+                return
+            }
             if few > 512 {
                 let hit: [u64; 256] = [0; 256]
                 let done = match q.leaves[k.to_u64()] {

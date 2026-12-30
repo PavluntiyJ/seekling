@@ -3,6 +3,29 @@
 Unless a section says otherwise, measured on 2026-12-26 with version 0.1.1 (then called SwiftFind) on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
 build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and `scripts\smoke.ps1`.
 
+## Faster engine, on Linux
+
+Measured on 2026-12-30 on a Ryzen 7 9700X (8 cores), 32 GB RAM, Fedora 45, Linux 7.3, Blood 0.0.25: the engine before and after this change with the same benchmark,
+`sf bench 1000000` and `sf bench-text`. Medians of five runs each, taken in turns, in ms, with other programs open.
+
+| Made-up index, 1M files | Before | After |
+|---|---|---|
+| Build | 367 | 125 |
+| Search median | 1.33 | 1.25 |
+| Search p95 | 5.3 | 4.1 |
+| `path:shader` | 5.4 | 4.2 |
+| `path:project\report` | 1.2 | 0.76 |
+| `ext:exe` | 2.1 | 1.3 |
+| `ext:png;jpg;pdf` | 3.1 | 2.4 |
+
+| Text in memory | Before | After |
+|---|---|---|
+| Text of 4 MB of Office XML | 18 | 4.7 |
+| Looking for a word in 16 MB, as UTF-8 and UTF-16 | 6.3 | 0.59 |
+| The same, only as UTF-8 | 3.1 | 0.30 |
+
+Loading, saving, sorting by size or path, and memory did not change measurably. Reading files from the disk is not part of these numbers.
+
 ## Version 0.2.0
 
 Measured on 2026-12-28 on the same machine, version 0.2.0 shortly before its release, built with Blood 0.0.25, one run of `scripts\headless.ps1 ci.ps1 -Processors 0 -FullSpeed`.
