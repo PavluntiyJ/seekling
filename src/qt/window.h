@@ -61,6 +61,7 @@ private:
     void copy(bool cut);
     void copyPaths();
     void trash();
+    void click(int column);
     void rename();
     void menuAt(const QPoint &at);
     void chooseFolders();
@@ -75,7 +76,7 @@ private:
     void lookForNews();
     void banner(const QString &version);
     void setTray(bool on);
-    void complain(const QString &why);
+    Q_INVOKABLE void complain(const QString &why);
 
     QSettings settings_;
     Server server_;
@@ -107,4 +108,6 @@ private:
     QSet<QByteArray> kept_;
     QByteArray kept_current_;
     int kept_scroll_ = 0;
+    // The column that the list is sorted by.
+    int sorted_ = 0;
 };

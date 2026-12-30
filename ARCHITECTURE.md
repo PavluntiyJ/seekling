@@ -182,6 +182,8 @@ because that gives it the look, the dialogs and the accessibility of the desktop
 - Every folder needs a watch of its own. At most half of what the user may have are used (`max_user_watches`), and the rest of the folders are
   counted in the `state` line, so that the window can say that changes there are not seen.
 - The disk is read without the lock on the index, so a slow disk doesn't hold up a search. `src/linux/serve.blood` describes the lines on the pipe.
+- A search that asks the disk keeps the records of its results and not their rows, because files go on changing meanwhile. Only a new scan gives records other numbers, and then the search is made again.
+  Documents share 1 GiB for unpacking, counted by the most that each could need, so a few made for it can't take all the memory on a computer with many cores.
 - The window asks for the rows on screen only, 256 at a time. After a change of the index row numbers mean nothing any more, so it searches again and selects the same paths.
   Before anything is done with files, every selected row has to be there; otherwise nothing is done at all.
 - Names are bytes. One that isn't UTF-8 is found and shown, but not opened, moved or renamed, because Qt would turn it into another name.

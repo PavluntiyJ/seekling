@@ -101,13 +101,20 @@ pub fn find(ix: engine.Index, q: engine.Query) -> (Vec<u32>, bool) needs { std.o
     let more = false
     if q.late.len() > 0 {
         let (few, left) = candidates(ix, rows, q)
-        let paths: Vec<Vec<u8>> = []
-        for r in few {
-            let p: Vec<u8> = []
-            path_of(ix, r.to_u64(), mut p)
-            paths.push(p)
+        let probe = Probe.new(q)
+        rows = []
+        let from: u64 = 0
+        while from < few.len() {
+            let part = few.view_of()[from..std.num.min(from + AT_ONCE, few.len())].to_vec()
+            let paths: Vec<Vec<u8>> = []
+            for r in part {
+                let p: Vec<u8> = []
+                path_of(ix, r.to_u64(), mut p)
+                paths.push(p)
+            }
+            rows.append_move(probe.passing(part, paths, stamp, 1))
+            from += part.len()
         }
-        rows = passing(few, paths, q, stamp, 1)
         more = left
     }
     if q.dupe != 0 { rows = pairs(ix, rows, q.dupe) }

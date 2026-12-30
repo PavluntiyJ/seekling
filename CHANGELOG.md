@@ -8,6 +8,7 @@
 - Seekling can look for a new version once a day. It asks first, sends nothing about you, and opens the download page only when you choose to. **Look for new versions** in the gear menu switches it on or off.
 - The path column shrinks to make room when you enable another column.
 - Building an index, `path:` and `ext:` searches, and looking for text in files and Office documents are faster. The numbers are in `PERFORMANCE.md`.
+- Built with Blood 0.0.28. Saved indexes from earlier versions still load.
 
 ## 0.2.1
 

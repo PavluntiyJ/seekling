@@ -6,6 +6,7 @@
 #include <QDesktopServices>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMenu>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -336,6 +337,79 @@ private slots:
         QVERIFY(runs.open(QIODevice::ReadOnly));
         QCOMPARE(runs.readAll().count('\n'), paths.size());
         QCOMPARE(restarted.count(), 0);
+    }
+    void manyFoldersAndFiltersFitInALine() {
+        QTemporaryDir dir;
+        Server s(qEnvironmentVariable("SEEKLING_SF"), dir.filePath(QStringLiteral("index.sfidx")));
+        QSignalSpy restarted(&s, &Server::restarted), found(&s, &Server::found);
+        s.start();
+        QStringList own;
+        for (int i = 0; i < 50; ++i) own << QStringLiteral("f%1").arg(i) << QString(50000, u'x');
+        s.setOwn(own);
+        QList<QByteArray> roots;
+        for (int i = 0; i < 1000; ++i) roots << "/nowhere/" + QByteArray(3000, 'x') + QByteArray::number(i);
+        s.setRoots(roots);
+        s.find(1, "name", false, QString(), QString());
+        QTRY_COMPARE(found.count(), 1);
+        QCOMPARE(restarted.count(), 0);
+    }
+    void aSearchInFilesEndsWhileOthersChange() {
+        QTemporaryDir dir, data;
+        const QByteArray top = QFile::encodeName(dir.path());
+        // Big enough to take a while, and with nothing on the disk.
+        for (int i = 0; i < 32; ++i) {
+            const QByteArray p = top + "/big" + QByteArray::number(i) + ".bin";
+            put(p);
+            QVERIFY(::truncate(p.constData(), 2LL << 30) == 0);
+        }
+        put(top + "/hit.txt", "needle");
+        Server s(qEnvironmentVariable("SEEKLING_SF"), data.filePath(QStringLiteral("index.sfidx")));
+        QSignalSpy state(&s, &Server::state), changed(&s, &Server::changed), found(&s, &Server::found);
+        s.start();
+        s.setRoots({top});
+        QTRY_VERIFY(!state.isEmpty() && !state.last()[0].toBool());
+        QTimer churn;
+        int n = 0;
+        connect(&churn, &QTimer::timeout, this, [&] { put(top + "/log", QByteArray::number(++n)); });
+        churn.start(20);
+        const auto before = changed.count();
+        s.find(1, "name", false, QString(), QStringLiteral("content:needle"));
+        QTRY_COMPARE_WITH_TIMEOUT(found.count(), 1, 30000);
+        QCOMPARE(found[0][1].toInt(), 1);
+        // Otherwise this shows nothing.
+        QVERIFY(changed.count() > before);
+    }
+    void namesInComplaintsAreNoMarkup() {
+        bool plain = false;
+        QTimer::singleShot(0, this, [&] {
+            if (auto *m = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                plain = m->textFormat() == Qt::PlainText;
+                m->reject();
+            }
+        });
+        QVERIFY(QMetaObject::invokeMethod(w_, "complain", Q_ARG(QString, QStringLiteral("<b>x</b>"))));
+        QVERIFY(plain);
+    }
+    void theOrderIsRememberedForTheNextClick() {
+        QTemporaryDir dir;
+        auto click = [](Window &w) {
+            auto *h = w.list()->header();
+            QTest::mouseClick(h->viewport(), Qt::LeftButton, {}, QPoint(h->sectionViewportPosition(Model::Size) + 20, h->height() / 2));
+            return h->sortIndicatorOrder();
+        };
+        {
+            Window w(qEnvironmentVariable("SEEKLING_SF"), dir.path());
+            w.show();
+            QCOMPARE(click(w), Qt::DescendingOrder);
+            w.hide();
+            QSettings(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat).setValue(QStringLiteral("window/columns"), w.list()->header()->saveState());
+        }
+        Window w(qEnvironmentVariable("SEEKLING_SF"), dir.path());
+        w.show();
+        QCOMPARE(click(w), Qt::AscendingOrder);
+        struct stat st;
+        QVERIFY(::stat(QFile::encodeName(dir.filePath(QStringLiteral("settings.ini"))).constData(), &st) == 0);
+        QCOMPARE(int(st.st_mode & 0777), 0600);
     }
     void withoutFoldersThereIsAButton() {
         QTemporaryDir dir;

@@ -35,7 +35,7 @@ priv fn save_flat(ix: Index) -> Vec<u8> {
     put_u32s(mut out, ix.mtime)
     out.push_bytes(ix.flags)
     put_u32s(mut out, ix.order)
-    let sum = std.hash.wyhash(out.view_of()[HEAD..], std.hash.wyhash(out.view_of()[0..56], 0))
+    let sum = digest(out.view_of()[HEAD..], digest(out.view_of()[0..56], 0))
     out.put_u64_le(56, sum)
     out
 }
@@ -62,7 +62,7 @@ pub fn load(d: [u8]) -> Index needs { std.tasks.Tasks } fails { BadFile } {
     let live = word[5]
     need(n < 0xFFFF_FFF0 && text < 0xFFFF_FFFF && live == n, "bad counts")?
     need(d.len() == HEAD + text + n * (ROW + 4) + 4, "the file is cut short")?
-    need(std.hash.wyhash(d[HEAD..], std.hash.wyhash(d[0..56], 0)) == word[6], "the checksum is wrong")?
+    need(digest(d[HEAD..], digest(d[0..56], 0)) == word[6], "the checksum is wrong")?
     let at = HEAD + text
     let names = Vec.with_capacity<u8>(room(text))
     names.push_bytes(d[HEAD..at])

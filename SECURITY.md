@@ -20,7 +20,7 @@ folders and file lists on a server that you added: they are opened when the prog
 
 On Linux the same rules hold. The index is kept in `~/.local/share/seekling`, which only you can read. Links are never followed, pipes and devices never opened, and file systems on servers are left out unless
 you choose a folder on one. The window and `sf serve` talk through a private pipe. On the session bus the window offers one call, which brings it to the front.
-`settings.ini` and `runs.txt` are in the same folder as the index, and the window's menu switches the counting off and forgets the counts. `uninstall.sh` leaves all three, and `uninstall.sh --data` removes them.
+`settings.ini` and `runs.txt` are in the same folder as the index and, like it, only you can read them, also in a folder given with `--data`. The window's menu switches the counting off and forgets the counts. `uninstall.sh` leaves all three, and `uninstall.sh --data` removes them.
 
 ## What it changes
 
@@ -67,4 +67,5 @@ it with planted copies. Version 0.1.0 lacked this. It does not help against some
 - Any program running as you can read the index or send messages to the window. It could do the same with Explorer.
 - "More options" loads other programs' Explorer extensions into Seekling. The normal menu does not.
 - Programs are not signed, so SmartScreen may warn about them. Check `SHA256SUMS.txt`, or the build provenance of the ZIP with `gh attestation verify`; the [README](README.md#get-started) shows how.
-- Blood 0.0.25 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.
+- Blood 0.0.28 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.
+- On Linux, Blood can't make position-independent programs yet, so the code of `sf` is always at the same address. The window is one, with stack protection and read-only relocations.

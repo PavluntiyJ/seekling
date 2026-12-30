@@ -838,7 +838,7 @@ priv fn sync_drives(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shar
 }
 
 /// The number that stands for a folder in the name of its index file.
-priv fn folder_serial(path: str) -> u64 { std.hash.wyhash(std.bytes.of_str(path.lower()), 0) }
+priv fn folder_serial(path: str) -> u64 { engine.digest(std.bytes.of_str(path.lower()), 0) }
 
 /// The folders that need an index of their own: not those on a drive that has one, or inside another of them.
 priv fn uncovered(folders: Vec<str>, all: Vec<native.Volume>, skip: Vec<str>, include: Vec<str>) -> Vec<str> {

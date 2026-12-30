@@ -38,7 +38,7 @@ priv fn share_id(device: str) -> u64 {
     let at = device.find(";") ?? 0
     let rest = device[at..].clone()
     let cut = rest.find("\\") ?? 0
-    std.hash.wyhash(engine.fold_text(std.bytes.of_str(rest[cut..].clone())), 0) & 0xFFFF_FFFF
+    engine.digest(engine.fold_text(std.bytes.of_str(rest[cut..].clone())), 0) & 0xFFFF_FFFF
 }
 
 /// Whether the top folder of a drive can be opened at this moment.

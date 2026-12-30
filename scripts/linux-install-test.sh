@@ -17,6 +17,9 @@ id=io.github.pavluntiyj.seekling
 "$new/install.sh" > /dev/null
 [ "$(QT_QPA_PLATFORM=offscreen "$HOME/.local/bin/seekling" --version)" = "seekling $ver" ]
 "$HOME/.local/lib/seekling/sf" help > /dev/null
+# A data folder that it makes is for the user only, whatever the umask is. It runs until it is stopped.
+(umask 022; QT_QPA_PLATFORM=offscreen timeout 3 "$HOME/.local/bin/seekling" --data "$HOME/own/data" || [ $? = 124 ])
+[ "$(stat -c %a "$HOME/own/data")" = 700 ]
 if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$share/applications/$id.desktop"; fi
 want=$(printf '%s' "$HOME/.local/lib/seekling/seekling" | python3 -Ic 'import sys; p=sys.stdin.read(); q="".join("\\"+c if c in "\\\"`$" else c for c in p); print("Exec=\""+q.replace("\\","\\\\").replace("%","%%")+"\"")')
 grep -Fx "$want" "$share/applications/$id.desktop"
@@ -31,4 +34,8 @@ for f in $ours mine; do touch "$share/seekling/$f"; done
 # Something else with that name is left alone.
 touch "$HOME/.local/bin/seekling"
 if "$new/install.sh" 2> /dev/null; then echo "it replaced a foreign file" >&2; exit 1; fi
+# So is a link to something that is not there at the moment.
+ln -sfn /nowhere/else "$HOME/.local/bin/seekling"
+if "$new/install.sh" 2> /dev/null; then echo "it replaced a foreign link" >&2; exit 1; fi
+[ "$(readlink "$HOME/.local/bin/seekling")" = /nowhere/else ]
 echo "ok: install, update and uninstall"

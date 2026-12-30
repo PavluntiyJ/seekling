@@ -16,6 +16,13 @@ endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION SEEKLING_VERSION)
 string(STRIP "${SEEKLING_VERSION}" SEEKLING_VERSION)
 
+# File names come from anywhere, so what the compiler and the linker have against memory errors is on. Some distributions
+# set _FORTIFY_SOURCE themselves, and it needs optimization.
+add_compile_options(-fstack-protector-strong -fstack-clash-protection -fcf-protection)
+add_compile_options("$<$<CONFIG:Release>:-U_FORTIFY_SOURCE>" "$<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>")
+# Qt asks for the OpenGL libraries, which nothing here uses.
+add_link_options(-Wl,-z,relro,-z,now -Wl,--as-needed)
+
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network DBus Test)
 add_library(parts STATIC server.cpp server.h model.cpp model.h files.cpp files.h news.cpp news.h window.cpp window.h)
 target_link_libraries(parts PUBLIC Qt6::Widgets Qt6::Network Qt6::DBus)

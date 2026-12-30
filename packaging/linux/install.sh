@@ -16,7 +16,7 @@ if command -v ldd >/dev/null && ldd "$here/seekling" "$here/sf" 2>&1 | grep -E '
     echo "  Arch:   sudo pacman -S qt6-base qt6-wayland" >&2
     exit 1
 fi
-if [ -e "$bin/seekling" ] && [ "$(readlink "$bin/seekling" || true)" != "$to/seekling" ]; then
+if { [ -e "$bin/seekling" ] || [ -L "$bin/seekling" ]; } && [ "$(readlink "$bin/seekling" || true)" != "$to/seekling" ]; then
     echo "$bin/seekling belongs to something else. Nothing was installed." >&2
     exit 1
 fi

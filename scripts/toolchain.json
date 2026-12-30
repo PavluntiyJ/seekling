@@ -1,12 +1,12 @@
 {
   "blood": {
-    "version": "0.0.25",
+    "version": "0.0.28",
     "repo": "anomalyco/blood",
-    "dir": "blood-0.0.25",
+    "dir": "blood-0.0.28",
     "probe": "bin\\blood.exe",
-    "file": "blood-0.0.25-windows-x86_64.zip",
-    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip",
-    "sha256": "5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914"
+    "file": "blood-0.0.28-windows-x86_64.zip",
+    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip",
+    "sha256": "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
   },
   "llvm": {
     "version": "23.1.7",

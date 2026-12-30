@@ -321,7 +321,7 @@ test "an index that was made anew goes on following" {
 /// What the followed index has, whether a new scan has the same, and how many folders are not watched.
 priv fn agreed(eye: Eye, ix: engine.Index, top: str) -> str needs { std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { engine.BadQuery, std.sys.IoError } {
     let have = found(ix, top, "")?
-    "${have == found(index(top, []), top, "")?} ${eye.unwatched} $have"
+    "${have == found(index(top, []), top, "")?} ${eye.unwatched()} $have"
 }
 
 /// Many changes with a small allowance, and then a rename when it is used up to the last watch.
@@ -518,4 +518,55 @@ test "searches find what they find on Windows" {
             assert v.len() == 0
         }
     }
+}
+
+/// How many folders are refused and not watched: with one that is missing, with too few watches, and once some are gone.
+priv fn counted(top: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError } {
+    let stop = std.sync.Atomic.new(0u64)
+    let out: Vec<str> = []
+    let eye = Eye.none()
+    let rules = Rules.new([], new_notify(), 100)
+    let (_, refused) = eye.start([std.bytes.of_str("$top/missing")], rules, stop)
+    // It took no room from the others.
+    out.push("$refused ${eye.unwatched()} ${rules.room.load(.Relaxed)}")
+    for n in ["a", "b", "c"] { std.sys.Fs.create_dir("$top/$n")? }
+    let few = Rules.new([], new_notify(), 1)
+    let (ix, _) = eye.start([std.bytes.of_str(top)], few, stop)
+    out.push("${eye.unwatched()}")
+    std.sys.Fs.remove_tree("$top/a")?
+    std.sys.Fs.remove_tree("$top/b")?
+    catch_up(mut eye, mut ix, few, stop)
+    out.push("${eye.unwatched()}")
+    eye.close()
+    out
+}
+
+@target(os: "linux")
+test "only folders that are there and can be read count as not watched" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try counted(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) { assert v == ["1 0 100", "3", "1"] }
+    }
+}
+
+@target(os: "linux")
+test "results keep their place when rows get other numbers" {
+    let b = engine.Builder.new()
+    let _ = b.add(engine.ROOT_REC, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"r")
+    for i in 0..5u32 { let _ = b.add(16 + i, 0, engine.ROOT_REC, 0, 0, 0, [97 + i.to_u8()]) }
+    let ix = b.finish()
+    let _ = ix.apply([.Gone(17)])
+    let now = ix.compact()
+    let rows = rows_now(now, [19u32, 17, 18])
+    assert rows.len() == 2
+    assert now.name(rows[0].to_u64()).eq(b"d") && now.name(rows[1].to_u64()).eq(b"c")
+}
+
+@target(os: "linux")
+test "there is always room for one document of any size" {
+    assert pdf_needs(engine.PDF_MAX_FILE) <= ROOM && engine.MAX_PACKED + engine.MAX_PART <= ROOM
+    assert pdf_needs(1000) == 1_033_000 && pdf_needs(1_048_576) == 1_048_576 + PDF_KEEPS
 }
