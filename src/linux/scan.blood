@@ -247,16 +247,20 @@ pub fn scan(roots: Vec<Vec<u8>>, rules: Rules, stop: std.sync.Atomic<u64>) -> Wa
 
 /// Appends the real path of row `i`, byte for byte. An index from Windows keeps its own separators.
 pub fn path_of(ix: engine.Index, i: u64, mut out: Vec<u8>) {
-    if ix.root() == engine.NONE || !ix.name(ix.root().to_u64()).eq(ROOT) { return ix.path_into(i, mut out) }
-    let chain: Vec<u32> = []
+    let root = ix.root()
+    if root == engine.NONE || !ix.name(root.to_u64()).eq(ROOT) { return ix.path_into(i, mut out) }
+    let chain: [u32; 512] = [0; 512]
+    let n: u64 = 0
     let at = i.to_u32()
-    while at != ix.root() && at != engine.NONE && chain.len() < engine.MAX_DEPTH {
-        chain.push(at)
+    while at != root && at != engine.NONE && n < engine.MAX_DEPTH {
+        chain[n] = at
+        n += 1
         at = ix.parent[at.to_u64()]
     }
-    if chain.len() == 0 { out.push('/') }
-    for k in 0..chain.len() {
+    if n == 0 { out.push('/'); return }
+    while n > 0 {
+        n -= 1
         out.push('/')
-        out.push_bytes(ix.name(chain[chain.len() - 1 - k].to_u64()))
+        out.push_bytes(ix.name(chain[n].to_u64()))
     }
 }

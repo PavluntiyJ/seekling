@@ -2,7 +2,15 @@
 namespace engine
 
 /// One way to write the text: for each character its bytes in lower and in upper case.
-priv struct Way { chars: Vec<(Vec<u8>, Vec<u8>)>, first: [bool; 256] }
+priv struct Way {
+    chars: Vec<(Vec<u8>, Vec<u8>)>
+    first0: u8
+    first1: u8
+    last0: u8
+    last1: u8
+    /// Total byte length when every character's lower and upper forms have equal byte length; 0 otherwise.
+    fixed_len: u64
+}
 
 pub struct Needle { ways: Vec<Way>, pub longest: u64 }
 
@@ -50,14 +58,21 @@ pub fn Needle.for_encoding(text: [u8], enc: Encoding) -> Needle {
 
 /// Looks for the text written in this way too. No character may be empty.
 pub fn Needle.also(mut n: Needle, move chars: Vec<(Vec<u8>, Vec<u8>)>) {
-    let w = Way { chars, first: [false; 256] }
     let len: u64 = 0
-    for c in w.chars { len += std.num.max(c.0.len(), c.1.len()) }
+    let fixed = true
+    for c in chars {
+        if c.0.len() == 0 || c.1.len() == 0 { return }
+        if c.0.len() != c.1.len() { fixed = false }
+        len += std.num.max(c.0.len(), c.1.len())
+    }
     if len == 0 { return }
     n.longest = std.num.max(n.longest, len)
-    w.first[w.chars[0].0[0].to_u64()] = true
-    w.first[w.chars[0].1[0].to_u64()] = true
-    n.ways.push(move w)
+    let first0 = chars[0].0[0]
+    let first1 = chars[0].1[0]
+    let last_c = chars[chars.len() - 1]
+    let last0 = last_c.0[last_c.0.len() - 1]
+    let last1 = last_c.1[last_c.1.len() - 1]
+    n.ways.push(Way { chars, first0, first1, last0, last1, fixed_len: if fixed { len } else { 0 } })
 }
 priv fn units_le(s: str) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -80,15 +95,60 @@ priv fn there(hay: [u8], at: u64, part: Vec<u8>) -> bool {
     true
 }
 
+@inline
+priv fn match_way(hay: [u8], at0: u64, w: Way) -> bool {
+    let at = at0
+    for c in w.chars {
+        if there(hay, at, c.0) { at += c.0.len() } else if there(hay, at, c.1) { at += c.1.len() } else { return false }
+    }
+    true
+}
+
 pub fn Needle.found(n: Needle, hay: [u8]) -> bool {
     for w in n.ways {
-        for i in 0..hay.len() {
-            if !w.first[hay[i].to_u64()] { continue }
-            let at = i
-            let all = for c in w.chars {
-                if there(hay, at, c.0) { at += c.0.len() } else if there(hay, at, c.1) { at += c.1.len() } else { break false }
-            } else { true }
-            if all { return true }
+        let f0 = std.simd.u8x32.splat(w.first0)
+        let f1 = std.simd.u8x32.splat(w.first1)
+        if w.fixed_len > 0 {
+            let len = w.fixed_len
+            if hay.len() < len { continue }
+            let l0 = std.simd.u8x32.splat(w.last0)
+            let l1 = std.simd.u8x32.splat(w.last1)
+            let at: u64 = 0
+            while at + len + 31 <= hay.len() {
+                let a = std.simd.u8x32.load_slice(hay, at)
+                let b = std.simd.u8x32.load_slice(hay, at + len - 1)
+                let bits = (((a == f0) | (a == f1)) & ((b == l0) | (b == l1))).bitmask()
+                while bits != 0 {
+                    let p = at + bits.trailing_zeros().to_u64()
+                    bits &= bits - 1
+                    if match_way(hay, p, w) { return true }
+                }
+                at += 32
+            }
+            let lim = hay.len() - len + 1
+            while at < lim {
+                let c = hay[at]
+                let e = hay[at + len - 1]
+                if (c == w.first0 || c == w.first1) && (e == w.last0 || e == w.last1) && match_way(hay, at, w) { return true }
+                at += 1
+            }
+        } else {
+            let at: u64 = 0
+            while at + 32 <= hay.len() {
+                let a = std.simd.u8x32.load_slice(hay, at)
+                let bits = ((a == f0) | (a == f1)).bitmask()
+                while bits != 0 {
+                    let p = at + bits.trailing_zeros().to_u64()
+                    bits &= bits - 1
+                    if match_way(hay, p, w) { return true }
+                }
+                at += 32
+            }
+            while at < hay.len() {
+                let c = hay[at]
+                if (c == w.first0 || c == w.first1) && match_way(hay, at, w) { return true }
+                at += 1
+            }
         }
     }
     false
@@ -122,5 +182,15 @@ pub fn twins(keys: Vec<u64>) -> Vec<bool> {
         let b = order[i].to_u64()
         if keys[a] == keys[b] { out[a] = true; out[b] = true }
     }
+    out
+}
+
+/// Keeps only the rows in `rows` that share `how` (name, size, date, stem, or attributes) with another row in `rows`.
+pub fn Index.dupes(ix: Index, rows: Vec<u32>, how: u32) -> Vec<u32> {
+    let keys = Vec.with_capacity<u64>(rows.len())
+    for r in rows { keys.push(ix.twin_key(r.to_u64(), how)) }
+    let two = twins(keys)
+    let out: Vec<u32> = []
+    for i in 0..two.len() { if two[i] { out.push(rows[i]) } }
     out
 }

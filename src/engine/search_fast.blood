@@ -13,26 +13,88 @@ priv fn local_mark(name: [u8], text: [u8], cut: u64) -> u8 {
     bits
 }
 
-/// First compare just the folder names in parallel. Then follow each unresolved
-/// chain to a known answer and propagate matches back down. A parent can have
-/// a larger row number than a child, in particular after a rename.
+/// First compare just the names in parallel (using AVX2 when `text` has no separator and is ASCII).
+/// Then follow each unresolved directory chain to a known answer and propagate matches back down.
+/// When `cut == text.len()`, matching files are also marked `UP_HAS` so `eval` needs no second scan.
 priv fn mark_folders(ix: Index, text: [u8], cut: u64, mut out: Vec<u8>, stamp: std.sync.Atomic<u64>, mine: u64) needs { std.tasks.Tasks } {
-    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 16384) { c, mut part =>
-        let buf: Vec<u8> = []
-        for k in 0..part.len() {
-            if k & 4095 == 0 && stamp.load(.Relaxed) != mine { break }
-            let i = c * 16384 + k
-            if ix.flags[i] & (F_DIR | F_DEAD) != F_DIR { continue }
-            if ix.flags[i] & F_WIDE != 0 {
-                fold_into(ix.name(i), mut buf)
-                part[k] = local_mark(buf, text, cut)
-            } else { part[k] = local_mark(ix.name(i), text, cut) }
+    let no_slash = cut == text.len()
+    let ascii_plain = no_slash && text.len() > 0 && !has_wide(text)
+    if ascii_plain {
+        let odd = tricky(text)
+        std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 16384) { c, mut part =>
+            if stamp.load(.Relaxed) == mine {
+                let from = c * 16384
+                let to = from + part.len()
+                let hit: [u64; 256] = [0; 256]
+                scan(ix, text, from, to, mut hit)
+                let buf: Vec<u8> = []
+                if odd {
+                    for i in from..to {
+                        if ix.flags[i] & (F_WIDE | F_DEAD) != F_WIDE || !has_tricky(ix.name(i)) { continue }
+                        fold_into(ix.name(i), mut buf)
+                        if has(buf, text) { hit[(i - from) >> 6] |= 1u64 << (i & 63) }
+                    }
+                }
+                for k in 0..part.len() {
+                    let i = from + k
+                    let f = ix.flags[i]
+                    if f & F_DEAD != 0 { continue }
+                    if (hit[k >> 6] >> (k & 63)) & 1 == 1 {
+                        part[k] = UP_HAS
+                    } else if f & F_DIR != 0 {
+                        part[k] = PENDING
+                    }
+                }
+            }
+        }
+    } else if no_slash {
+        // Non-ASCII (or empty) `path:` without separator: only rows with wide names can match a wide needle.
+        let empty_pat = text.len() == 0
+        std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 16384) { c, mut part =>
+            let buf: Vec<u8> = []
+            for k in 0..part.len() {
+                if k & 4095 == 0 && stamp.load(.Relaxed) != mine { break }
+                let i = c * 16384 + k
+                let f = ix.flags[i]
+                if f & F_DEAD != 0 { continue }
+                if empty_pat { part[k] = UP_HAS; continue }
+                if f & F_WIDE != 0 {
+                    fold_into(ix.name(i), mut buf)
+                    if has(buf, text) { part[k] = UP_HAS; continue }
+                }
+                if f & F_DIR != 0 { part[k] = PENDING }
+            }
+        }
+    } else {
+        std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 16384) { c, mut part =>
+            let buf: Vec<u8> = []
+            for k in 0..part.len() {
+                if k & 4095 == 0 && stamp.load(.Relaxed) != mine { break }
+                let i = c * 16384 + k
+                if ix.flags[i] & (F_DIR | F_DEAD) != F_DIR { continue }
+                if ix.flags[i] & F_WIDE != 0 {
+                    fold_into(ix.name(i), mut buf)
+                    part[k] = local_mark(buf, text, cut)
+                } else { part[k] = local_mark(ix.name(i), text, cut) }
+            }
         }
     }
     let chain: [u32; 512] = [0; 512]
     for i in 0..out.len() {
         if i & 16383 == 0 && stamp.load(.Relaxed) != mine { return }
-        if out[i] & PENDING == 0 { continue }
+        let bits = out[i]
+        if bits & PENDING == 0 { continue }
+        let p = ix.parent[i]
+        if p == NONE {
+            out[i] = bits & UP_ENDS
+            continue
+        }
+        let pbits = out[p.to_u64()]
+        if pbits & PENDING == 0 {
+            let hit = pbits & UP_HAS != 0 || (pbits & UP_ENDS != 0 && bits & RIGHT != 0)
+            out[i] = (bits & UP_ENDS) | if hit { UP_HAS } else { 0 }
+            continue
+        }
         let at = i.to_u32()
         let n: u64 = 0
         while at != NONE && out[at.to_u64()] & PENDING != 0 && n < MAX_DEPTH {
@@ -44,9 +106,9 @@ priv fn mark_folders(ix: Index, text: [u8], cut: u64, mut out: Vec<u8>, stamp: s
         while n > 0 {
             n -= 1
             let j = chain[n].to_u64()
-            let bits = out[j]
-            let hit = up & UP_HAS != 0 || (up & UP_ENDS != 0 && bits & RIGHT != 0)
-            up = (bits & UP_ENDS) | if hit { UP_HAS } else { 0 }
+            let cur = out[j]
+            let hit = up & UP_HAS != 0 || (up & UP_ENDS != 0 && cur & RIGHT != 0)
+            up = (cur & UP_ENDS) | if hit { UP_HAS } else { 0 }
             out[j] = up
         }
     }

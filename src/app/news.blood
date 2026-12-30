@@ -47,7 +47,7 @@ priv fn get(host: str, path: str, mail: std.sync.Shared<std.sync.Mutex<Mail>>) -
 }
 
 /// Whether it is time to look: switched on, and not done yet today. A clock that was set back counts as another day.
-pub fn due(on: bool, checked: u64, today: u64) -> bool { on && checked != today }
+pub fn due(on: bool, checked: u64, today: u64) -> bool { engine.release_due(on, checked, today) }
 
 /// Looks when it is time to, until told to quit. An answer that didn't come is asked for again an hour later.
 pub fn updater(mail: std.sync.Shared<std.sync.Mutex<Mail>>, w: Wires) needs { Win, Http, std.sys.Clock } {

@@ -11,6 +11,8 @@ pub struct Run { priv key: str, priv path: str, priv count: u32 }
 pub struct Runs {
     /// The one opened last is at the end. There is no time in it.
     pub list: Vec<Run> = []
+    /// Fast lookup by folded/exact key.
+    pub by_key: Map<str, u32> = Map.new()
     /// Not on the disk yet.
     pub news: bool = false
     /// `A.txt` and `a.txt` are two files, as on Linux.
@@ -45,20 +47,21 @@ pub fn Runs.len(r: Runs) -> u64 { r.list.len() }
 pub fn Runs.of(r: Runs, path: str) -> u32 {
     if r.list.len() == 0 { return 0 }
     let key = key_of(r, path)
-    for x in r.list { if x.key == key { return x.count } }
-    0
+    r.by_key.lookup(key) ?? 0
 }
 
 /// Puts a file at the end with this count. If there are too many, the one opened least goes, and of those the oldest.
 priv fn put_run(mut r: Runs, path: str, count: u32) {
     let key = key_of(r, path)
-    r.list.retain { x => x.key != key }
+    if r.by_key.contains(key) { r.list.retain { x => x.key != key } }
     if r.list.len() >= MAX_RUNS {
         let least: u64 = 0
         for i in 0..r.list.len() { if r.list[i].count < r.list[least].count { least = i } }
         let gone = r.list[least].key.clone()
         r.list.retain { x => x.key != gone }
+        let _ = r.by_key.remove(gone)
     }
+    r.by_key.insert(key.clone(), count)
     r.list.push(Run { key, path: path.clone(), count })
 }
 
@@ -73,8 +76,13 @@ pub fn Runs.add(mut r: Runs, path: str) {
 pub fn Runs.moved(mut r: Runs, from: str, to: str) {
     let was = key_of(r, from)
     let now = key_of(r, to)
+    let changed = false
     // Only other capitals: that is still the same file.
-    if was != now { r.list.retain { x => x.key != now && !x.key.starts_with("$now\\") } }
+    if was != now {
+        let before = r.list.len()
+        r.list.retain { x => x.key != now && !x.key.starts_with("$now\\") }
+        if r.list.len() != before { changed = true }
+    }
     for i in 0..r.list.len() {
         // Both paths come from the index, so the folder is written the same way in both.
         let own = r.list[i].path.clone()
@@ -82,12 +90,18 @@ pub fn Runs.moved(mut r: Runs, from: str, to: str) {
         let path = if r.list[i].key == was { to.clone() } else { "$to${own[from.len()..]}" }
         r.list[i] = Run { key: key_of(r, path), path, count: r.list[i].count }
         r.news = true
+        changed = true
+    }
+    if changed {
+        r.by_key.clear()
+        for x in r.list { r.by_key.insert(x.key.clone(), x.count) }
     }
 }
 
 /// Forgets them all.
 pub fn Runs.clear(mut r: Runs) {
     r.list.clear()
+    r.by_key.clear()
     r.news = true
 }
 

@@ -171,28 +171,113 @@ pub fn cmp_fold(a: [u8], b: [u8]) -> Ordering {
 
 /// The first eight folded bytes, so that most comparisons need no name lookup.
 pub fn sort_key(name: [u8]) -> u64 {
+    let n = name.len()
+    if n == 0 { return 0 }
     let k: u64 = 0
-    for i in 0..8u64 {
-        let b: u8 = if i < name.len() { fold(name[i]) } else { 0 }
-        k = (k << 8) | b.to_u64()
+    if n >= 8 {
+        for i in 0..8u64 { k = (k << 8) | fold(name[i]).to_u64() }
+        return k
     }
-    k
+    for i in 0..n { k = (k << 8) | fold(name[i]).to_u64() }
+    k << ((8 - n) * 8)
 }
 
 @derive(Copy)
 priv struct Keyed { key: u64, row: u32 }
 
-/// Sorts `rows` by name; equal names keep row order.
-pub fn Index.sort_names(ix: Index, mut rows: Vec<u32>) {
-    let ks = Vec.with_capacity<Keyed>(rows.len())
-    for r in rows { ks.push(Keyed { key: sort_key(ix.name(r.to_u64())), row: r }) }
-    ks.sort_unstable_by { a, b =>
-        if a.key != b.key { a.key.cmp(b.key) } else {
-            let c = cmp_fold(ix.name(a.row.to_u64()), ix.name(b.row.to_u64()))
+/// Sorts `ks` by `key` using 11-bit LSB radix sort, skipping digits that do not vary.
+priv fn radix_keyed(move ks: Vec<Keyed>) -> Vec<Keyed> {
+    let differ: u64 = 0
+    let k0 = ks[0].key
+    for k in ks { differ |= k.key ^ k0 }
+    let to: Vec<Keyed> = Vec.filled(ks.len(), Keyed { key: 0, row: 0 })
+    let from = move ks
+    let at: Vec<u32> = Vec.filled(2048, 0u32)
+    for d in 0..6u64 {
+        let shift = d * 11
+        if (differ >> shift) & 2047 == 0 { continue }
+        for i in 0..2048u64 { at[i] = 0 }
+        for k in from { at[(k.key >> shift) & 2047] += 1 }
+        let sum: u32 = 0
+        for i in 0..2048u64 {
+            let n = at[i]
+            at[i] = sum
+            sum += n
+        }
+        for k in from {
+            let c = (k.key >> shift) & 2047
+            to[at[c].to_u64()] = k
+            at[c] += 1
+        }
+        std.mem.swap(mut from, mut to)
+    }
+    from
+}
+
+/// `sort_key` starting at byte `off` of `name`.
+@inline
+priv fn sort_key_at(name: [u8], off: u64) -> u64 {
+    if off >= name.len() { return 0 }
+    sort_key(name[off..])
+}
+
+/// Breaks ties inside `sorted[from..to]` whose bytes `0..off` all matched.
+priv fn sort_tie_run(ix: Index, mut sorted: Vec<Keyed>, from: u64, to: u64, off: u64) {
+    let n = to - from
+    if n <= 1 { return }
+    if n < 256 || off >= 24 {
+        let sub = sorted.slice_mut(from, to)
+        std.slice.sort_unstable_by(mut sub) { a, b =>
+            let na = ix.name(a.row.to_u64())
+            let nb = ix.name(b.row.to_u64())
+            let c = if na.len() >= off && nb.len() >= off { cmp_fold(na[off..], nb[off..]) } else { cmp_fold(na, nb) }
             if c is .Equal { a.row.cmp(b.row) } else { c }
         }
+        return
     }
-    for i in 0..ks.len() { rows[i] = ks[i].row }
+    let ks = Vec.with_capacity<Keyed>(n)
+    for idx in from..to {
+        let row = sorted[idx].row
+        ks.push(Keyed { key: sort_key_at(ix.name(row.to_u64()), off), row })
+    }
+    let next = radix_keyed(move ks)
+    for idx in 0..n { sorted[from + idx] = next[idx] }
+    let i = from
+    while i < to {
+        let k = sorted[i].key
+        let j = i + 1
+        while j < to && sorted[j].key == k { j += 1 }
+        if j - i > 1 { sort_tie_run(ix, mut sorted, i, j, off + 8) }
+        i = j
+    }
+}
+
+/// Sorts `rows` by name; equal names keep row order.
+pub fn Index.sort_names(ix: Index, mut rows: Vec<u32>) {
+    if rows.len() <= 1 { return }
+    let ks = Vec.with_capacity<Keyed>(rows.len())
+    for r in rows { ks.push(Keyed { key: sort_key(ix.name(r.to_u64())), row: r }) }
+    if ks.len() < 1024 {
+        ks.sort_unstable_by { a, b =>
+            if a.key != b.key { a.key.cmp(b.key) } else {
+                let c = cmp_fold(ix.name(a.row.to_u64()), ix.name(b.row.to_u64()))
+                if c is .Equal { a.row.cmp(b.row) } else { c }
+            }
+        }
+        for i in 0..ks.len() { rows[i] = ks[i].row }
+        return
+    }
+    let sorted = radix_keyed(move ks)
+    let i: u64 = 0
+    let n = sorted.len()
+    while i < n {
+        let k = sorted[i].key
+        let j = i + 1
+        while j < n && sorted[j].key == k { j += 1 }
+        if j - i > 1 { sort_tie_run(ix, mut sorted, i, j, 8) }
+        i = j
+    }
+    for idx in 0..n { rows[idx] = sorted[idx].row }
 }
 
 priv fn has_wide(name: [u8]) -> bool {

@@ -32,6 +32,7 @@ test "a count follows a renamed file or folder" {
     assert r.of("C:\\newer") == 5
     r.moved("C:\\newer", "C:\\dirt\\b")
     assert r.news && r.text() == "3\tC:\\new\\a.txt\n2\tC:\\new\n5\tC:\\dirt\\b\n"
+    assert r.of("C:\\new\\a.txt") == 3 && r.of("C:\\dirt\\b") == 5 && r.of("C:\\dir\\a.txt") == 0 && r.of("C:\\new\\gone") == 0
     r.moved("C:\\new", "C:\\NEW")
     assert r.text() == "3\tC:\\NEW\\a.txt\n2\tC:\\NEW\n5\tC:\\dirt\\b\n"
     r.news = false

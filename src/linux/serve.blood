@@ -123,25 +123,27 @@ priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.
     }
     // The disk is slow, so it is asked without the lock.
     if late { rows = passing(rows, paths, query, stamp, w.id) }
+    let found_count: u64 = 0
     let same = desk.with_mutex { mut d =>
         if d.gen == gen && stamp.load(.Relaxed) == w.id {
             if query.dupe != 0 { rows = pairs(d.ix, rows, query.dupe) }
             if w.by_runs { rows = engine.by_runs(std.mem.take(mut rows), query.counted, w.desc) }
             else {
-                rows = engine.order_by(d.ix, rows, w.by)
+                if !(w.by is .Name) { rows = engine.order_by(d.ix, rows, w.by) }
                 if w.desc { rows.reverse() }
             }
             if query.limit > 0 { rows.truncate(std.num.min(rows.len(), query.limit)) }
+            found_count = rows.len()
             d.shown = w.id
             d.shown_gen = gen
-            d.rows = rows.clone()
+            d.rows = move rows
             true
         } else { false }
     }
     if stamp.load(.Relaxed) != w.id { return .None }
     // The index moved on while the disk was asked. The window hears of that and asks again.
     if !same { return .None }
-    .Some("found\t${w.id}\t${rows.len()}\t${(std.perf.now_ns() - t) / 1000}\t${if more { "1" } else { "0" }}\n")
+    .Some("found\t${w.id}\t$found_count\t${(std.perf.now_ns() - t) / 1000}\t${if more { "1" } else { "0" }}\n")
 }
 
 priv fn searching(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shared<std.sync.Mutex<u64>>, stamp: std.sync.Atomic<u64>, bell: i32) needs { std.sys.Stdio, std.sys.Clock, std.os.Libc, Sys, std.tasks.Tasks } {
@@ -156,12 +158,15 @@ priv fn searching(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Sha
 /// The rows from `from` on, as lines.
 priv fn page(desk: std.sync.Shared<std.sync.Mutex<Desk>>, id: u64, from: u64, count: u64) -> Vec<u8> {
     let out: Vec<u8> = []
+    let p: Vec<u8> = []
     desk.with_mutex { mut d =>
         if d.shown == id && d.shown_gen == d.gen && from < d.rows.len() {
+            let has_runs = d.runs.len() > 0
             for i in from..from + std.num.min(std.num.min(count, MAX_ROWS), d.rows.len() - from) {
                 let r = d.rows[i].to_u64()
-                out.push_str("row\t$id\t$i\t${d.ix.size[r]}\t${d.ix.mtime[r]}\t${d.ix.flags[r]}\t${d.runs.of(d.ix.path(r))}\t")
-                let p: Vec<u8> = []
+                let opened: u32 = if has_runs { d.runs.of(d.ix.path(r)) } else { 0 }
+                out.push_str("row\t$id\t$i\t${d.ix.size[r]}\t${d.ix.mtime[r]}\t${d.ix.flags[r]}\t$opened\t")
+                p.clear()
                 path_of(d.ix, r, mut p)
                 escape(p, mut out)
                 out.push('\n')

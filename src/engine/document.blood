@@ -21,7 +21,12 @@ pub fn is_document(path: [u8]) -> bool {
     let dot = path.len()
     while dot > 0 && path[dot - 1] != '.' && path.len() - dot < 5 { dot -= 1 }
     if dot == 0 || path[dot - 1] != '.' { return false }
-    one_of(DOCUMENTS, std.bytes.of_str(std.text.from_utf8_lossy(path[dot..path.len()]).lower()))
+    let ext = path[dot..path.len()]
+    for s in DOCUMENTS {
+        let b: [u8] = s
+        if ext.len() == b.len() && fold_eq(ext, 0, b) { return true }
+    }
+    false
 }
 
 /// Where the list of parts is, and its length, from the last bytes of a file with `size` bytes.
@@ -66,8 +71,11 @@ pub fn text_parts(dir: [u8], size: u64) -> Option<Vec<Part>> {
     .Some(out)
 }
 
-priv fn one_of(list: [str], what: Vec<u8>) -> bool {
-    for s in list { if s.len() == what.len() && begins(what, 0, std.bytes.of_str(s)) { return true } }
+priv fn one_of_slice(list: [str], what: [u8]) -> bool {
+    for s in list {
+        let b: [u8] = s
+        if b.len() == what.len() && what.eq(b) { return true }
+    }
     false
 }
 
@@ -100,7 +108,8 @@ pub fn plain_text(move b: Vec<u8>) -> Vec<u8> {
     let to: u64 = 0
     let i: u64 = 0
     // What is left out until this tag closes: numbers that stand for text elsewhere.
-    let quiet: Vec<u8> = []
+    let quiet_len: u64 = 0
+    let quiet_buf: [u8; 16] = [0; 16]
     while i < n {
         let c = b[i]
         if c == '<' {
@@ -108,7 +117,9 @@ pub fn plain_text(move b: Vec<u8>) -> Vec<u8> {
             if begins(b, i, b"<![CDATA[") {
                 let end = after(b, i + 9, b"]]>")
                 let stop = if end - i >= 12 && begins(b, end - 3, b"]]>") { end - 3 } else { end }
-                for k in i + 9..stop { if quiet.len() == 0 { b[to] = b[k]; to += 1 } }
+                if quiet_len == 0 {
+                    for k in i + 9..stop { b[to] = b[k]; to += 1 }
+                }
                 i = end
                 continue
             }
@@ -120,22 +131,26 @@ pub fn plain_text(move b: Vec<u8>) -> Vec<u8> {
             }
             let closing = i + 1 < n && b[i + 1] == '/'
             let from = if closing { i + 2 } else { i + 1 }
-            let name = tag_name(b, from, end)
+            let (t_from, t_end) = tag_span(b, from, end)
+            let name = b.view_of()[t_from..t_end]
             let alone = end > i + 1 && b[end - 1] == '/'
-            if quiet.len() > 0 { if closing && name == quiet { quiet = [] } }
-            else if !closing && !alone && (name == b"style" || name == b"script") {
+            if quiet_len > 0 {
+                if closing && name.len() == quiet_len && name.eq(quiet_buf[0..quiet_len]) { quiet_len = 0 }
+            } else if !closing && !alone && (name.eq(b"style") || name.eq(b"script")) {
                 // A `<` in there starts no tag.
                 i = end
                 while i < n && !begins(b, i, b"</") { i += 1 }
                 continue
+            } else if !closing && !alone && name.eq(b"c") && shared(b, from, end) {
+                quiet_len = name.len()
+                for k in 0..quiet_len { quiet_buf[k] = name[k] }
             }
-            else if !closing && !alone && name == b"c" && shared(b, from, end) { quiet = name.clone() }
-            let mark: u8 = if one_of(BLOCKS, name) { '\n' } else if name == b"tab" || name == b"s" && b[from] == 't' { ' ' } else { 0 }
+            let mark: u8 = if one_of_slice(BLOCKS, name) { '\n' } else if name.eq(b"tab") || (name.eq(b"s") && from < n && b[from] == 't') { ' ' } else { 0 }
             if mark != 0 { put_space(mut b, mut to, mark) }
             i = std.num.min(end + 1, n)
             continue
         }
-        if quiet.len() > 0 { i += 1; continue }
+        if quiet_len > 0 { i += 1; continue }
         if c == ' ' || c == '\t' || c == '\r' || c == '\n' { put_space(mut b, mut to, ' '); i += 1; continue }
         // A space that doesn't break.
         if c == 0xC2 && i + 1 < n && b[i + 1] == 0xA0 { put_space(mut b, mut to, ' '); i += 2; continue }
@@ -191,16 +206,21 @@ priv fn after(b: Vec<u8>, from: u64, what: [u8]) -> u64 {
     b.len()
 }
 
-/// The name of a tag without its namespace.
-priv fn tag_name(b: Vec<u8>, from: u64, end: u64) -> Vec<u8> {
-    let out: Vec<u8> = []
+/// The byte span of a tag name without its namespace, capped at 16 bytes.
+priv fn tag_span(b: Vec<u8>, from: u64, end: u64) -> (u64, u64) {
+    let start = from
+    let stop = from
     for i in from..end {
         let c = b[i]
-        if c == ':' { out = []; continue }
-        if c <= ' ' || c == '/' || out.len() >= 16 { break }
-        out.push(c)
+        if c == ':' {
+            start = i + 1
+            stop = start
+            continue
+        }
+        if c <= ' ' || c == '/' { break }
+        if i - start < 16 { stop = i + 1 } else { break }
     }
-    out
+    (start, stop)
 }
 
 /// Whether a cell of a table holds the number of a text that is stored elsewhere.
@@ -211,22 +231,34 @@ priv fn shared(b: Vec<u8>, from: u64, end: u64) -> bool {
 
 /// The character an `&…;` at `i` stands for, and the place after it.
 priv fn entity(b: Vec<u8>, i: u64) -> Option<(u32, u64)> {
-    let named: Vec<(str, u32)> = [("&amp;", 0x26), ("&lt;", 0x3C), ("&gt;", 0x3E), ("&quot;", 0x22), ("&apos;", 0x27), ("&nbsp;", 0xA0)]
-    for e in named {
-        if begins(b, i, std.bytes.of_str(e.0)) { return .Some((e.1, i + e.0.len())) }
+    if i + 3 >= b.len() { return .None }
+    let c1 = b[i + 1]
+    if c1 == '#' {
+        let hex = i + 2 < b.len() && (b[i + 2] == 'x' || b[i + 2] == 'X')
+        let at = if hex { i + 3 } else { i + 2 }
+        let first = at
+        let v: u32 = 0
+        while at < b.len() && at - first < 8 && b[at] != ';' {
+            let c = b[at]
+            let d: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if hex && (c | 0x20) >= 'a' && (c | 0x20) <= 'f' { ((c | 0x20) - 'a').to_u32() + 10 } else { return .None }
+            v = v * (if hex { 16 } else { 10 }) + d
+            if v > 0x10_FFFF { return .None }
+            at += 1
+        }
+        if at == first || at >= b.len() || b[at] != ';' || (v >= 0xD800 && v < 0xE000) { return .None }
+        return .Some((v, at + 1))
     }
-    if !begins(b, i, b"&#") { return .None }
-    let hex = i + 2 < b.len() && (b[i + 2] == 'x' || b[i + 2] == 'X')
-    let at = if hex { i + 3 } else { i + 2 }
-    let first = at
-    let v: u32 = 0
-    while at < b.len() && at - first < 8 && b[at] != ';' {
-        let c = b[at]
-        let d: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if hex && (c | 0x20) >= 'a' && (c | 0x20) <= 'f' { ((c | 0x20) - 'a').to_u32() + 10 } else { return .None }
-        v = v * (if hex { 16 } else { 10 }) + d
-        if v > 0x10_FFFF { return .None }
-        at += 1
+    if c1 == 'a' {
+        if begins(b, i, b"&amp;") { return .Some((0x26, i + 5)) }
+        if begins(b, i, b"&apos;") { return .Some((0x27, i + 6)) }
+    } else if c1 == 'l' {
+        if begins(b, i, b"&lt;") { return .Some((0x3C, i + 4)) }
+    } else if c1 == 'g' {
+        if begins(b, i, b"&gt;") { return .Some((0x3E, i + 4)) }
+    } else if c1 == 'q' {
+        if begins(b, i, b"&quot;") { return .Some((0x22, i + 6)) }
+    } else if c1 == 'n' {
+        if begins(b, i, b"&nbsp;") { return .Some((0xA0, i + 6)) }
     }
-    if at == first || at >= b.len() || b[at] != ';' || (v >= 0xD800 && v < 0xE000) { return .None }
-    .Some((v, at + 1))
+    .None
 }
