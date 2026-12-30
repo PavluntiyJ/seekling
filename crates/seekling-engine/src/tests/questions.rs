@@ -430,6 +430,12 @@ fn write_questions() {
         q.ask(b'I', mutated(t, &file));
     }
 
+    // Spaces beyond ASCII around a value belong to it.
+    for text in ["size:>1\u{a0}", "len:\u{3000}5", "count:3\u{a0}", "attrib:d\u{2003}", "dm:2020\u{a0}", "runcount:\u{a0}"] {
+        q.ask(b'Q', text);
+    }
+    q.ask(b'L', "\u{a0}work\u{a0}:=\u{a0}a\u{a0}\u{1}work: x");
+
     // A large one, for the ways that only many rows take.
     q.ask(b'S', 300_000u64.to_le_bytes());
     let big = bench::synthetic(3000);

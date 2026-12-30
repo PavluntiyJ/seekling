@@ -772,15 +772,15 @@ pub fn any_match(ix: Index, q: Query, rows: Vec<u32>) -> bool {
     false
 }
 
-/// Whether node `at` is or was `want` for a row that changed. Its name is known, but its old size and
-/// date are not, so those terms may have been either.
+/// Whether node `at` is or was `want` for a row that changed. Its name is known, but its old size,
+/// date and attributes are not, so those terms may have been either.
 priv fn may(ix: Index, q: Query, at: u32, i: u64, want: bool) -> bool {
     match q.nodes[at.to_u64()] {
         .And { a, b } => if want { may(ix, q, a, i, true) && may(ix, q, b, i, true) } else { may(ix, q, a, i, false) || may(ix, q, b, i, false) },
         .Or { a, b } => if want { may(ix, q, a, i, true) || may(ix, q, b, i, true) } else { may(ix, q, a, i, false) && may(ix, q, b, i, false) },
         .Not(a) => may(ix, q, a, i, !want),
         .Leaf(k) => match q.leaves[k.to_u64()] {
-            .Size { .. } | .Date { .. } => true,
+            .Size { .. } | .Date { .. } | .Attrib { .. } => true,
             _ => { let buf: Vec<u8> = []; test_row(ix, q, q.leaves[k.to_u64()], i, [], [], mut buf) == want }
         },
     }

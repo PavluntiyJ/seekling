@@ -51,6 +51,16 @@ test "pdf files are known by extension" {
     for no in ["pdf", "a.pdf.txt", "a.pd", "", "a.", "a.docx"] { assert !is_pdf(std.bytes.of_str(no)) }
 }
 
+test "a name is cut however it is written" {
+    for piece in ["A", "#41"] {
+        let b: Vec<u8> = ['/']
+        for _ in 0..1000 { b.push_str(piece) }
+        b.push_str(" 7")
+        let at: u64 = 0
+        assert read_name(b, mut at, b.len()) == .Some(Vec.filled(128, 'A')) && at == b.len() - 2
+    }
+}
+
 test "plain and compressed pdf text is extracted" {
     let raw_stream = "BT /F1 12 Tf (Hello \\(world\\)) Tj 0 -14 Td [(foo) -200 (bar) (baz)] TJ (next)' ET"
     let pdf = make_pdf([

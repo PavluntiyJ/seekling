@@ -90,9 +90,11 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
-      - name: Fuzz targets still build
+      - name: Format and lint the fuzz targets
         if: runner.os == 'Linux'
-        run: cargo check --locked --all-targets --manifest-path fuzz/Cargo.toml
+        run: |
+          cargo fmt --check --manifest-path fuzz/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path fuzz/Cargo.toml -- -D warnings
 
   # Constant-name aggregator job for branch protection rules.
   # Keep this job name stable so renaming internal jobs never breaks branch rules.

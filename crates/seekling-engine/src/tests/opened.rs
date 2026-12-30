@@ -51,6 +51,16 @@ fn a_count_follows_a_renamed_file_or_folder() {
 }
 
 #[test]
+fn a_count_that_a_renamed_file_replaced_is_saved_as_gone() {
+    // The file that moved was never opened, so only a removal is left to save. The same for a folder.
+    for (to, left) in [(r"C:\b.txt", "1\tC:\\dir\\c.txt\n"), (r"C:\dir", "3\tC:\\b.txt\n")] {
+        let mut r = Runs::parse("3\tC:\\b.txt\n1\tC:\\dir\\c.txt\n", false);
+        r.moved(r"C:\new", to);
+        assert_eq!((r.news, &r.text()[..]), (true, left), "{to}");
+    }
+}
+
+#[test]
 fn where_capitals_matter_two_files_that_differ_only_in_them_are_counted_apart() {
     let mut r = Runs::parse("2\t\\d\\File\n", true);
     r.add(r"\d\file");

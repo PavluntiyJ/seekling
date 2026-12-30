@@ -317,7 +317,11 @@ impl Index {
                 if let Some(there) = known.row(self, to).filter(|&r| r != row) {
                     batch.push(Change::Gone(self.rec[there as usize]));
                 }
-                up = known.folder(self, split(to).0);
+                // Under a name that no row can have it is as good as gone.
+                let (folder, name) = split(to);
+                if usable_name(name.as_bytes()) {
+                    up = known.folder(self, folder);
+                }
                 busy.insert(to);
                 over.extend(above(to));
             }
@@ -372,7 +376,7 @@ impl Index {
                 batch.push(Change::Gone(self.rec[i]));
             }
             let up = known.folder(self, above);
-            let Some(rec) = next.filter(|_| up != NONE && !dot_name(name.as_bytes())) else { continue };
+            let Some(rec) = next.filter(|_| up != NONE && usable_name(name.as_bytes())) else { continue };
             batch.push(set(rec, 0, self.rec[up as usize]));
             next = after(rec);
             if flags & F_DIR != 0 && !link {
