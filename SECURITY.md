@@ -20,6 +20,7 @@ folders and file lists on a server that you added: they are opened when the prog
 
 On Linux the same rules hold. The index is kept in `~/.local/share/seekling`, which only you can read. Links are never followed, pipes and devices never opened, and file systems on servers are left out unless
 you choose a folder on one. The window and `sf serve` talk through a private pipe. On the session bus the window offers one call, which brings it to the front.
+`settings.ini` and `runs.txt` are in the same folder as the index, and the window's menu switches the counting off and forgets the counts. `uninstall.sh` leaves all three, and `uninstall.sh --data` removes them.
 
 ## What it changes
 

@@ -57,7 +57,7 @@ The installer copies the app to `%LOCALAPPDATA%\Programs\Seekling`. For command-
 run `.\sf.exe help` from the folder containing the executables.
 
 To uninstall, quit Seekling and run the following command from the copy you want to remove.
-Omit `-KeepData` to remove its settings and indexes as well.
+Omit `-KeepData` to remove its settings, indexes and counts of opened files as well.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -KeepData

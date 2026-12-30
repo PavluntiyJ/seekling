@@ -23,13 +23,14 @@ priv struct Found { rows: engine.Builder, dirs: Vec<u64>, denied: bool, id: Opti
 
 fn Found.none() -> Found { Found { rows: engine.Builder.new(), dirs: [], denied: false, id: .None, wd: -1 } }
 
-/// What a scan needs to know: the mounts it doesn't enter, where to have folders watched, if anywhere, and how many more may be.
-pub struct Rules { pub skip: Set<Vec<u8>>, pub notify: i32, pub room: std.sync.Atomic<i64> }
+/// What a scan needs to know: the mounts it doesn't enter, where to have folders watched, if anywhere, how many may be at
+/// all, and how many more in this scan.
+pub struct Rules { pub skip: Set<Vec<u8>>, pub notify: i32, pub most: i64, pub room: std.sync.Atomic<i64> }
 
-pub fn Rules.new(mounted: Vec<Mount>, notify: i32, room: i64) -> Rules {
+pub fn Rules.new(mounted: Vec<Mount>, notify: i32, most: i64) -> Rules {
     let skip: Set<Vec<u8>> = Set.new()
     for m in mounted { if !m.local() { let _ = skip.insert(m.at.clone()) } }
-    Rules { skip, notify, room: std.sync.Atomic.new(room) }
+    Rules { skip, notify, most, room: std.sync.Atomic.new(most) }
 }
 
 priv fn seconds(t: i64) -> u32 { std.num.clamp(t, 0, 0xFFFF_FFFF).to_u32() }
@@ -53,11 +54,12 @@ priv fn is_layers(path: [u8]) -> bool {
     true
 }
 
-priv fn list(dir: Dir, rules: Rules, stop: std.sync.Atomic<u64>) -> Found needs { std.os.Libc, std.os.FdAtSys, Sys } {
+/// Lists one folder. `fresh` has it watched too; one that is listed again already is.
+priv fn list(dir: Dir, fresh: bool, rules: Rules, stop: std.sync.Atomic<u64>) -> Found needs { std.os.Libc, std.os.FdAtSys, Sys } {
     let f = Found.none()
     if stop.load(.Relaxed) != 0 { return f }
     // Before it is read, so that no change falls in between.
-    if rules.notify >= 0 && rules.room.fetch_sub(1, .Relaxed) > 0 { f.wd = watch(rules.notify, dir.path) }
+    if fresh && rules.notify >= 0 && rules.room.fetch_sub(1, .Relaxed) > 0 { f.wd = watch(rules.notify, dir.path) }
     try {
         // Not through a link, in case the folder was replaced by one since it was listed.
         let h = std.os.DirFd.open_dir_nofollow_bytes(dir.path)?
@@ -163,7 +165,7 @@ priv fn descend(mut w: Walk, move level: Vec<Dir>, top: u64, rules: Rules, stop:
         while from < level.len() {
             if stop.load(.Relaxed) != 0 { return }
             let upto = std.num.min(from + SLICE, level.len())
-            let found = std.tasks.par_map_dynamic(level.view_of()[from..upto], 8) { d => list(d, rules, stop) }
+            let found = std.tasks.par_map_dynamic(level.view_of()[from..upto], 8) { d => list(d, true, rules, stop) }
             for i in 0..found.len() {
                 if !gather(mut w, level[from + i], mut found[i], mut below) {
                     w.denied += 1

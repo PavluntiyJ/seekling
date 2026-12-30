@@ -21,11 +21,12 @@ if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$sh
 want=$(printf '%s' "$HOME/.local/lib/seekling/seekling" | python3 -Ic 'import sys; p=sys.stdin.read(); q="".join("\\"+c if c in "\\\"`$" else c for c in p); print("Exec=\""+q.replace("\\","\\\\").replace("%","%%")+"\"")')
 grep -Fx "$want" "$share/applications/$id.desktop"
 mkdir -p "$share/seekling"
-touch "$share/seekling/settings.ini" "$share/seekling/mine"
+ours="settings.ini settings.ini.lock index.sfidx runs.txt .settings.ini.blood-tmp-7-1 .index.sfidx.blood-tmp-7-1 .runs.txt.blood-tmp-7-1"
+for f in $ours mine; do touch "$share/seekling/$f"; done
 "$HOME/.local/lib/seekling/uninstall.sh"
-[ -f "$share/seekling/settings.ini" ] && [ ! -e "$HOME/.local/lib/seekling" ] && [ ! -L "$HOME/.local/bin/seekling" ]
+[ -f "$share/seekling/settings.ini" ] && [ -f "$share/seekling/runs.txt" ] && [ ! -e "$HOME/.local/lib/seekling" ] && [ ! -L "$HOME/.local/bin/seekling" ]
 "$new/uninstall.sh" --data
-[ ! -e "$share/seekling/settings.ini" ] && [ -f "$share/seekling/mine" ]
+[ "$(ls -A "$share/seekling")" = mine ]
 [ -z "$(find "$HOME" -name "$id*")" ]
 # Something else with that name is left alone.
 touch "$HOME/.local/bin/seekling"

@@ -3,8 +3,8 @@
 ## Unreleased
 
 - **Seekling runs on Linux**, with a Qt window that fits into KDE, the same search language and an index that follows changes.
-- **Times Opened** tracks how often you open files from results. Enable the column under **View** and click its heading to put frequently opened files first. Search for `runcount:` or narrow it to `runcount:>5`.
-- Counts stay in `runs.txt` in the data folder, with up to 2,000 paths and no timestamps. Under **View**, turn off **Count what I open** or clear the counts with **Forget what I opened**.
+- **Times Opened** tracks how often you open files from results. Enable the **Times Opened column** under **View** (on Linux, right in the menu) and click its heading to put frequently opened files first. Search for `runcount:` or narrow it to `runcount:>5`.
+- Counts stay in `runs.txt` in the data folder, with up to 2,000 paths and no timestamps. Turn off **Count what I open** or clear the counts with **Forget what I opened**, found in the same place. Uninstalling removes the counts with the settings, unless you keep your data.
 - Seekling can look for a new version once a day. It asks first, sends nothing about you, and opens the download page only when you choose to. **Look for new versions** in the gear menu switches it on or off.
 - The path column shrinks to make room when you enable another column.
 - Building an index, `path:` and `ext:` searches, and looking for text in files and Office documents are faster. The numbers are in `PERFORMANCE.md`.

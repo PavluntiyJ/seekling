@@ -177,6 +177,8 @@ because that gives it the look, the dialogs and the accessibility of the desktop
 - `sf serve` keeps its index current with `inotify`, because Btrfs and ext4 have no journal that a user may read. A report only marks the folder
   it came from; that folder is listed again and compared with the index, so lost or reordered reports about one name do no harm.
   If the kernel's queue overflows, everything is scanned again. A saved index does not follow anything.
+- The folders above an indexed one are watched for its name, so that one that is deleted, renamed or made again is noticed. That, and a queue of reports
+  that overflowed, causes a new scan, with a rest of ten times its length (0.5 to 60 seconds) before the next. F5 never waits. Once a quarter of the rows are dead, the index is made anew.
 - Every folder needs a watch of its own. At most half of what the user may have are used (`max_user_watches`), and the rest of the folders are
   counted in the `state` line, so that the window can say that changes there are not seen.
 - The disk is read without the lock on the index, so a slow disk doesn't hold up a search. `src/linux/serve.blood` describes the lines on the pipe.
