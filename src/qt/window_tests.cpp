@@ -7,6 +7,7 @@
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QTreeView>
 #include <QtTest>
@@ -335,6 +336,29 @@ private slots:
         QVERIFY(runs.open(QIODevice::ReadOnly));
         QCOMPARE(runs.readAll().count('\n'), paths.size());
         QCOMPARE(restarted.count(), 0);
+    }
+    void withoutFoldersThereIsAButton() {
+        QTemporaryDir dir;
+        Window w(qEnvironmentVariable("SEEKLING_SF"), dir.path());
+        auto button = [&] {
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Choose folders…")) return b;
+            return static_cast<QPushButton *>(nullptr);
+        };
+        w.show();
+        w.begin(false);
+        // Long enough for the answer of `sf`, which has a row for `/`.
+        QTest::qWait(700);
+        QCOMPARE(w.model()->rowCount(), 0);
+        QVERIFY(button() && button()->isVisible());
+        QVERIFY(!w.said().contains(QStringLiteral("indexed ·")) && w.said().contains(QStringLiteral("No folders")));
+        const QString to = qEnvironmentVariable("SEEKLING_PICTURE");
+        if (!to.isEmpty()) QVERIFY(w.grab().save(to + QStringLiteral(".empty.png")));
+        w.setRoots({top_});
+        QTRY_VERIFY(w.model()->rowCount() > 1);
+        QVERIFY(!button()->isVisible());
+        w.setRoots({});
+        QTRY_COMPARE(w.model()->rowCount(), 0);
+        QTRY_VERIFY(button()->isVisible());
     }
     void theIndexIsPrivate() {
         struct stat st;

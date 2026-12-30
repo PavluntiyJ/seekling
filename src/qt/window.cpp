@@ -252,6 +252,11 @@ void Window::buildList() {
         was = n;
         search();
     });
+    // In the place of the results while there is nothing to search.
+    choose_ = new QPushButton(QIcon::fromTheme(QStringLiteral("folder-sync")), tr("Choose folders…"));
+    connect(choose_, &QPushButton::clicked, this, &Window::chooseFolders);
+    choose_->hide();
+    (new QVBoxLayout(list_->viewport()))->addWidget(choose_, 0, Qt::AlignCenter);
     connect(list_, &QTreeView::activated, this, &Window::open);
     connect(list_, &QTreeView::customContextMenuRequested, this, &Window::menuAt);
 }
@@ -380,6 +385,17 @@ void Window::search() {
     const auto *h = list_->header();
     // Whoever indexes a hidden folder wants to see what is in it.
     const auto chosen = roots();
+    // The index has a row for `/` even then.
+    if (chosen.isEmpty()) {
+        stale_ = more_ = false;
+        pending_ = Pending::None;
+        count_ = 0;
+        wrong_.clear();
+        model_->show(++id_, 0);
+        status();
+        emit searched();
+        return;
+    }
     const bool all = hidden_->isChecked() || std::any_of(chosen.begin(), chosen.end(), [](const QByteArray &r) { return r.contains("/."); });
     const QString show = all ? QString() : QStringLiteral(" !path:/.");
     server_.find(++id_, SORTS[qBound(0, h->sortIndicatorSection(), int(std::size(SORTS)) - 1)], h->sortIndicatorOrder() == Qt::DescendingOrder, QString::fromLatin1(FILTERS[qMax(0, filters_->checkedId())].query) + show, box_->text());
@@ -452,9 +468,11 @@ void Window::restoreSelection(int first, int last) {
 
 void Window::status() {
     const QLocale n;
+    const bool none = roots().isEmpty();
     busy_->setVisible(scanning_);
+    choose_->setVisible(none);
     if (!wrong_.isEmpty()) status_->setText(wrong_);
-    else if (roots().isEmpty()) status_->setText(tr("No folders are indexed yet. Choose some in the menu."));
+    else if (none) status_->setText(tr("No folders are indexed yet."));
     else {
         QString s = tr("%1 results · %2 ms").arg(n.toString(count_), n.toString(double(micros_) / 1000, 'f', 1));
         if (more_) s += tr(" · only the first 100,000 files were read");
@@ -462,7 +480,7 @@ void Window::status() {
     }
     QStringList notes;
     if (scanning_) notes << tr("Indexing…");
-    else if (files_) notes << tr("%1 indexed").arg(n.toString(files_));
+    else if (files_ && !none) notes << tr("%1 indexed").arg(n.toString(files_));
     if (!scanning_ && denied_) notes << tr("%1 folders can't be read").arg(n.toString(denied_));
     if (!scanning_ && unwatched_) notes << tr("%1 folders update only with F5").arg(n.toString(unwatched_));
     note_->setText(notes.join(QStringLiteral(" · ")));
@@ -634,7 +652,7 @@ void Window::chooseFolders() {
     QList<QByteArray> chosen;
     for (int i = 0; i < list->count(); ++i) chosen << list->item(i)->data(Qt::UserRole).toByteArray();
     setRoots(chosen);
-    status();
+    search();
 }
 
 void Window::help() {
