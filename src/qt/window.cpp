@@ -216,9 +216,10 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
     connect(model_, &Model::loaded, this, &Window::restoreSelection);
     connect(&news_, &News::answered, this, [this](const QString &v) {
         if (!updates_->isChecked()) return;
-        settings_.setValue(QStringLiteral("updates/checked"), QDate::currentDate().toJulianDay());
         if (!v.isEmpty()) banner(v);
     });
+    // Without a network it is tried again an hour later.
+    connect(&news_, &News::unreached, this, [this] { settings_.remove(QStringLiteral("updates/checked")); });
     hourly_.setInterval(3600 * 1000);
     connect(&hourly_, &QTimer::timeout, this, &Window::lookForNews);
 
@@ -756,14 +757,18 @@ void Window::fillSearches() {
 
 void Window::setUpdates(bool on) {
     settings_.setValue(QStringLiteral("updates/on"), on);
-    // Whoever switches it on wants to know now.
-    settings_.remove(QStringLiteral("updates/checked"));
+    // Not asked again if that was done today: once a day holds here too.
     if (!on) news_bar_->hide();
     lookForNews();
 }
 
 void Window::lookForNews() {
-    if (due(settings_.value(QStringLiteral("updates/on"), false).toBool(), settings_.value(QStringLiteral("updates/checked")).toLongLong(), QDate::currentDate().toJulianDay())) news_.look();
+    const qint64 today = QDate::currentDate().toJulianDay();
+    if (!due(settings_.value(QStringLiteral("updates/on"), false).toBool(), settings_.value(QStringLiteral("updates/checked")).toLongLong(), today)) return;
+    // The day counts as done before anybody is asked, whatever comes back.
+    settings_.setValue(QStringLiteral("updates/checked"), today);
+    settings_.sync();
+    news_.look();
 }
 
 void Window::banner(const QString &version) {

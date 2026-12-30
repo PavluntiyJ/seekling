@@ -2,6 +2,7 @@
 
 use crate::pdf::{PDF_KEEPS, PDF_MAPS};
 use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 /// How many bytes they may need together.
 pub const ROOM: usize = 1 << 30;
@@ -14,9 +15,13 @@ pub fn pdf_needs(size: usize) -> usize {
     size + size.saturating_mul(SWELL).min(PDF_KEEPS) + PDF_MAPS
 }
 
+/// How often whoever waits looks whether the memory is still wanted.
+const LOOK: Duration = Duration::from_millis(50);
+
 /// Memory that is lent out. Whoever asks for more than is left waits until some is given back.
 #[derive(Debug)]
 pub struct Room {
+    all: usize,
     left: Mutex<usize>,
     more: Condvar,
 }
@@ -27,14 +32,25 @@ pub struct Lent<'a>(&'a Room, usize);
 
 impl Room {
     pub fn new(all: usize) -> Room {
-        Room { left: Mutex::new(all), more: Condvar::new() }
+        Room { all, left: Mutex::new(all), more: Condvar::new() }
     }
 
-    /// `need` must not be more than there is at all.
-    pub fn lend(&self, need: usize) -> Lent<'_> {
-        let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        *self.more.wait_while(left, |left| *left < need).unwrap_or_else(PoisonError::into_inner) -= need;
-        Lent(self, need)
+    /// Nothing if `need` is more than there is at all, or once the memory is no longer wanted.
+    pub fn lend(&self, need: usize, wanted: impl Fn() -> bool) -> Option<Lent<'_>> {
+        if need > self.all {
+            return None;
+        }
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if !wanted() {
+                return None;
+            }
+            if *left >= need {
+                *left -= need;
+                return Some(Lent(self, need));
+            }
+            left = self.more.wait_timeout(left, LOOK).unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 }
 
@@ -66,7 +82,7 @@ mod tests {
                 let (room, out) = (&room, &out);
                 s.spawn(move || {
                     for _ in 0..200 {
-                        let _lent = room.lend(need);
+                        let _lent = room.lend(need, || true).unwrap();
                         assert!(out.fetch_add(need, SeqCst) + need <= 10);
                         out.fetch_sub(need, SeqCst);
                     }
@@ -74,6 +90,16 @@ mod tests {
             }
         });
         // All of it came back.
-        drop(room.lend(10));
+        drop(room.lend(10, || true).unwrap());
+    }
+
+    #[test]
+    fn nobody_waits_for_room_that_is_not_wanted_or_can_never_come() {
+        let room = Room::new(10);
+        assert!(room.lend(11, || true).is_none() && room.lend(1, || false).is_none());
+        let _all = room.lend(10, || true).unwrap();
+        // Somebody waits, and then the search is over.
+        let asked = AtomicUsize::new(0);
+        assert!(room.lend(1, || asked.fetch_add(1, SeqCst) < 2).is_none());
     }
 }

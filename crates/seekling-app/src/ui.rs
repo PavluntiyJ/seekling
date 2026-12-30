@@ -140,6 +140,8 @@ pub struct Data {
     /// The other dates of rows on screen, or zeros while they are asked for. `screen` goes up when rows get new numbers.
     dates: HashMap<usize, (u32, u32)>,
     screen: u64,
+    /// The rows that came after everything was selected and were left out of that, in order. Only a refresh knows them.
+    left_out: Vec<usize>,
 }
 
 impl Data {
@@ -157,6 +159,7 @@ impl Data {
             recent: vec![],
             dates: HashMap::new(),
             screen: 0,
+            left_out: vec![],
         }
     }
     /// Has the rows read again.
@@ -458,7 +461,7 @@ struct Plan {
     rows: usize,
     /// The same search as before.
     again: bool,
-    /// Every row was selected. These rows are new, and nobody has chosen them.
+    /// Every row was selected, but for those that came later. These rows came later, and nobody has chosen them.
     all: Option<Vec<usize>>,
     keep: Vec<usize>,
     focus: Option<usize>,
@@ -475,6 +478,9 @@ pub fn focus_row(list: Hwnd, i: usize) {
 /// Takes the search thread's answer. A refresh keeps the selection and scroll position.
 fn show_found(l: &Look) {
     let count = list_selected_count(l.list);
+    let (total, left_out) = data(|d| (d.found.rows.len(), d.left_out.clone())).unwrap_or_default();
+    // Everything but the rows that came later. The user may have changed that since.
+    let but_new = count > 0 && count + left_out.len() == total && !left_out.iter().any(|&i| list_is_selected(l.list, i));
     // All or none: with a part of them kept, the next command would leave files out without a word.
     let picked = if count <= MOST_KEPT { list_selected(l.list, count) } else { vec![] };
     let was = list_next(l.list, None, FOCUSED);
@@ -489,15 +495,18 @@ fn show_found(l: &Look) {
             let (v, r) = locate(&d.found.bases, id);
             Some((f.bases.get(v)? + r) as u32)
         };
-        let all = if again && count > 0 && count == d.found.rows.len() {
-            new_rows(&f.rows, d.found.rows.iter().filter_map(|&id| now(id)), MOST_KEPT)
+        let all = if again && but_new && total == d.found.rows.len() {
+            let chosen = d.found.rows.iter().enumerate().filter(|(i, _)| left_out.binary_search(i).is_err());
+            new_rows(&f.rows, chosen.filter_map(|(_, &id)| now(id)), MOST_KEPT)
         } else {
             None
         };
         let (mut keep, mut focus) = (vec![], None);
-        if again && all.is_none() && (!picked.is_empty() || was.is_some()) {
+        if again && (!picked.is_empty() || was.is_some()) {
             let same = |i: usize| now(*d.found.rows.get(i)?);
-            let mut ids: Vec<u32> = picked.iter().filter_map(|&i| same(i)).collect();
+            // With everything selected only the focus is looked for.
+            let each = if all.is_none() { &picked[..] } else { &[] };
+            let mut ids: Vec<u32> = each.iter().filter_map(|&i| same(i)).collect();
             let mut id = was.and_then(same);
             // Deleted files are in no result, and looking for one would go through all of it.
             let x = l.s.db();
@@ -513,6 +522,7 @@ fn show_found(l: &Look) {
         d.row = None;
         let rows = f.rows.len();
         d.found = f;
+        d.left_out = all.clone().unwrap_or_default();
         Some(Plan { rows, again, all, keep, focus, open })
     });
     let Some(plan) = plan else {
@@ -529,7 +539,8 @@ fn show_found(l: &Look) {
     } else if let Some(new) = &p.all {
         list_set_state(l.list, None, SELECTED, SELECTED | FOCUSED);
         new.iter().for_each(|&i| set(i, 0));
-        if let Some(i) = was.filter(|&i| i < p.rows) {
+        // The file that had it, or else the one that took its place.
+        if let Some(i) = p.focus.or(was.filter(|_| p.rows > 0).map(|i| i.min(p.rows - 1))) {
             list_set_state(l.list, Some(i), FOCUSED, FOCUSED);
         }
     } else {

@@ -13,7 +13,7 @@ then opened with your own rights, so files you may not see are never added. File
 with `content:`, only of the files the rest of the search finds, and nothing of them is kept. Documents are unpacked by the program itself, with limits on every size and a check of every
 offset; no filter or other code of another program is loaded for it, for PDFs neither. Files that are only in a cloud are not read, and neither are links: one could lead to any server, and Windows would sign in there as you.
 
-It makes one kind of network connection of its own, and only after you said yes: once a day it asks `api.github.com` over HTTPS for the newest release. The request has the
+It makes one kind of network connection of its own, and only after you said yes: at most once a day, whatever comes back, it asks `api.github.com` over HTTPS for the newest release. Only if the address of that server can't be found, as without a network, it tries again an hour later. It follows a redirect only on the same server. The request has the
 name of the program and nothing about you or your files; GitHub sees your address, as with any web page. Three numbers are taken from the answer, the download page is fixed in the program, and
 nothing is downloaded or run. The gear menu switches it off. A network drive that you switched on is read through Windows, as Explorer does; until then nothing on it is touched. The same goes for
 folders and file lists on a server that you added: they are opened when the program starts, and Windows then signs in to that server as you.

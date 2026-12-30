@@ -40,6 +40,15 @@ fn filters_of_ones_own() {
     ] {
         assert_eq!(expand(text, &own), want);
     }
+    for one in ["dc:>=2025", "da:<2026", "content:yes!", "regex:(?<word>yes)", "\"a | b\"", "size:>1mb"] {
+        set_own(&mut own, "text", one);
+        assert_eq!(expand("!text:", &own), format!("!{one} "));
+        assert!(parse(&expand("!text:", &own), T0).is_ok(), "{one}");
+    }
+    for more in ["a b", "a|b", "!a", "<a>", "a>", "dc:>=2025 x"] {
+        set_own(&mut own, "text", more);
+        assert_eq!(expand("!text:", &own), format!("!<{more}> "));
+    }
     set_own(&mut own, "text", "");
     assert_eq!(expand("work:", &[]), "work:");
     set_own(&mut own, "work", "");

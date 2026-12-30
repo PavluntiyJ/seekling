@@ -121,8 +121,25 @@ fn files_that_are_no_index_are_refused() {
     let none = tmp.at("none");
     assert_eq!(sf(&["search", &none, "x"]), (1, String::new(), format!("{none}: No such file or directory\n")));
     fs::write(tmp.at("junk"), "junk").unwrap();
-    for verb in ["search", "sync", "watch"] {
-        assert_eq!(sf(&[verb, &tmp.at("junk"), "1"]), (1, String::new(), "bad index file: the file is too short\n".into()));
+    let junk = tmp.at("junk");
+    for args in [&["search", &junk, "1"][..], &["sync", &junk], &["watch", &junk], &["watch", &junk, "1"]] {
+        assert_eq!(sf(args), (1, String::new(), "bad index file: the file is too short\n".into()));
+    }
+}
+
+#[test]
+fn what_is_asked_for_in_a_wrong_way_is_not_guessed() {
+    for args in [
+        &["sync", "a", "b"][..],
+        &["watch", "a", "soon"],
+        &["watch", "a", "1", "2"],
+        &["bench", "many"],
+        &["bench"],
+        &["volumes", "C:"],
+        &["index", "C:", "a", "b"],
+    ] {
+        let (code, out, _) = sf(args);
+        assert!(code == 2 && out.starts_with("sf: search file names"), "{args:?}");
     }
 }
 

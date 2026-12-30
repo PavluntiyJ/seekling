@@ -33,6 +33,7 @@ use crate::whole::write_whole;
 use seekling_engine::*;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -485,12 +486,26 @@ impl<W: Write + Send> Server<W> {
     }
 }
 
+/// More than the counts ever take.
+const MAX_COUNTS: u64 = 1 << 28;
+
+/// The counts, from a file of its own and not from a link or a pipe that somebody put in its place.
+pub(crate) fn read_counts(path: &Path) -> io::Result<String> {
+    let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut text = String::new();
+    f.take(MAX_COUNTS).read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// Serves until `input` ends. `cache` is a file to start with and to save the index in, if any. The counts of opened files are in
 /// `runs.txt` beside it.
 pub fn serve(cache: Option<&Path>, input: impl Read, out: impl Write + Send) -> io::Result<()> {
     let old = cache.and_then(|path| load(&fs::read(path).ok()?).ok());
     let counts = cache.map(|path| path.with_file_name("runs.txt"));
-    let runs = counts.as_ref().and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
+    let runs = counts.as_ref().and_then(|file| read_counts(file).ok()).unwrap_or_default();
     let desk = Desk {
         ix: old.unwrap_or_default(),
         version: 0,

@@ -161,7 +161,7 @@ impl Probe {
             }
             let from = part_data(p, &read_part(f, p.at, 30)?, size)?;
             // Both are within the engine's limits, so there is always room for one.
-            let _lent = self.room.lend(p.packed + p.size);
+            let _lent = self.room.lend(p.packed + p.size, || wanted.still())?;
             if n.found(&part_text(p, read_part(f, from, p.packed)?)?) {
                 return Some(true);
             }
@@ -175,11 +175,7 @@ impl Probe {
         if size == 0 || size > PDF_MAX_FILE {
             return None;
         }
-        let _lent = self.room.lend(pdf_needs(size));
-        // It may have waited for room.
-        if !wanted.still() {
-            return None;
-        }
+        let _lent = self.room.lend(pdf_needs(size), || wanted.still())?;
         let got = pdf_text(&read_part(f, 0, size)?, || !wanted.still())?;
         if n.found(&got.text) {
             return Some(true);

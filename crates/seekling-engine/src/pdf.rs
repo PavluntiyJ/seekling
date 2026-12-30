@@ -32,7 +32,7 @@ pub(crate) const MAX_WORK: usize = 268_435_456;
 const MAX_KEPT: usize = 67_108_864;
 /// The most memory that the maps of codes of all fonts take, and what one code takes besides its text.
 const MAX_MAPS: usize = 33_554_432;
-const CODE_COST: usize = 100;
+const CODE_COST: usize = 160;
 /// The most memory that one file needs besides itself: object streams and text, and those maps.
 pub const PDF_KEEPS: usize = MAX_KEPT + MAX_TEXT;
 pub const PDF_MAPS: usize = MAX_MAPS;

@@ -305,3 +305,52 @@ fn nothing_is_more_than_the_largest_number() {
     let ix = sample();
     counts(&ix, &[("len:>18446744073709551615", 0), ("len:>=0 file:", 6)]);
 }
+
+#[test]
+fn each_wildcard_is_one_or_an_ordinary_character_by_itself() {
+    let ix = drive(
+        "C:",
+        &[
+            (10, 5, "a*b.txt", false),
+            (11, 5, "a?b.txt", false),
+            (12, 5, "axb.txt", false),
+            (13, 5, "sub", true),
+            (14, 13, "a*b.txt", false),
+        ],
+    );
+    counts(
+        &ix,
+        &[
+            ("name:a&#42:b.txt", 2),
+            ("a&#42:*.txt", 2),
+            ("a&#63:*.t?t", 1),
+            ("a\"*\"?.txt", 2),
+            ("\"a*b\"", 2),
+            ("file:a&#42:*", 2),
+            ("filelist:a&#42:b.txt", 2),
+            ("filelist:a&#63:b.txt", 1),
+            ("filelist:\"a*b.txt\"", 2),
+            ("filelist:a?b.txt", 4),
+            (r"filelist:*\sub\a&#42:b.*", 1),
+            (r"sub\a&#42:b", 1),
+            ("case:a*b", 2),
+        ],
+    );
+    let marked = |name: &str, pat: &[u8]| wild(name.as_bytes(), pat);
+    assert!(
+        marked("a*b*c", b"*\0*c") && marked("**", b"\0**") && !marked("ab", b"a\0*b") && !marked("a", b"a\0*") && marked("a*", b"a\0**")
+    );
+}
+
+#[test]
+fn a_limit_is_not_turned_around() {
+    assert!(parse("!count:5", ZERO).is_err() && parse("!<a count:5>", ZERO).is_err() && parse("!a count:5", ZERO).is_ok());
+    // No name has a slash in it, on any system.
+    assert_eq!(hits(&drive(r"\", &[(10, 5, "sub", true), (11, 10, "leaf", false)]), "name:sub/leaf"), 0);
+}
+
+#[test]
+fn a_query_can_only_be_so_long() {
+    assert!(parse(&"a".repeat(65_536), ZERO).is_ok() && parse(&"a".repeat(65_537), ZERO).is_err());
+    assert!(parse(&"regex:a ".repeat(16), ZERO).is_ok() && parse(&"regex:a ".repeat(17), ZERO).is_err());
+}

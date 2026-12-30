@@ -3,9 +3,9 @@
 use crate::names::elsewhere;
 use crate::shared::*;
 use crate::text::{NAME, VERSION};
-use crate::win::get;
+use crate::win::{Got, get};
 use seekling_engine::{RELEASE_HOST, RELEASE_PATH, Runs, newer_release, release_due};
-use seekling_native::{far_letters, file_times, write_whole};
+use seekling_native::{far_letters, file_times, utc_offset, write_whole};
 use std::fs;
 use std::io::Result;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -73,32 +73,45 @@ pub fn dater(s: &Shared) {
     }
 }
 
+/// Asks once, if this is the time for it. The day counts as done before anybody is asked, whatever comes back, and that is written down. Only
+/// if the server's address could not be found it doesn't.
+pub fn look_for_news(s: &Shared, today: u64, ask: impl FnOnce() -> Got) {
+    let before = {
+        let mut m = s.mail();
+        if !release_due(m.updates, m.checked, today) {
+            return;
+        }
+        std::mem::replace(&mut m.checked, today)
+    };
+    s.post(M_NEWS);
+    let got = ask();
+    let mut m = s.mail();
+    // It may have been switched off meanwhile, or off and on again.
+    if m.updates && m.checked == today {
+        match got {
+            Got::Page(answer) => m.newer = newer_release(&answer, VERSION).unwrap_or_default(),
+            Got::Unreached => m.checked = before,
+            Got::Refused(_) | Got::Failed => {}
+        }
+    }
+    drop(m);
+    s.post(M_NEWS);
+}
+
 /// Looks for a newer version when it is time to, until told to quit: at most once a day, and only if the user said yes. It reads one public
-/// page of GitHub, sends nothing about the user or the computer, and neither downloads nor installs anything. An answer that didn't come is
-/// asked for again an hour later.
+/// page of GitHub, sends nothing about the user or the computer, and neither downloads nor installs anything. Without a network it is tried
+/// again an hour later.
 pub fn updater(s: &Shared) {
     loop {
-        let (quit, on, checked) = {
+        let (quit, on) = {
             let m = s.mail();
-            (m.quit, m.updates, m.checked)
+            (m.quit, m.updates)
         };
         if quit {
             return;
         }
-        let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() / 86_400);
-        if release_due(on, checked, today)
-            && let Some(answer) = get(NAME, RELEASE_HOST, RELEASE_PATH, || s.mail().quit)
-        {
-            let newer = newer_release(&answer, VERSION).unwrap_or_default();
-            let mut m = s.mail();
-            // It may have been switched off meanwhile.
-            if m.updates {
-                m.checked = today;
-                m.newer = newer;
-            }
-            drop(m);
-            s.post(M_NEWS);
-        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
+        look_for_news(s, ((now + utc_offset()) / 86_400) as u64, || get(NAME, RELEASE_HOST, RELEASE_PATH, || s.mail().quit));
         s.wires.news.wait(if on { 3_600_000 } else { u32::MAX });
     }
 }

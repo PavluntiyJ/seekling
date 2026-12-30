@@ -1,6 +1,6 @@
 //! Filters of the user's own: a word, and the search it stands for.
 
-use crate::query::is_word;
+use crate::query::{is_term, is_word};
 use crate::text::{fold, lower};
 
 pub const MAX_OWN: usize = 50;
@@ -26,15 +26,6 @@ pub fn set_own(own: &mut Vec<(String, String)>, name: &str, query: &str) {
     }
 }
 
-/// Whether a search is one term, which needs no group around it. Some can't be in one after a `!`.
-fn is_single(search: &str) -> bool {
-    let mut quoted = false;
-    search.bytes().all(|c| {
-        quoted ^= c == b'"';
-        quoted || !matches!(c, b' ' | b'\t' | b'|' | b'<' | b'>' | b'!')
-    })
-}
-
 /// The words after which `|` and `!` belong to the term.
 const WHOLE: [&str; 2] = ["regex:", "filelist:"];
 
@@ -57,7 +48,8 @@ pub fn expand(text: &str, own: &[(String, String)]) -> String {
                 && let Some(f) = own.iter().find(|f| f.0.eq_ignore_ascii_case(&text[i..n]))
             {
                 out.push_str(&text[from..i]);
-                out.push_str(&if is_single(&f.1) { format!("{} ", f.1) } else { format!("<{}> ", f.1) });
+                // One term needs no group around it, and some can't be in one after a `!`.
+                out.push_str(&if is_term(&f.1) { format!("{} ", f.1) } else { format!("<{}> ", f.1) });
                 from = n + 1;
                 i = from;
                 continue;

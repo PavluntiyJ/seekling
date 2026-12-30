@@ -1,9 +1,10 @@
 use super::{Temp, shared_in, volume};
-use crate::save::{Kind, lines, table_line};
+use crate::save::{Kind, lines, replace, table_line};
 use crate::start::{Keys, Start};
-use crate::tasks::{load_runs, save_runs};
+use crate::tasks::{load_runs, look_for_news, save_runs};
 use crate::win::*;
 use seekling_engine::{RELEASE_HOST, RELEASE_PATH, digest, newer_release};
+use std::io::Write;
 
 #[test]
 fn starting_with_windows_is_one_value_that_can_be_taken_back() {
@@ -70,6 +71,7 @@ fn a_table_holds_no_formula() {
     for path in ["=1+1", "+1", "-1", "@a", "\ta", "\ra"] {
         assert_eq!(table_line(path, false, 1, ""), format!("\"'{path}\",1,\r\n"));
     }
+    assert_eq!(table_line(" =a", false, 1, ""), "\"' =a\",1,\r\n");
     assert_eq!(table_line("=a\"b", false, 1, ""), "\"'=a\"\"b\",1,\r\n");
     assert_eq!(table_line(r"C:\-notes.txt", false, 1, ""), "\"C:\\-notes.txt\",1,\r\n");
 }
@@ -88,11 +90,67 @@ fn github_tells_an_old_version_of_a_newer_one() {
     if std::env::var_os("SEEKLING_ONLINE").is_none() {
         return;
     }
-    let answer = get("Seekling", RELEASE_HOST, RELEASE_PATH, || false).unwrap_or_default();
-    let text = String::from_utf8_lossy(&answer);
-    // Whoever shares an address with many others may be told to come back later. That is an answer too.
-    assert!(text.contains("\"tag_name\"") || text.contains("rate limit"));
-    if text.contains("\"tag_name\"") {
-        assert!(newer_release(&answer, "0.2.0").is_some() && newer_release(&answer, "99999.0.0").is_none());
+    match get("Seekling", RELEASE_HOST, RELEASE_PATH, || false) {
+        Got::Page(answer) => assert!(newer_release(&answer, "0.2.0").is_some() && newer_release(&answer, "99999.0.0").is_none()),
+        // Whoever shares an address with many others may be told to come back later.
+        Got::Refused(403 | 429) => {}
+        other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn only_another_page_of_the_same_server_is_followed() {
+    let to = |place| moved_to(place, "api.x.org");
+    assert_eq!([to("https://api.x.org/a?b"), to("https://API.x.org/"), to("/a")], [Some("/a?b"), Some("/"), Some("/a")]);
+    for place in [
+        "",
+        "a",
+        "//y.org/a",
+        "http://api.x.org/a",
+        "https://api.x.org",
+        "https://api.x.org.y.org/a",
+        "https://api.x.org@y.org/a",
+        "https://api.x.org:444/a",
+        "https://é/a",
+        "/\\y.org/a",
+    ] {
+        assert_eq!(to(place), None, "{place}");
+    }
+}
+
+#[test]
+fn github_is_asked_once_a_day_whatever_it_answers() {
+    let s = shared_in("", vec![]);
+    let asked = std::cell::Cell::new(0);
+    let look = |day, got: Got| {
+        look_for_news(&s, day, || {
+            asked.set(asked.get() + 1);
+            // The day is written down before anybody is asked, unless there is none to come back to.
+            assert_eq!(s.mail().checked, day);
+            got
+        });
+        asked.get()
+    };
+    assert_eq!(look(9, Got::Failed), 0);
+    s.mail().updates = true;
+    assert_eq!([look(9, Got::Failed), look(9, Got::Failed), look(10, Got::Refused(403)), look(10, Got::Failed)], [1, 1, 2, 2]);
+    // Without a network nobody was asked.
+    assert_eq!([look(11, Got::Unreached), look(11, Got::Unreached)], [3, 4]);
+    let page = Got::Page(b"{\"tag_name\":\"v99999.0.0\"}".to_vec());
+    assert_eq!([look(11, page), look(11, Got::Failed)], [5, 5]);
+    let m = s.mail();
+    assert_eq!((m.checked, &*m.newer), (11, "99999.0.0"));
+}
+
+#[test]
+fn an_older_list_stays_until_the_new_one_is_whole() {
+    let t = Temp::new();
+    let path = format!("{}\\a.csv", t.path());
+    std::fs::write(&path, "old").unwrap();
+    let there = || (std::fs::read_to_string(&path).unwrap(), std::fs::read_dir(t.path()).unwrap().count());
+    assert!(!replace(&path, |f| f.write_all(b"half").map(|()| false)).unwrap());
+    assert!(replace(&path, |_| Err(std::io::Error::other("full"))).is_err());
+    assert_eq!(there(), ("old".into(), 1));
+    assert!(replace(&path, |f| f.write_all(b"new").map(|()| true)).unwrap());
+    assert_eq!(there(), ("new".into(), 1));
 }

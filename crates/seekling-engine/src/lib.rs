@@ -51,4 +51,4 @@ pub use release::*;
 pub use room::{ROOM, Room, pdf_needs};
 pub use runs::{asks_runs, by_runs};
 pub use search::*;
-pub use text::{fold_text, lower};
+pub use text::{fold_text, lower, tame};

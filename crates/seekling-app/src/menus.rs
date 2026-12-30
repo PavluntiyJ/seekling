@@ -6,6 +6,7 @@ use crate::save::save_list;
 use crate::settings::*;
 use crate::shared::{M_NEWS, Yes};
 use crate::start::KEYS;
+use crate::tasks::save_settings;
 use crate::text::*;
 use crate::ui::*;
 use crate::win::*;
@@ -149,6 +150,9 @@ pub fn result_menu(l: &Look, at: isize) {
 
 /// Explorer's own menu for the selected files.
 fn explorer_menu(l: &Look, at: (i32, i32)) {
+    if too_many(l, MANY, "handed to Explorer") {
+        return;
+    }
     let all = picked(l, MANY);
     let files: Vec<String> = all.iter().filter_map(|p| may_open(p)).collect();
     // Not for some of them only: the menu can delete.
@@ -174,8 +178,7 @@ fn set_updates(l: &Look, on: bool) {
     change(|s| s.updates = Some(on));
     let mut m = l.s.mail();
     m.updates = on;
-    // Whoever switches it on wants to know now.
-    m.checked = 0;
+    // Not asked again if that was done today: once a day holds here too.
     if !on {
         m.newer.clear();
     }
@@ -203,14 +206,19 @@ pub fn take_news(l: &Look) {
         let m = l.s.mail();
         (m.checked, m.newer.clone())
     };
+    let mut other = false;
     let news = data(|d| {
-        d.settings.checked = day;
+        other = std::mem::replace(&mut d.settings.checked, day) != day;
         let news = seen && !newer.is_empty() && newer != d.settings.told;
         if news {
             d.settings.told.clone_from(&newer);
         }
         news
     });
+    // Now and not at the end, or it would be asked again today after a crash. If it fails, there is nothing better to do.
+    if other && let Some(text) = data(|d| d.settings.text()) {
+        let _ = save_settings(&l.s.dir, &text);
+    }
     let text = format!("{NAME} {newer} is available. You have {VERSION}.\n\nOpen the download page?");
     if news == Some(true) && agrees(&text, MB_ICONINFORMATION) {
         open_releases(l);

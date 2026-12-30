@@ -628,7 +628,7 @@ impl Indexer<'_> {
             if self.stopped() {
                 return None;
             }
-            if (&mut file).take(4_194_304).read_to_end(&mut raw).ok()? == 0 {
+            if (&mut file).take((engine::EFU_MAX_FILE + 1 - raw.len()).min(4_194_304) as u64).read_to_end(&mut raw).ok()? == 0 {
                 return Some(raw);
             }
         }

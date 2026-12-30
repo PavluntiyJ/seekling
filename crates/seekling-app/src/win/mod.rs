@@ -15,7 +15,9 @@ mod windows;
 pub use com::*;
 pub use dialogs::*;
 pub use draw::*;
-pub use http::get;
+#[cfg(test)]
+pub use http::moved_to;
+pub use http::{Got, get};
 pub use list::*;
 pub use procs::*;
 pub use registry::*;

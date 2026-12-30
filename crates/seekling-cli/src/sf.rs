@@ -62,15 +62,17 @@ fn ms(since: Instant) -> String {
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
-        ["volumes", ..] => volumes(out),
-        ["index", label, ref rest @ ..] => index(label, rest.first().unwrap_or(&"sf.sfidx"), out),
+        ["volumes"] => volumes(out),
+        ["index", label] => index(label, "sf.sfidx", out),
+        ["index", label, file] => index(label, file, out),
         // Only before the file name, so that it can still be searched for.
         ["search", "--network", file, ref query @ ..] if !query.is_empty() => search(file, query, true, out, err),
         ["search", file, ref query @ ..] if file != "--network" && !query.is_empty() => search(file, query, false, out, err),
-        ["sync", file, ..] => follow(file, None, out),
-        ["watch", file, ref rest @ ..] => follow(file, Some(rest.first().and_then(|n| n.parse().ok()).unwrap_or(10)), out),
+        ["sync", file] => follow(file, None, out),
+        ["watch", file] => follow(file, Some(10), out),
+        ["watch", file, seconds] if seconds.parse::<u64>().is_ok() => follow(file, seconds.parse().ok(), out),
         // The made-up index numbers its rows in 32 bits, and more would not fit in an index anyway.
-        ["bench", rows, ..] => bench(rows.parse().unwrap_or(100_000).min(100_000_000), out),
+        ["bench", rows] if rows.parse::<usize>().is_ok() => bench(rows.parse().unwrap_or(100_000).min(100_000_000), out),
         _ => out.write_all(HELP.as_bytes()).map_err(Stop::from).map(|()| if matches!(args[..], [] | ["help", ..]) { 0 } else { 2 }),
     };
     let (text, code) = match done {
@@ -156,13 +158,14 @@ fn search(file: &str, query: &[&str], network: bool, out: &mut dyn Write, err: &
         rows.truncate(q.limit as usize);
     }
     let took = ms(t);
-    let mut text = String::new();
+    let mut text = Vec::new();
     for &r in rows.iter().take(50) {
         // In a file list a name can hold anything, also what a terminal takes for an order.
-        text.extend(ix.path(r as usize).chars().map(|c| if c.is_control() { '\u{FFFD}' } else { c }));
-        text.push('\n');
+        text.append(&mut tame(ix.path(r as usize).as_bytes()));
+        text.push(b'\n');
     }
-    writeln!(out, "{text}{} matches in {took}", rows.len())?;
+    out.write_all(&text)?;
+    writeln!(out, "{} matches in {took}", rows.len())?;
     Ok(0)
 }
 

@@ -1,7 +1,7 @@
 //! Queries with local dates and with `/` in paths. The index has UTC and `\`.
 
 use crate::kernel::zone_offset;
-use seekling_engine::{Ask, BadQuery, Leaf, Now, Query, parse_both};
+use seekling_engine::{Ask, BadQuery, Leaf, Now, Query, parse_both, unmarked};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Seconds since 1970 for a local time that is written as if it were UTC, by the rules that held on that day.
@@ -35,7 +35,7 @@ pub fn parse(filter: &str, text: &str) -> Result<Query, BadQuery> {
         match l {
             Leaf::Date { lo, hi } => convert(lo, hi),
             // No name can hold a slash.
-            Leaf::Name { text: t, .. } | Leaf::Wild(t) if t.contains(&b'/') => *l = Leaf::Path(turned(t)),
+            Leaf::Name { text: t, .. } | Leaf::Wild(t) if t.contains(&b'/') => *l = Leaf::Path(turned(&unmarked(t))),
             // `*` was taken off the front and a zero put at the end.
             Leaf::Ends(t) if t.contains(&b'/') => *l = Leaf::Path([b"*", &turned(&t[..t.len() - 1])[..]].concat()),
             _ => {}

@@ -194,6 +194,7 @@ fn no_byte_string_can_crash_the_file_record_decoder() {
 fn cluster_runs_including_backward_ones() {
     assert_eq!(runs(&[0x21, 0x18, 0x34, 0x56, 0x11, 0x05, 0xF0, 0x00]), Some(vec![(0x5634, 0x18), (0x5624, 5)]));
     assert_eq!(runs(&[0x21, 0x18]), None);
+    assert_eq!([runs(&[0x11, 0x05, 0x10]), runs(&[])], [None, None]);
     assert_eq!(runs(&[0x11, 0x01, 0x80]), None);
 }
 

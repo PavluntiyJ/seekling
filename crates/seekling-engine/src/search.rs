@@ -63,7 +63,7 @@ pub(crate) fn ends(name: &[u8], text: &[u8]) -> bool {
     name.len() >= text.len() && fold_eq(&name[name.len() - text.len()..], text)
 }
 
-/// `*` matches any run and `?` one character. Linear in practice: only the last star backtracks.
+/// `*` matches any run and `?` one character, but after a zero byte both only themselves. Linear in practice: only the last star backtracks.
 pub fn wild(name: &[u8], pat: &[u8]) -> bool {
     let (mut i, mut j) = (0, 0);
     let mut star = None;
@@ -75,7 +75,11 @@ pub fn wild(name: &[u8], pat: &[u8]) -> bool {
                 mark = i;
                 j += 1;
             }
-            Some(&c) if c == b'?' || fold(name[i]) == c => {
+            Some(0) if pat.get(j + 1) == Some(&name[i]) => {
+                i += 1;
+                j += 2;
+            }
+            Some(&c) if c == b'?' || (c != 0 && fold(name[i]) == c) => {
                 i += if c == b'?' { char_len(name, i) } else { 1 };
                 j += 1;
             }

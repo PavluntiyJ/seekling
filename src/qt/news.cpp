@@ -18,10 +18,14 @@ QString newerRelease(const QByteArray &answer, const QString &current) {
 
 bool due(bool on, qint64 checked, qint64 today) { return on && checked != today; }
 
+bool unasked(int error) {
+    return error == QNetworkReply::HostNotFoundError || error == QNetworkReply::TemporaryNetworkFailureError || error == QNetworkReply::NetworkSessionFailedError;
+}
+
 void News::look() {
     if (busy_) return;
     busy_ = true;
-    QNetworkRequest r(QUrl(QStringLiteral("https://api.github.com/repos/PavluntiyJ/seekling/releases/latest")));
+    QNetworkRequest r(page);
     r.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Seekling"));
     // Otherwise Qt would tell GitHub the user's language.
     r.setRawHeader("Accept-Language", "en");
@@ -34,7 +38,8 @@ void News::look() {
     connect(a, &QNetworkReply::finished, this, [this, a] {
         busy_ = false;
         a->deleteLater();
-        // Without an answer it is tried again an hour later.
+        // Whatever else went wrong, that was it for today.
         if (a->error() == QNetworkReply::NoError) emit answered(newerRelease(a->readAll(), QStringLiteral(SEEKLING_VERSION)));
+        else if (unasked(a->error())) emit unreached();
     });
 }

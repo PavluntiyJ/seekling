@@ -1,7 +1,7 @@
 //! What `sf` can do on Linux.
 
 use seekling_engine::bench::{bench_ms, bench_start, bench_text, bench_update};
-use seekling_engine::{BadFile, BadQuery, asks_runs, load, save};
+use seekling_engine::{BadFile, BadQuery, asks_runs, load, save, tame};
 use seekling_linux as native;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -127,7 +127,7 @@ fn search(file: &OsStr, query: &[&OsStr], out: &mut dyn Write, err: &mut dyn Wri
     let took = ms(t);
     let mut text = Vec::new();
     for &r in rows.iter().take(SHOWN) {
-        text.append(&mut native::path_of(&ix, r as usize));
+        text.append(&mut tame(&native::path_of(&ix, r as usize)));
         text.push(b'\n');
     }
     out.write_all(&text)?;

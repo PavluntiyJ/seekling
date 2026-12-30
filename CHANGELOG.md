@@ -11,7 +11,11 @@
 - Results of `attrib:` searches refresh when a file's attributes change. A file that was no longer hidden used to stay in the results of `attrib:h`.
 - When a file is renamed over one that you had opened from results, the count of the replaced file no longer comes back after a restart.
 - An unusual path reported for a drive without a change journal can no longer make the saved index unreadable, which meant building it again.
-- When the results change while you have rows selected, exactly the rows that were selected stay selected, also after **Ctrl+A**, and new results are not added to them.
+- When the results change while you have rows selected, exactly the rows that were selected stay selected, also after **Ctrl+A**, and new results are not added to them. A selection of more than 10,000 rows is kept as long as it is everything but newer files.
+- The look for a new version happens at most once a day, also when the answer is an error or the switch is turned off and on.
+- `*` and `?` that are in quotes or written out mean themselves one by one, also in `filelist:` and next to real wildcards. `!` works before your own filters with dates. `!count:` is refused.
+- On Windows, `sf` refuses arguments that it does not know instead of guessing.
+- Saving the list keeps an older file of that name until the new one is whole. Commands for a limited number of files say so instead of taking only the first ones.
 - Commands from the menu, and those for the list, act only on what is selected. Only Enter in the search box opens the first result by itself.
 - `!` before a word finds the right files again when the word is in the name of an indexed folder itself. Searches in a folder index of `/` on Linux find what they should with `infolder:` and `parent:`.
 - `name:` searches the name only. `*` and `?` that are written out as `&#42:` and `&#63:` mean themselves. Your own filters work before `regex:` and `filelist:`.

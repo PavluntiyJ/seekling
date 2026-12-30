@@ -70,9 +70,21 @@ pub fn used(l: &Look) {
     data(|d| note_recent(&mut d.recent, &text));
 }
 
+/// Whether so many are selected that a command would leave some out. Says so.
+pub fn too_many(l: &Look, most: usize, what: &str) -> bool {
+    let over = list_selected_count(l.list) > most;
+    if over {
+        tell(&format!("Up to {} files can be {what} at once.", grouped(most)), MB_ICONWARNING);
+    }
+    over
+}
+
 pub fn open_selected(l: &Look, first: bool) {
     used(l);
-    let all = picked_or_first(l, 1000, first);
+    if too_many(l, MANY, "opened") {
+        return;
+    }
+    let all = picked_or_first(l, MANY, first);
     if all.len() > 10 && !agrees(&format!("Open {} files?", all.len()), MB_ICONWARNING) {
         return;
     }
@@ -112,6 +124,9 @@ pub fn show_runs(l: &Look) {
 /// Opens each file's folder with the file selected.
 pub fn reveal_selected(l: &Look, first: bool) {
     used(l);
+    if too_many(l, 10, "shown in their folders") {
+        return;
+    }
     let all = picked_or_first(l, 10, first);
     let good: Vec<String> = all.iter().filter_map(|p| may_open(p)).collect();
     good.iter().for_each(|p| reveal(p));
@@ -163,17 +178,16 @@ pub fn copy_files(l: &Look, cut: bool) {
     refused(all.len() - files.len());
 }
 
-/// The most files that one deletion or drag takes.
+/// The most files that one deletion or drag, or Explorer's menu, takes.
 pub const MANY: usize = 1000;
 
 /// Deletes the selected files through Explorer's own code: into the recycle bin, or for good if `forever`. For good always asks, and so does
 /// a drive without a recycle bin.
 pub fn delete_selected(l: &Look, forever: bool) {
-    let all = picked(l, MANY + 1);
-    if all.len() > MANY {
-        tell(&format!("Up to {} files can be deleted at once.", grouped(MANY)), MB_ICONWARNING);
+    if too_many(l, MANY, "deleted") {
         return;
     }
+    let all = picked(l, MANY);
     let good = movable(&all);
     refused(all.len() - good.len());
     let files = outermost(&good);

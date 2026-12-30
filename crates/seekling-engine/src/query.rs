@@ -25,7 +25,7 @@ pub enum Leaf {
     Exact(Vec<u8>),
     /// The name ends in this folded ASCII text. A zero byte follows the text, as it does names.
     Ends(Vec<u8>),
-    /// The whole name matches a folded `*` and `?` pattern.
+    /// The whole name matches a folded `*` and `?` pattern. A zero byte stands before one that is an ordinary character.
     Wild(Vec<u8>),
     /// The name matches `Query.regexes[ix]`.
     Regex(usize),
@@ -79,7 +79,7 @@ pub enum Leaf {
         want: u8,
         mask: u8,
     },
-    /// Matches any name or full path in the list (`filelist:a;b;c`, with wildcards).
+    /// Matches any name or full path in the list (`filelist:a;b;c`, with wildcards as in `Wild`).
     FileList(Vec<Vec<u8>>),
     /// Matches rows belonging to an indexed EFU file list whose filename contains this text.
     FileListName(Vec<u8>),
@@ -176,6 +176,9 @@ pub struct Now {
 
 const MAX_NODES: usize = 256;
 const MAX_NEST: usize = 32;
+/// The longest query in bytes, and the most `regex:` in one. Each may take some megabytes.
+const MAX_QUERY: usize = 65_536;
+const MAX_REGEXES: usize = 16;
 
 struct Parser {
     src: Vec<u8>,
@@ -207,6 +210,9 @@ pub fn parse_both(filter: &str, text: &str, now: Now) -> Result<Query, BadQuery>
     // Zero bytes separate the names of an index, so a search for one would run across two names.
     if let Some(at) = p.src.iter().position(|&c| c == 0) {
         return bad(at, "a search can't contain a zero character");
+    }
+    if p.src.len() > MAX_QUERY {
+        return bad(MAX_QUERY, "the query is too long");
     }
     let b = p.all()?;
     if let Some(at) = p.either
@@ -445,12 +451,12 @@ impl Parser {
     }
 
     /// A leaf, and the text after its prefix, if there is any, that the name must have too.
-    fn leaf_and_text(&mut self, l: Leaf, w: Vec<u8>, quoted: bool) -> Result<u32, BadQuery> {
+    fn leaf_and_text(&mut self, l: Leaf, w: Vec<u8>) -> Result<u32, BadQuery> {
         let k = self.leaf(l)?;
         if w.is_empty() {
             return Ok(k);
         }
-        let t = self.leaf(text_leaf(w, quoted))?;
+        let t = self.leaf(text_leaf(w))?;
         self.node(Node::And(k, t))
     }
 
@@ -519,9 +525,14 @@ impl Parser {
         Ok(out)
     }
 
-    /// Reads a word up to a space, to '|' if `bar`, and to '>' if `close`. Quotes keep all three. The second result tells if any
-    /// were used, or a `*` or `?` was written out: then those are ordinary characters.
+    /// Reads a word as `pattern` does, for a term without wildcards.
     fn word(&mut self, bar: bool, close: bool) -> Result<(Vec<u8>, bool), BadQuery> {
+        self.pattern(bar, close).map(|(w, quoted)| (unmarked(&w), quoted))
+    }
+
+    /// Reads a word up to a space, to '|' if `bar`, and to '>' if `close`. Quotes keep all three. The second result tells if any
+    /// were used. A `*` or `?` that is in quotes or written out gets a zero byte before it, which no search holds by itself.
+    fn pattern(&mut self, bar: bool, close: bool) -> Result<(Vec<u8>, bool), BadQuery> {
         let mut out = Vec::new();
         let mut quoted = false;
         while let Some(c) = self.peek() {
@@ -529,7 +540,7 @@ impl Parser {
                 quoted = true;
                 let inside = &self.src[self.at + 1..];
                 let Some(n) = inside.iter().position(|&c| c == b'"') else { return bad(self.at, "the quote is never closed") };
-                out.extend_from_slice(&inside[..n]);
+                inside[..n].iter().for_each(|&c| mark(&mut out, c));
                 self.at += n + 2;
                 continue;
             }
@@ -537,8 +548,10 @@ impl Parser {
                 break;
             }
             if let Some((ch, len)) = spelled(&self.src, self.at) {
-                push_char(&mut out, ch);
-                quoted |= matches!(ch, '*' | '?');
+                match ch {
+                    '*' | '?' => mark(&mut out, ch as u8),
+                    _ => push_char(&mut out, ch),
+                }
                 self.at += len;
                 continue;
             }
@@ -580,7 +593,7 @@ impl Parser {
         match key {
             "regex:" => return self.regex(at),
             "filelist:" => {
-                let (w, _) = self.word(false, self.groups > 0)?;
+                let (w, _) = self.pattern(false, self.groups > 0)?;
                 let items: Vec<_> = listed(&w, |c| c == b'|' || c == b';').map(|t| slashes(fold_text(t))).collect();
                 if items.is_empty() {
                     return bad(at, "filelist: needs names with ';' between them");
@@ -590,7 +603,8 @@ impl Parser {
             "size:" | "dm:" | "date:" | "dc:" | "da:" | "len:" | "parents:" | "runcount:" => return self.compared(at, key),
             _ => {}
         }
-        let (w, quoted) = self.word(true, true)?;
+        let (pattern, quoted) = self.pattern(true, true)?;
+        let w = unmarked(&pattern);
         if let Some(enc) = content_enc(key) {
             if w.is_empty() {
                 return bad(at, format!("{key} needs some text"));
@@ -604,10 +618,10 @@ impl Parser {
             }
             self.q.dupe |= dupe;
             // Folders have no size, and every project has a `src`.
-            return self.leaf_and_text(Leaf::Kind { dir: false }, w, quoted);
+            return self.leaf_and_text(Leaf::Kind { dir: false }, pattern);
         }
         if !exts.is_empty() {
-            return self.leaf_and_text(Leaf::Ext(exts.split(';').map(Into::into).collect()), w, quoted);
+            return self.leaf_and_text(Leaf::Ext(exts.split(';').map(Into::into).collect()), pattern);
         }
         let folder = matches!(key, "folder:" | "folders:");
         let l = match key {
@@ -619,6 +633,7 @@ impl Parser {
                 }
                 Leaf::Ext(list)
             }
+            "count:" if self.nots > 0 => return bad(at, "'!' does not go with count:"),
             "count:" => {
                 let n = dec_u64(lossy(&w).trim_ascii()).unwrap_or(0);
                 if n == 0 {
@@ -627,9 +642,9 @@ impl Parser {
                 self.q.limit = if self.q.limit == 0 { n } else { self.q.limit.min(n) };
                 Leaf::All
             }
-            "root:" => return self.leaf_and_text(Leaf::Root, w, quoted),
-            "empty:" => return self.leaf_and_text(Leaf::Empty, w, quoted),
-            "file:" | "files:" | "folder:" | "folders:" => return self.leaf_and_text(Leaf::Kind { dir: folder }, w, quoted),
+            "root:" => return self.leaf_and_text(Leaf::Root, pattern),
+            "empty:" => return self.leaf_and_text(Leaf::Empty, pattern),
+            "file:" | "files:" | "folder:" | "folders:" => return self.leaf_and_text(Leaf::Kind { dir: folder }, pattern),
             "attrib:" | "attributes:" => match attributes(lossy(&w).trim_ascii()) {
                 Ok((want, mask)) => Leaf::Attrib { want, mask },
                 Err(Malformed) => {
@@ -642,7 +657,9 @@ impl Parser {
             "infolder:" | "parent:" if w.is_empty() => return bad(at, format!("{key} needs a folder path")),
             "filelistfilename:" if w.is_empty() => return bad(at, "filelistfilename: needs a list name"),
             "exact:" | "wfn:" | "wholefilename:" if w.is_empty() => return bad(at, format!("{key} needs a name")),
-            "name:" => name_leaf(fold_owned(w), quoted),
+            // No name on any system has a `/`. The window for Linux would take this for a path.
+            "name:" if w.contains(&b'/') => Leaf::Len { lo: 1, hi: 0 },
+            "name:" => name_leaf(fold_owned(pattern)),
             "startwith:" => Leaf::StartWith(fold_owned(w)),
             "endwith:" => Leaf::EndWith(fold_owned(w)),
             "wholeword:" | "ww:" => Leaf::WholeWord { text: fold_owned(w), exact_case: false },
@@ -658,7 +675,7 @@ impl Parser {
                 let b = self.leaf(Leaf::Case(w))?;
                 return self.node(Node::And(a, b));
             }
-            _ if !w.is_empty() => text_leaf(w, quoted),
+            _ if !w.is_empty() => text_leaf(pattern),
             _ if quoted || !key.is_empty() => Leaf::All,
             _ => return bad(at, "a search term is missing"),
         };
@@ -670,6 +687,9 @@ impl Parser {
         let (w, _) = self.word(false, self.groups > 0)?;
         if w.is_empty() {
             return bad(at, "regex: needs a pattern");
+        }
+        if self.q.regexes.len() >= MAX_REGEXES {
+            return bad(at, "too many of regex:");
         }
         let Ok(text) = String::from_utf8(w) else { return bad(at, "the pattern is not text") };
         let Ok(m) = RegexBuilder::new(&text).case_insensitive(true).build() else { return bad(at, "the regular expression is not valid") };
@@ -725,15 +745,37 @@ fn slashes(mut t: Vec<u8>) -> Vec<u8> {
     t
 }
 
+/// Adds a character that means only itself.
+fn mark(out: &mut Vec<u8>, c: u8) {
+    if matches!(c, b'*' | b'?') {
+        out.push(0);
+    }
+    out.push(c);
+}
+
+/// The text of a pattern in which no `*` or `?` means anything.
+pub fn unmarked(pattern: &[u8]) -> Vec<u8> {
+    pattern.iter().copied().filter(|&c| c != 0).collect()
+}
+
+/// Whether `text` is one term, by the rules that the terms of a search are read by.
+pub(crate) fn is_term(text: &str) -> bool {
+    let q = Query { late: vec![], dupe: 0, limit: 0, leaves: vec![], nodes: vec![], regexes: vec![], root: 0, counted: vec![] };
+    let now = Now { unix: 0, offset: 0 };
+    let mut p = Parser { src: text.into(), at: 0, depth: 0, groups: 0, nots: 0, sealed: 0, either: None, q, now };
+    !text.starts_with(['!', '<']) && p.term().is_ok() && p.at == text.len()
+}
+
 /// A term without a word before it: with a separator it is about the path.
-fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
-    let t = fold_owned(w);
-    if t.contains(&b'\\') { Leaf::Path(t) } else { name_leaf(t, quoted) }
+fn text_leaf(pattern: Vec<u8>) -> Leaf {
+    let t = fold_owned(pattern);
+    if t.contains(&b'\\') { Leaf::Path(unmarked(&t)) } else { name_leaf(t) }
 }
 
 /// Folded text in the name. A `*` and ASCII text after it becomes the cheaper `Ends` scan.
-fn name_leaf(t: Vec<u8>, quoted: bool) -> Leaf {
-    if !quoted && t.iter().any(|&c| c == b'*' || c == b'?') {
+fn name_leaf(t: Vec<u8>) -> Leaf {
+    let means = |i: usize| matches!(t[i], b'*' | b'?') && (i == 0 || t[i - 1] != 0);
+    if (0..t.len()).any(means) {
         let plain = |c: &u8| c.is_ascii() && !matches!(c, 0 | b'*' | b'?');
         return match t.split_first() {
             Some((b'*', tail)) if !tail.is_empty() && tail.iter().all(plain) => Leaf::Ends([tail, &[0]].concat()),
@@ -741,7 +783,7 @@ fn name_leaf(t: Vec<u8>, quoted: bool) -> Leaf {
         };
     }
     let ascii = !has_wide(&t);
-    Leaf::Name { text: t, ascii }
+    Leaf::Name { text: unmarked(&t), ascii }
 }
 
 const KB: u64 = 1024;

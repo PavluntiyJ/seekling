@@ -80,6 +80,34 @@ try {
         Start-Sleep -Milliseconds 100
         Assert ($at -ge 0 -and (Get-Focus $app) -eq $at + 1) "the focused row stays on its file when one is added above ($at to $(Get-Focus $app))"
 
+        # Ctrl+A, then one file above and one below: the focus stays on its file, and nothing new is selected.
+        Send-Key $app 0x41 0x11
+        $chosen = { [long][Sf.Ui]::SendMessageW($app.List, 0x1032, 0, 0) }
+        $at = Get-Focus $app; $n = & $chosen
+        Set-Content "$live\$id-b.txt" 'x'
+        [void](Wait-Rows $app { $args[0] -eq 5 }); Start-Sleep -Milliseconds 100
+        Set-Content "$live\$id-b9.txt" 'x'
+        [void](Wait-Rows $app { $args[0] -eq 6 }); Start-Sleep -Milliseconds 100
+        Assert ($n -eq 4 -and (& $chosen) -eq 4 -and (Get-Focus $app) -eq $at + 1) "after Ctrl+A two new files are not selected and the focus keeps its file ($at to $(Get-Focus $app), $(& $chosen) of 6)"
+
+        # More than are kept one by one.
+        1..10001 | ForEach-Object { [IO.File]::WriteAllText("$live\$id-m$('{0:d5}' -f $_).txt", '') }
+        Set-Query $app "$id-m"
+        [void](Wait-Rows $app { $args[0] -eq 10001 } 60); Start-Sleep -Milliseconds 300
+        Send-Key $app 0x41 0x11
+        Set-Content "$live\$id-m.txt" 'x'
+        [void](Wait-Rows $app { $args[0] -eq 10002 }); Start-Sleep -Milliseconds 200
+        Set-Content "$live\$id-m99999.txt" 'x'
+        [void](Wait-Rows $app { $args[0] -eq 10003 }); Start-Sleep -Milliseconds 200
+        Assert ((& $chosen) -eq 10001) "10,001 selected files stay selected through two refreshes ($(& $chosen))"
+        # Delete, which takes no more than 1,000 at once: it says so and does nothing.
+        [void][Sf.Ui]::PostMessageW($app.List, 0x100, 0x2E, 0)
+        $box = Wait-Box $app; $s = [Text.StringBuilder]::new(512)
+        [void][Sf.Ui]::ReadText([Sf.Ui]::GetDlgItem($box, 0xFFFF), 0x0D, 512, $s)
+        [void][Sf.Ui]::PostMessageW($box, 0x111, 2, 0)
+        Assert ("$s" -match '1,000') "a command for fewer files says so: $s"
+        Start-Sleep -Milliseconds 200
+
         Set-Query $app "$id-one"
         [void](Wait-Rows $app { $args[0] -eq 1 })
         # Enter right behind new text, before its results can be there.

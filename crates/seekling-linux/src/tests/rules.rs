@@ -5,7 +5,7 @@ use crate::kernel::{Report, reports, zone_offset};
 use crate::mounts::parse_mounts;
 use crate::parse;
 use crate::scan::{is_layers, outermost, path_of};
-use crate::serve::{countable, escape, fields, rows_now};
+use crate::serve::{countable, escape, fields, read_counts, rows_now};
 use crate::time::to_utc;
 use seekling_engine::*;
 use std::time::Duration;
@@ -44,6 +44,24 @@ fn a_folder_in_another_one_is_scanned_once() {
     assert_eq!(all(&["/a/b", "/a", "/ab", "/a"]), "/a /ab");
     assert_eq!(all(&["/a", "/", "/b"]), "/");
     assert_eq!(all(&[]), "");
+}
+
+#[test]
+fn a_name_with_a_slash_is_no_path() {
+    let mut b = Builder::new();
+    assert!(b.add(5, 5, 5, F_DIR, 0, 0, br"\") && b.add(16, 1, 5, F_DIR, 0, 0, b"sub") && b.add(17, 1, 16, 0, 0, 0, b"leaf"));
+    let ix = b.finish();
+    let hits = |text| crate::find(&ix, &parse("", text).unwrap()).0.len();
+    assert_eq!(["sub/leaf", "name:sub/leaf", "name:leaf", "\"sub/leaf\""].map(hits), [1, 0, 1, 1]);
+}
+
+#[test]
+fn counts_are_read_from_a_file_and_nothing_else() {
+    let tmp = super::TempDir::new();
+    tmp.put("runs.txt", "1\t/a\n");
+    std::os::unix::fs::symlink("runs.txt", tmp.at("link")).unwrap();
+    let read = |name: &str| read_counts(tmp.at(name).as_ref()).ok();
+    assert_eq!([read("runs.txt"), read("link"), read("none"), read(".")], [Some("1\t/a\n".into()), None, None, None]);
 }
 
 #[test]
