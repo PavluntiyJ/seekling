@@ -26,6 +26,33 @@ Measured on 2026-12-30 on a Ryzen 7 9700X (8 cores), 32 GB RAM, Fedora 45, Linux
 
 Loading, saving, sorting by size or path, and memory did not change measurably. Reading files from the disk is not part of these numbers.
 
+## After version 0.2.1, on Windows
+
+Measured on 2026-12-30 on the same machine, commit cb3009f (after 0.2.1, not released), built with Blood 0.0.28. One run each of `scripts\benchmark.ps1` and `scripts\smoke.ps1`, with other
+programs open, so small differences from the other tables mean nothing.
+
+| Made-up index | Build | Save | Load | Search median | Search p95 | `path:shader` | Sort by size | Sort by path | Rename 1000 folders | Working set | Private |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 100k | 14 | 1.2 | 3.2 | 0.16 | 0.52 | 0.56 | 1.0 | 1.2 | 0.7 | 11 MB | 26 MB |
+| 1M | 149 | 12 | 25 | 1.4 | 4.2 | 4.7 | 13 | 14 | 2.0 | 59 MB | 99 MB |
+| 5M | 937 | 60 | 150 | 7.0 | 23 | 23 | 77 | 98 | 10 | 266 MB | 400 MB |
+| 10M | 2,038 | 116 | 317 | 15 | 46 | 47 | 163 | 213 | 20 | 524 MB | 763 MB |
+
+Times in ms. The slowest query is still `path:shader`.
+
+The real window with 1.9 million files, without the drive that has no journal: later starts show the window after 47 ms and results after 64 ms, scrolling a page 6.5 ms.
+A new file is seen after 0.1 s, a renamed or deleted one after 0.4 s. No processor time was measured at rest, nor with a query that matches most files on screen.
+Memory: 136 MB working set, 155 MB private.
+
+The first index of the NTFS drive, 1.98 million files, five runs each in alternating order after one warm-up each, so with a warm disk cache, from starting the program to the saved index:
+
+| Version | Median | Range |
+|---|---|---|
+| 0.2.1 | 3.64 s | 3.63 to 3.70 s |
+| After 0.2.1 | 3.20 s | 3.14 to 3.37 s |
+
+The very first warm-up run took 7.0 s. Earlier that day the one run of `smoke.ps1`, right after a build, took 21.6 s with 1.9 million files. That did not happen again; a cold disk cache is likely but was not shown.
+
 ## Version 0.2.0
 
 Measured on 2026-12-28 on the same machine, version 0.2.0 shortly before its release, built with Blood 0.0.25, one run of `scripts\headless.ps1 ci.ps1 -Processors 0 -FullSpeed`.
@@ -59,14 +86,14 @@ PDFs on that drive (123 files), peak memory with the loaded index 313 MB: `ext:p
 
 | Goal | Measured | Met |
 |---|---|---|
-| Warm start under 200 ms | window 45 to 66 ms, results 154 to 169 ms, 4.0 million files | yes |
+| Warm start under 200 ms | window 45 to 66 ms, results 154 to 169 ms, 4.0 million files; after 0.2.1 47 ms and 64 ms, 1.9 million files | yes |
 | Cold start under 500 ms | not measured: emptying the disk cache needs administrator rights | unknown |
-| Typical search under 10 ms per 1M | median 1.8 ms | yes |
-| 95th percentile under 30 ms | 12 ms at 1M; 62 ms at 5M; 133 ms at 10M | at 1M only |
+| Typical search under 10 ms per 1M | median 1.4 ms (0.1.1: 1.8 ms) | yes |
+| 95th percentile under 30 ms | 4.2 ms at 1M; 23 ms at 5M; 46 ms at 10M (0.1.1: 12, 62 and 133 ms) | up to 5M |
 | Changes visible within 1 s | create 0.1 s, rename 0.4 s, delete 0.4 s (NTFS) | yes, NTFS only |
 | Idle CPU near 0% | 0 to 0.3% of one core at rest; 0.3 to 3.4%, and once 8% in 0.1.0, with a query matching millions of files on screen | yes at rest |
-| Under 75 MB per 1M files | 0.1.1 with 4.0 million files: 69 MB working set, 75 MB private. 0.2.0 with 1.71 million: 85 MB and 92 MB; why has not been looked into | 0.1.1 narrowly, 0.2.0 no |
-| First index under 10 s per 1M | two drives, 4.0 million files, 9.1 to 11.8 s in all, disk cache warm; the audit of 0.1.0 saw 6.4 to 18.2 s | yes, warm cache |
+| Under 75 MB per 1M files | 0.1.1 with 4.0 million files: 69 MB working set, 75 MB private. 0.2.0 with 1.71 million: 85 MB and 92 MB; why has not been looked into. After 0.2.1 with 1.91 million: 71 MB and 81 MB | 0.1.1 narrowly, since then no |
+| First index under 10 s per 1M | two drives, 4.0 million files, 9.1 to 11.8 s in all, disk cache warm; the audit of 0.1.0 saw 6.4 to 18.2 s. After 0.2.1 one drive, 1.98 million files, 3.1 to 3.4 s warm; one earlier run took 21.6 s, cache unknown | yes, warm cache |
 
 NTFS changes can take longer to appear while a drive is being indexed for the first time. Changes on drives without a
 journal appeared only after F5 then. An earlier version reached 6 s for one change because a scan of such
