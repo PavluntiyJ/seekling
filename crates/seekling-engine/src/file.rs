@@ -151,6 +151,6 @@ fn names_fit(ix: &Index) -> bool {
     (0..ix.len()).into_par_iter().with_min_len(16_384).all(|i| {
         let name = ix.name(i);
         let sorted = i == 0 || cmp_fold(ix.name(ix.order[i - 1] as usize), ix.name(ix.order[i] as usize)) != Ordering::Greater;
-        !name.is_empty() && !dot_name(name) && !name.contains(&0) && name.is_ascii() == (ix.flags[i] & F_WIDE == 0) && sorted
+        usable_name(name) && name.is_ascii() == (ix.flags[i] & F_WIDE == 0) && sorted
     })
 }

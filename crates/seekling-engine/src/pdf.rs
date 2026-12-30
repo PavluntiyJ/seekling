@@ -116,7 +116,9 @@ fn read_name(b: &[u8], at: &mut usize) -> Option<Vec<u8>> {
         if let Some(&[b'#', x, y]) = b.get(*at..*at + 3)
             && let (Some(x), Some(y)) = (hex_digit(x), hex_digit(y))
         {
-            out.push(x << 4 | y);
+            if out.len() < 128 {
+                out.push(x << 4 | y);
+            }
             *at += 3;
             continue;
         }
@@ -538,6 +540,10 @@ fn inflate(data: &[u8], room: usize, used: &mut usize) -> Option<Vec<u8>> {
 fn unpredict_png(data: &[u8], cols: usize, bpp: usize) -> Option<Vec<u8>> {
     if cols == 0 || bpp == 0 || bpp > 16 || cols > 65_536 || !data.len().is_multiple_of(cols * bpp + 1) {
         return None;
+    }
+    // A row can be a megabyte wide, which nobody would count as work.
+    if data.is_empty() {
+        return Some(vec![]);
     }
     let width = cols * bpp;
     let mut out = Vec::with_capacity(data.len());

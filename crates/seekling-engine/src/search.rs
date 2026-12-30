@@ -246,7 +246,7 @@ fn test_row(ix: &Index, regexes: &[Regex], l: &Leaf, i: usize, ups: &[u8], sourc
         Leaf::Ext(list) => !dir && ext_hit(if_wide(raw, wide, buf), list),
         Leaf::Name { text, ascii } => (wide || *ascii) && has(if_wide(raw, wide, buf), text),
         Leaf::Exact(text) => fold_eq(if_wide(raw, wide, buf), text),
-        Leaf::Ends(text) => ends(if_wide(raw, wide, buf), &text[..text.len() - 1]),
+        Leaf::Ends(text) => ends(if_wide(raw, wide, buf), text.strip_suffix(&[0]).unwrap_or(text)),
         Leaf::Wild(text) => wild(if_wide(raw, wide, buf), text),
         Leaf::Regex(k) => regexes[*k].is_match(raw),
         Leaf::Case(text) => has_plain(raw, text),
@@ -728,8 +728,8 @@ pub fn any_match(ix: &Index, q: &Query, rows: &[u32]) -> bool {
     rows.iter().map(|&r| r as usize).any(|i| (ix.is_dead(i) && ix.is_dir(i)) || may(ix, q, q.root, i, true))
 }
 
-/// Whether node `at` is or was `want` for a row that changed. Its name is known, but its old size and date are not, so those
-/// terms may have been either.
+/// Whether node `at` is or was `want` for a row that changed. Its name is known, but its old size, date and attributes are not,
+/// so those terms may have been either.
 fn may(ix: &Index, q: &Query, at: u32, i: usize, want: bool) -> bool {
     match q.nodes[at as usize] {
         Node::And(a, b) if want => may(ix, q, a, i, true) && may(ix, q, b, i, true),
@@ -738,7 +738,7 @@ fn may(ix: &Index, q: &Query, at: u32, i: usize, want: bool) -> bool {
         Node::Or(a, b) => may(ix, q, a, i, false) && may(ix, q, b, i, false),
         Node::Not(a) => may(ix, q, a, i, !want),
         Node::Leaf(k) => match &q.leaves[k as usize] {
-            Leaf::Size { .. } | Leaf::Date { .. } => true,
+            Leaf::Size { .. } | Leaf::Date { .. } | Leaf::Attrib { .. } => true,
             l => test_row(ix, &q.regexes, l, i, &[], &[], &mut Vec::new()) == want,
         },
     }

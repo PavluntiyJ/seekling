@@ -40,8 +40,11 @@ $blood = [IO.File]::ReadAllLines("$dir\blood.txt")
 $rust = [IO.File]::ReadAllLines("$dir\rust.txt")
 if ($blood.Count -ne $rust.Count) { throw "$($blood.Count) answers from Blood, $($rust.Count) from Rust" }
 $differ = @(for ($i = 0; $i -lt $blood.Count; $i++) { if ($blood[$i] -cne $rust[$i]) { $i } })
-# In a long batch of events the Blood version leaves a file in the index when a folder took its place.
-$known = @($differ | Where-Object { $blood[$_] -match '^\d+ D ' })
+# In a long batch of events the Blood version leaves a file in the index when a folder took its place, and is
+# wrong from then on until the next index. Every such question says what is on the disk, so both know whether they are right.
+$known = @($differ | Where-Object {
+        $blood[$_] -cmatch '^\d+ D wrong ' -and $rust[$_] -cmatch '^\d+ D right '
+    })
 $differ = @($differ | Where-Object { $_ -notin $known })
 $differ | Select-Object -First 20 | ForEach-Object { "Blood: $($blood[$_])"; "Rust:  $($rust[$_])" }
 "$($blood.Count) questions, $($differ.Count) different answers, and $($known.Count) for a known mistake of the Blood version"

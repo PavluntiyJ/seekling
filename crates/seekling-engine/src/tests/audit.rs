@@ -241,6 +241,19 @@ fn a_change_refreshes_the_results_it_can_affect_and_no_others() {
     assert!(hit(&ix, "zip", &moved));
 }
 
+#[test]
+fn old_attributes_are_as_unknown_as_an_old_size() {
+    let mut ix = sample();
+    let i = at(&ix, 41);
+    ix.flags[i] |= F_HIDDEN;
+    // It is shown for `attrib:h` and then no longer hidden, which leaves nothing of the old attributes.
+    let rows = ix.apply(&[set(row(41, 31, "main.blood", false, 500))]);
+    assert_eq!((&rows[..], ix.flags[i] & F_HIDDEN), (&[i as u32][..], 0));
+    for (text, want) in [("attrib:h", true), ("!attrib:!h", true), ("main attrib:h", true), ("zip attrib:h", false)] {
+        assert_eq!(any_match(&ix, &parse(text, T0).unwrap(), &rows), want, "{text}");
+    }
+}
+
 /// Any change that alters the results of a query must be noticed.
 #[test]
 fn no_change_to_the_results_goes_unnoticed() {

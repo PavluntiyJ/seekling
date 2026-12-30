@@ -308,6 +308,37 @@ fn events_that_make_no_sense_are_survived() {
     assert!(ix.graft("nowhere", &d.scan("a")).is_empty());
 }
 
+const NAMELESS: [&str; 6] = [r"\", r"b\", ".", "..", r"b\..", "b\\x\0y"];
+
+#[test]
+fn a_reported_path_without_a_usable_name_is_not_put_in_the_index() {
+    for path in NAMELESS {
+        let (mut ix, mut d) = empty_disk();
+        d.add("b", true);
+        follow(&mut ix, &mut d);
+        let here = Fact::Here { flags: F_DIR, size: 0, mtime: 0, link: false };
+        let (_, fresh) = ix.settle_paths(&[path.into(), r"b\good".into()], &[here; 2]);
+        assert_eq!((&fresh[..], ix.live()), (&[r"b\good".to_owned()][..], 3), "{path}");
+        // A saved index with such a name is refused.
+        assert_eq!(load(&save(&ix)).map(|ix| ix.len()), Ok(3), "{path}");
+    }
+}
+
+#[test]
+fn a_folder_that_is_reported_to_have_moved_to_an_unusable_name_is_gone() {
+    for path in NAMELESS {
+        let (mut ix, mut d) = empty_disk();
+        d.add("a", true);
+        d.add(r"a\in", false);
+        d.add("b", true);
+        follow(&mut ix, &mut d);
+        let t = trace(&[Event { kind: OLD_NAME, path: "a".into() }, Event { kind: NEW_NAME, path: path.into() }]);
+        assert_eq!(t.moves, [("a".to_owned(), path.to_owned())]);
+        ix.move_folders(&t.moves);
+        assert_eq!((ix.live(), load(&save(&ix)).map(|ix| ix.len())), (2, Ok(2)), "{path}");
+    }
+}
+
 fn entry(next: u32, kind: u32, name: &str) -> Vec<u8> {
     let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     [&next.to_le_bytes()[..], &kind.to_le_bytes(), &(name.len() as u32).to_le_bytes(), &name].concat()

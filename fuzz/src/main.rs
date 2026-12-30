@@ -41,6 +41,9 @@ fn main() {
     let seconds = args.next().map_or(10, |s| s.parse().expect("how many seconds"));
     let seed: u64 = args.next().map_or(1, |s| s.parse().expect("a number to start from"));
     let only = args.next();
+    if let Some(only) = &only {
+        assert!(seekling_fuzz::TARGETS.iter().any(|t| t.0 == only), "there is no target {only}");
+    }
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
     let mut failed = false;
     for (name, run) in seekling_fuzz::TARGETS {
@@ -49,6 +52,7 @@ fn main() {
         }
         let files = std::fs::read_dir(corpus.join(name)).expect("the samples; README.md says how to make them");
         let mut samples: Vec<_> = files.map(|f| std::fs::read(f.unwrap().path()).unwrap()).collect();
+        assert!(!samples.is_empty(), "no samples for {name}; README.md says how to make them");
         samples.sort();
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let (start, mut runs, mut slowest) = (Instant::now(), 0u64, Duration::ZERO);

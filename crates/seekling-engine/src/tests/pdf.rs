@@ -76,6 +76,16 @@ fn pdf_files_are_known_by_extension() {
 }
 
 #[test]
+fn a_name_is_cut_however_it_is_written() {
+    for piece in ["A", "#41"] {
+        let b = format!("/{} 7", piece.repeat(1000)).into_bytes();
+        let mut at = 0;
+        assert_eq!(read_name(&b, &mut at), Some(vec![b'A'; 128]), "{piece}");
+        assert_eq!(&b[at..], b" 7");
+    }
+}
+
+#[test]
 fn plain_and_compressed_pdf_text_is_extracted() {
     let text = r"BT /F1 12 Tf (Hello \(world\)) Tj 0 -14 Td [(foo) -200 (bar) (baz)] TJ (next)' ET";
     let mut pdf = simple(stream_obj("", text.as_bytes()));

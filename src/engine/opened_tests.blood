@@ -40,6 +40,15 @@ test "a count follows a renamed file or folder" {
     assert !r.news
 }
 
+test "a count that a renamed file replaced is saved as gone" {
+    // The file that moved was never opened, so only a removal is left to save. The same for a folder.
+    for to in ["C:\\b.txt", "C:\\dir"] {
+        let r = Runs.parse("3\tC:\\b.txt\n1\tC:\\dir\\c.txt\n")
+        r.moved("C:\\new", to)
+        assert r.news && r.len() == 1 && r.of("C:\\b.txt") + r.of("C:\\dir\\c.txt") == if to == "C:\\dir" { 3 } else { 1 }
+    }
+}
+
 test "where capitals matter, two files that differ only in them are counted apart" {
     let r = Runs.parse("2\t\\d\\File\n", true)
     r.add("\\d\\file")

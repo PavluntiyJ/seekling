@@ -214,6 +214,11 @@ pub fn dot_name(name: &[u8]) -> bool {
     matches!(name, b"." | b"..")
 }
 
+/// Whether a row can have this name. An index file with any other is refused.
+pub fn usable_name(name: &[u8]) -> bool {
+    !name.is_empty() && !dot_name(name) && !name.contains(&0)
+}
+
 pub fn cmp_fold(a: &[u8], b: &[u8]) -> Ordering {
     for (&x, &y) in a.iter().zip(b) {
         let (x, y) = (x.to_ascii_lowercase(), y.to_ascii_lowercase());

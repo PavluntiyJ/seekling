@@ -66,3 +66,11 @@ required-features = ["libfuzzer"]
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "release"
+path = "fuzz_targets/release.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false

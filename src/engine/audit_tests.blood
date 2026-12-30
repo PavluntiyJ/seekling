@@ -204,6 +204,16 @@ test "a change refreshes the results it can affect, and no others" {
     assert hit(ix, "zip", moved)
 }
 
+test "old attributes are as unknown as an old size" {
+    let ix = sample()
+    let hit: fn(Index, str, Vec<u32>) -> bool = { ix, text, rows => (try { any_match(ix, parse(text, T0)?, rows) } catch { BadQuery { .. } => false }) }
+    ix.flags[at(ix, 41)] |= F_HIDDEN
+    // It is shown for `attrib:h` and then no longer hidden, which leaves nothing of the old attributes.
+    let rows = ix.apply([.Set([row(41, 31, "main.blood", false, 500)])])
+    assert rows == [at(ix, 41).to_u32()] && ix.flags[at(ix, 41)] & F_HIDDEN == 0
+    assert hit(ix, "attrib:h", rows) && hit(ix, "!attrib:!h", rows) && hit(ix, "main attrib:h", rows) && !hit(ix, "zip attrib:h", rows)
+}
+
 /// Any change that alters the results of a query must be noticed.
 test "no change to the results goes unnoticed" (seed: u64, mut t: std.Tape) { provide { std.tasks.Tasks.Deterministic } {
     let ix = sample()
