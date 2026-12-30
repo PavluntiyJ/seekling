@@ -70,9 +70,10 @@ jobs:
       - name: Install and uninstall
         run: scripts/linux-install-test.sh
 
-  # The engine in Rust, which will take the place of src/engine. rustup reads the version from rust-toolchain.toml.
+  # What has moved to Rust so far. On Linux that is the engine; the other crates are empty there.
+  # rustup reads the version from rust-toolchain.toml.
   rust:
-    name: Rust engine (${{ matrix.os }})
+    name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:

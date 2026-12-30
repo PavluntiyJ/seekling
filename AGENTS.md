@@ -22,13 +22,13 @@ leaving it out.** This holds for the app, the tests, and every command you type 
 - To check, without administrator rights: `(Get-Process -Id 4).HandleCount`. It was about 6,000 on a healthy machine and 546,000 after the leak. If it jumps
   while you work, stop what you are running and tell the user. Do not try again to make sure: each try can cost more memory.
 - To recover, choose Restart. Shut down is not enough while Fast Startup is on, because it keeps the kernel. Never delete the folder: Windows needs it.
-- Keep `is_layers` in `src/native/volume.blood` and its test. A new way to walk folders needs the same check.
+- Keep `is_layers` in `src/native/volume.blood` and in `crates/seekling-native/src/scan.rs`, and their tests. A new way to walk folders needs the same check.
 - Full scans of a Btrfs drive through WinBtrfs also cost kernel memory until a restart, about 250 MB each. Don't run one unless the user asked for it.
 
 Layout: `src/engine` (pure: index, query, search, file format, NTFS records), `src/native` (volumes, scan,
 journal), `src/app` (window), `src/cli` (`sf` and the benchmarks), `src/qt` (the window for Linux, C++ and Qt), `src/linux` (`sf` for Linux; `scripts/linux.sh` builds and tests it). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
 
-`crates/seekling-engine` is `src/engine` in Rust. Nothing uses it yet: Seekling moves to Rust part by part, and until `src/native`, `src/cli` and `src/app` have moved
+`crates/seekling-engine`, `crates/seekling-native` and `crates/seekling-cli` are `src/engine`, `src/native` and `src/cli` in Rust. `unsafe` is allowed only in `win32.rs` and `watch.rs` of the second. Nothing uses them yet: Seekling moves to Rust part by part, and until `src/app` has moved
 the Blood code is what is released. Check it with `cargo test` and `cargo clippy --all-targets -- -D warnings`, and with `experiments\parity\run.ps1`, which compares its
 answers with those of the Blood engine. [fuzz/README.md](fuzz/README.md) says how to fuzz it.
 
