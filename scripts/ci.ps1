@@ -3,17 +3,16 @@
 Every local check, in order, stopping at the first failure. Exit code 0 means all of them passed;
 otherwise it is the number of the stage that failed. Writes reports\ci.json and one log per stage.
 .PARAMETER Quick
-Stops after the tests: no property sweep, release build or benchmark.
+Stops after the install scripts: no property sweep, release build, window checks or benchmark.
 #>
 param([switch]$Quick)
 . "$PSScriptRoot\common.ps1"
 New-Item -ItemType Directory -Force $Reports | Out-Null
 $stages = @(
-    @{ Name = 'toolchain'; Run = { Assert-Toolchain; 'Blood and LLVM are the pinned versions' } }
     @{ Name = 'format'; Run = { & "$PSScriptRoot\format.ps1" } }
     @{ Name = 'lint'; Run = { & "$PSScriptRoot\lint.ps1" } }
     @{ Name = 'privacy'; Run = {
-            $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^\.toolchain/|(^|/)settings\.ini$|(^|/)portable\.txt$' })
+            $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^target/|^\.toolchain/|(^|/)settings\.ini$|(^|/)portable\.txt$' })
             if ($LASTEXITCODE -ne 0) { throw 'Could not check tracked files.' }
             if ($bad) { throw "Found $($bad.Count) tracked index, settings or output file(s). Check git ls-files locally." }
             # On a push to main, origin/main already points to HEAD. Check all available history.
@@ -38,9 +37,8 @@ $stages = @(
             if ($ownerBad) { throw "Owner must use the GitHub noreply address in: $(($ownerBad | Sort-Object -Unique) -join ', ')" }
             "Checked tracked files and $($commits.Count) commit identities."
         } }
-    @{ Name = 'engine tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine } }
-    @{ Name = 'integration tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite native } }
-    @{ Name = 'app tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite app } }
+    @{ Name = 'notices'; Run = { & "$PSScriptRoot\notices.ps1" -Check } }
+    @{ Name = 'tests'; Run = { & "$PSScriptRoot\test.ps1" } }
     @{ Name = 'install scripts'; Run = {
             # They are shipped to users, who may have only Windows PowerShell 5.1.
             foreach ($shell in 'powershell', 'pwsh') {
@@ -51,7 +49,7 @@ $stages = @(
 )
 if (-not $Quick) {
     $stages += @(
-        @{ Name = 'property tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine -Seeds 150 } }
+        @{ Name = 'property tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine -Runs 2000 } }
         @{ Name = 'release build'; Run = { & "$PSScriptRoot\build.ps1" } }
         @{ Name = 'smoke'; Run = { & "$PSScriptRoot\smoke.ps1" } }
         @{ Name = 'window'; Run = { & "$PSScriptRoot\ui.ps1" } }
@@ -80,5 +78,4 @@ $skipped = @($stages | Select-Object -Skip $done.Count | ForEach-Object { $_.Nam
 Write-Host ''
 foreach ($d in $done) { Write-Host ('{0,-18} {1,-6} {2,6} s' -f $d.stage, $(if ($d.passed) { 'passed' } else { 'FAILED' }), $d.seconds) }
 foreach ($n in $skipped) { Write-Host ('{0,-18} not run' -f $n) }
-Write-Host 'Not available: a Blood formatter (only whitespace is checked).'
 exit $failed

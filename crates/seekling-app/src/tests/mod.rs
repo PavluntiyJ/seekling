@@ -1,4 +1,4 @@
-//! The tests of `src/app`, and those of what is new here.
+//! The tests of the window's program, but not of the window itself: `scripts\ui.ps1` and `actions.ps1` drive that.
 
 mod indexer;
 mod names;

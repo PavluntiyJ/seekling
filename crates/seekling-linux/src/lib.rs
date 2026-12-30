@@ -1,5 +1,4 @@
-//! What Seekling asks of Linux: mounts, folder listings, inotify and what is in files, and the server behind the Qt window. It is
-//! a port of `src/linux`, which is written in Blood.
+//! What Seekling asks of Linux: mounts, folder listings, inotify and what is in files, and the server behind the Qt window.
 #![cfg(target_os = "linux")]
 
 mod find;

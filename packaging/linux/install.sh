@@ -27,7 +27,7 @@ for f in seekling sf uninstall.sh; do
     chmod 755 "$to/$f.new"
     mv -f "$to/$f.new" "$to/$f"
 done
-for f in README.md QUERY.md CHANGELOG.md LICENSE.txt THIRD-PARTY-NOTICES.md BLOOD-LICENSE.txt UNICODE-LICENSE.txt; do
+for f in README.md QUERY.md CHANGELOG.md LICENSE.txt THIRD-PARTY-NOTICES.md; do
     if [ -f "$here/$f" ]; then cp "$here/$f" "$to/$f"; fi
 done
 ln -sfn "$to/seekling" "$bin/seekling"

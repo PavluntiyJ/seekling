@@ -1,8 +1,6 @@
-/.toolchain/
 /build/
 /dist/
 /reports/
-/.blood/
 /target/
 /fuzz/target/
 /fuzz/corpus/
@@ -19,4 +17,6 @@
 settings.ini
 portable.txt
 
-experiments/**/.blood/
+# Left over from the time when Seekling was written in Blood.
+/.toolchain/
+/.blood/

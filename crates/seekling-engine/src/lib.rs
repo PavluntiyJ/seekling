@@ -1,7 +1,5 @@
 //! The engine of Seekling: the index of a volume, its file format, the query language, the search, the text of documents and
 //! the decoders for what NTFS hands out. It makes no calls to the system, so it is the same on Windows and Linux.
-//!
-//! It is a port of `src/engine`, which is written in Blood. Index files of both can be read by the other.
 
 // Row numbers and offsets out of files are checked as 64-bit numbers and then used as `usize`.
 const _: () = assert!(usize::BITS == 64, "Seekling needs a 64-bit system");

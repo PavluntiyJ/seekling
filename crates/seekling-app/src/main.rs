@@ -1,4 +1,4 @@
-//! The window of Seekling. It is a port of `src/app`, which is written in Blood.
+//! The window of Seekling.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(windows)]

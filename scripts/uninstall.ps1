@@ -39,8 +39,9 @@ foreach ($name in @(if ($values) { $values.GetValueNames() })) {
     if ($name -like 'Seekling*' -and "$($values.GetValue($name))".StartsWith("`"$exe`" ", [StringComparison]::OrdinalIgnoreCase)) { Remove-ItemProperty -LiteralPath $run -Name $name }
 }
 if (-not $KeepData -and (Test-Path -LiteralPath $Data)) {
+    # A file is written as <name>.<process>.tmp and then renamed. Up to 0.2.1 that was .<name>.blood-tmp-<number>.
     Get-ChildItem -LiteralPath $Data -File -Force |
-        Where-Object { $_.Name -like '*.sfidx' -or $_.Name -in 'settings.ini', 'runs.txt' -or $_.Name -like '.*.sfidx.blood-tmp-*' -or $_.Name -like '.settings.ini.blood-tmp-*' -or $_.Name -like '.runs.txt.blood-tmp-*' } |
+        Where-Object { $_.Name -like '*.sfidx' -or $_.Name -match '(\.sfidx|^settings\.ini|^runs\.txt)\.[0-9]+\.tmp$' -or $_.Name -in 'settings.ini', 'runs.txt' -or $_.Name -like '.*.sfidx.blood-tmp-*' -or $_.Name -like '.settings.ini.blood-tmp-*' -or $_.Name -like '.runs.txt.blood-tmp-*' } |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 $portable = [IO.Path]::Combine($From, 'portable.txt')

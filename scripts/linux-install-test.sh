@@ -15,6 +15,7 @@ share=$HOME/.local/share
 id=io.github.pavluntiyj.seekling
 "$new/install.sh"
 "$new/install.sh" > /dev/null
+[ -f "$HOME/.local/lib/seekling/THIRD-PARTY-NOTICES.md" ]
 [ "$(QT_QPA_PLATFORM=offscreen "$HOME/.local/bin/seekling" --version)" = "seekling $ver" ]
 "$HOME/.local/lib/seekling/sf" help > /dev/null
 # A data folder that it makes is for the user only, whatever the umask is. It runs until it is stopped.

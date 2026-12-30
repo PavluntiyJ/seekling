@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       run_mutants:
-        description: 'Run mutation testing (mutants.ps1)'
+        description: 'Mutation testing (mutants.ps1)'
         type: boolean
         default: true
-      seeds:
-        description: 'Property test seeds'
+      runs:
+        description: 'Random cases for each property test'
         type: string
-        default: '150'
+        default: '5000'
 
 permissions:
   contents: read
@@ -31,26 +31,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.x'
-
-      - name: Cache pinned toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .toolchain
-          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
-
-      - name: Bootstrap pinned toolchain
-        shell: pwsh
-        run: ./scripts/bootstrap.ps1
-
       - name: Property tests
         shell: pwsh
         env:
-          SEEDS: ${{ inputs.seeds || '150' }}
-        run: ./scripts/test.ps1 -Suite engine -Seeds ([int]$env:SEEDS)
+          RUNS: ${{ inputs.runs || '5000' }}
+        run: ./scripts/test.ps1 -Suite engine -Runs ([int]$env:RUNS)
 
       - name: Build release binaries
         shell: pwsh
@@ -70,30 +55,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # All bugs that cargo-mutants can think of take many hours, so each week tries the next fortieth of them. What goes unnoticed is
+  # something to look at and no failure: many of its bugs change nothing that a test could see.
   mutants:
-    name: Mutation testing
-    runs-on: windows-latest
+    name: Mutation testing (informational)
+    runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_mutants }}
     timeout-minutes: 240
+    env:
+      MUTANTS: 27.1.0
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22.x'
+          persist-credentials: false
 
-      - name: Cache pinned toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .toolchain
-          key: toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain.json') }}
-
-      - name: Bootstrap pinned toolchain
-        shell: pwsh
-        run: ./scripts/bootstrap.ps1
+      - name: Install cargo-mutants
+        run: cargo install --locked "cargo-mutants@$MUTANTS"
 
       - name: Run mutants.ps1
         shell: pwsh
-        run: ./scripts/mutants.ps1 -Jobs 4
+        continue-on-error: true
+        run: ./scripts/mutants.ps1 -Shard "$([Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 604800) % 40)/40"
+
+      - name: Upload what it found
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants
+          path: reports/mutants.out/*.txt
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,7 +1,0 @@
-/// The index, query language, search and file format. It has no host access at all.
-Package {
-    name: "engine"
-    caps: []
-    test_caps: [.Scheduler]
-    deps: [Dep { name: "regex", source: .Blood }]
-}

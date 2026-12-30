@@ -1,13 +1,11 @@
 <#
 .SYNOPSIS
-Runs Blood's type, ownership and lint checks. Any lint, even advice, is a failure.
+Runs Clippy. Any warning is a failure. The code for Linux is looked at too, if rustup has its target:
+rustup target add x86_64-unknown-linux-musl
 #>
 . "$PSScriptRoot\common.ps1"
-Invoke-Tool blood @('check')
-Push-Location $Root
-try { $out = $null | & blood lint 2>&1 | ForEach-Object { "$_" } } finally { Pop-Location }
-$code = $LASTEXITCODE
-$found = @($out | Where-Object { $_ -match 'lint\[' })
-$found
-if ($code -ne 0 -or $found.Count) { throw "$($found.Count) lints (exit code $code)" }
-'no lints'
+Invoke-Tool cargo @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
+$linux = 'x86_64-unknown-linux-musl'
+if ((Get-Command rustup -ErrorAction SilentlyContinue) -and (& rustup target list --installed) -contains $linux) {
+    Invoke-Tool cargo @('clippy', '--locked', '--all-targets', '--target', $linux, '--', '-D', 'warnings')
+} else { "The code for Linux was not looked at: rustup has no $linux" }

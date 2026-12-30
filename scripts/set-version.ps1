@@ -1,7 +1,6 @@
 <#
 .SYNOPSIS
-Sets the Seekling release version consistently across VERSION, src\app\core.blood,
-src\app\package.blood, src\cli\package.blood, and CHANGELOG.md.
+Sets the version of Seekling in VERSION, from which the programs take it, and starts its section in CHANGELOG.md.
 .PARAMETER Version
 New semantic version, for example '0.2.1'.
 .PARAMETER DryRun
@@ -14,27 +13,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot
 
-$edits = @(
-    @{ Path = 'VERSION'; Match = '^\d+\.\d+\.\d+\s*$'; Replace = "$Version`n" }
-    @{ Path = 'src\app\core.blood'; Match = 'pub const VERSION: str = "[^"]+"'; Replace = "pub const VERSION: str = `"$Version`"" }
-    @{ Path = 'src\app\package.blood'; Match = 'version: "[^"]+"'; Replace = "version: `"$Version`"" }
-    @{ Path = 'src\cli\package.blood'; Match = 'version: "[^"]+"'; Replace = "version: `"$Version`"" }
-)
-
-foreach ($e in $edits) {
-    $full = Join-Path $Root $e.Path
-    $was = [IO.File]::ReadAllText($full)
-    if ($was -notmatch $e.Match) { throw "Pattern did not match in $($e.Path)" }
-    $now = ([regex]::Replace($was, $e.Match, $e.Replace, 1)) -replace "`r`n", "`n"
-    if ($now -cne $was) {
-        if ($DryRun) { "would update $($e.Path) -> $Version" } else {
-            [IO.File]::WriteAllText($full, $now)
-            "updated $($e.Path) -> $Version"
-        }
-    } else {
-        "unchanged $($e.Path)"
-    }
-}
+$path = Join-Path $Root 'VERSION'
+if ([IO.File]::ReadAllText($path).Trim() -eq $Version) { 'unchanged VERSION' }
+elseif ($DryRun) { "would update VERSION -> $Version" }
+else { [IO.File]::WriteAllText($path, "$Version`n"); "updated VERSION -> $Version" }
 
 $clPath = Join-Path $Root 'CHANGELOG.md'
 $cl = [IO.File]::ReadAllText($clPath)

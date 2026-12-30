@@ -1,9 +1,0 @@
-/// Win32 access: volumes, directory scans, the change journal and the MFT.
-Package {
-    name: "native"
-    deps: [Dep { name: "engine" }]
-    ffi: Ffi {
-        symbols: ["*"]
-        windows: Link { libs: ["kernel32", "advapi32", "shell32", "ntdll"] }
-    }
-}

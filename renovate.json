@@ -6,7 +6,8 @@
   ],
   "enabledManagers": [
     "github-actions",
-    "custom.regex"
+    "cargo",
+    "rust-toolchain"
   ],
   "schedule": [
     "before 6am on Monday"
@@ -14,37 +15,14 @@
   "timezone": "UTC",
   "dependencyDashboard": {
     "enabled": true,
-    "title": "Dependency Dashboard (GitHub Actions & Workflow Node)"
+    "title": "Dependency Dashboard"
   },
   "automerge": false,
   "prConcurrentLimit": 3,
   "prHourlyLimit": 2,
   "minimumReleaseAge": "3 days",
   "labels": [
-    "dependencies",
-    "ci"
-  ],
-  "ignorePaths": [
-    "scripts/**",
-    "src/**",
-    "experiments/**",
-    "package.lock",
-    "workspace.blood"
-  ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Keep Node.js version in GitHub Actions workflows current (used only to decompress LLVM .tar.zst)",
-      "managerFilePatterns": [
-        "/^\\.github/workflows/.*\\.ya?ml$/"
-      ],
-      "matchStrings": [
-        "node-version:\\s*'(?<currentValue>\\d+\\.x)'"
-      ],
-      "depNameTemplate": "node",
-      "datasourceTemplate": "node-version",
-      "versioningTemplate": "node"
-    }
+    "dependencies"
   ],
   "packageRules": [
     {
@@ -54,6 +32,14 @@
       ],
       "groupName": "GitHub Actions",
       "pinDigests": true
+    },
+    {
+      "description": "One weekly PR for the compiler and the libraries. THIRD-PARTY-NOTICES.md has to be made anew when a library comes or goes (scripts/notices.ps1)",
+      "matchManagers": [
+        "cargo",
+        "rust-toolchain"
+      ],
+      "groupName": "Rust"
     }
   ]
 }

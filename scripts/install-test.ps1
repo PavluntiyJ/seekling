@@ -7,7 +7,7 @@ Start menu are never used.
 #>
 $ErrorActionPreference = 'Stop'
 $tmp = [IO.Path]::Combine([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), "seekling-install-$PID")
-$names = 'Seekling.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt', 'LICENSE.txt', 'uninstall.ps1'
+$names = 'Seekling.exe', 'sf.exe', 'README.md', 'QUERY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'LICENSE.txt', 'uninstall.ps1'
 # Brackets, spaces and letters outside ASCII, which a script without a BOM can't spell out for 5.1.
 $odd = "odd [1] $([char]0xE9)$([char]0x416)"
 $release = "$tmp\release [x64]"
@@ -77,13 +77,14 @@ try {
         # What app[1] and data[1] match when read as patterns.
         foreach ($n in $names) { New-Dummy "$tmp\b\app1\$n" }
         New-Dummy "$tmp\b\data1\C-1.sfidx"
-        $ours = 'C-1.sfidx', 'settings.ini', '.C-1.sfidx.blood-tmp-7', '.settings.ini.blood-tmp-7', 'runs.txt', '.runs.txt.blood-tmp-7'
-        foreach ($n in $ours + 'keep.txt') { New-Dummy "$tmp\b\data[1]\$n" }
+        $ours = 'C-1.sfidx', 'settings.ini', '.C-1.sfidx.blood-tmp-7', '.settings.ini.blood-tmp-7', 'runs.txt', '.runs.txt.blood-tmp-7', 'C-1.sfidx.7.tmp', 'settings.ini.7.tmp', 'runs.txt.7.tmp'
+        $theirs = 'keep.txt', 'notes.7.tmp', 'settings.ini.bak.tmp'
+        foreach ($n in $ours + $theirs) { New-Dummy "$tmp\b\data[1]\$n" }
         Invoke-Uninstall @{ From = "$tmp\b\app[1]"; Data = "$tmp\b\data[1]" }
         Test-Installed "$tmp\b\app1"
         Assert (Test-There "$tmp\b\data1\C-1.sfidx") 'the neighbour of the data folder lost its index'
         foreach ($n in $ours) { Assert (-not (Test-There "$tmp\b\data[1]\$n")) "$n stayed" }
-        Assert (Test-There "$tmp\b\data[1]\keep.txt") 'a file that is not ours went'
+        foreach ($n in $theirs) { Assert (Test-There "$tmp\b\data[1]\$n") "$n is not ours and went" }
         Assert (-not (Test-There "$tmp\b\app[1]")) 'the program folder stayed'
     }
     Test-Case 'the usual folders, and -KeepData' {
@@ -96,6 +97,17 @@ try {
         Invoke-Install @{ NoShortcut = $true }
         Invoke-Uninstall @{ From = $to }
         Assert (-not (Test-There "$env:LOCALAPPDATA\Seekling")) 'the data folder stayed'
+        Assert (-not (Test-There $to)) 'the program folder stayed'
+    }
+    Test-Case 'an update takes away what 0.2.1 had more' {
+        $to = "$tmp\update"
+        Invoke-Install @{ To = $to; NoShortcut = $true }
+        foreach ($n in 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt') { New-Dummy "$to\$n" }
+        Invoke-Install @{ To = $to; NoShortcut = $true }
+        Test-Installed $to
+        foreach ($n in 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt') { Assert (-not (Test-There "$to\$n")) "$n stayed" }
+        foreach ($n in 'BLOOD-LICENSE.txt', 'UNICODE-LICENSE.txt') { New-Dummy "$to\$n" }
+        Invoke-Uninstall @{ From = $to; Data = "$tmp\no-data" }
         Assert (-not (Test-There $to)) 'the program folder stayed'
     }
     Test-Case 'a portable copy' {

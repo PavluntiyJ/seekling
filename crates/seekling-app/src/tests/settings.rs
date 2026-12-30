@@ -33,7 +33,7 @@ fn settings_survive_a_round_trip_and_nonsense_is_passed_over() {
     assert_eq!(Settings::parse(bad).text(), Settings::default().text());
 }
 
-/// The file that the version in Blood writes, read and written again.
+/// The file that 0.2.1 writes, read and written again.
 #[test]
 fn the_file_of_an_older_version_stays_as_it_is() {
     let old = "theme=light\ntray=0\nhotkey=win+shift+f12\nx=1\ny=2\nw=3\nh=4\nmax=1\ncols=21,22,23,24,25\nsort=4\ndesc=1\nskip=C:\ninclude=Z:\nhighlight=0\nshow_created=1\nshow_accessed=0\nshow_runs=1\ncount_runs=0\nupdates=1\nchecked=7\ntold=0.2.1\nhide=C:\\x\nfolder=D:\\f\nfilelist=C:\\l.efu\nfilter=work:=a b\nsaved=q\n";
