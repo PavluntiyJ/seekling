@@ -16,5 +16,9 @@ rayon = "1.12.0"
 seekling-engine = { path = "../seekling-engine" }
 seekling-native = { path = "../seekling-native" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+seekling-engine = { path = "../seekling-engine" }
+seekling-linux = { path = "../seekling-linux" }
+
 [lints.rust]
 unsafe_code = "forbid"

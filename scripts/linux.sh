@@ -4,6 +4,7 @@
 #   scripts/linux.sh test        run the tests of the engine and of the Linux programs
 #   scripts/linux.sh build       build build/bin/sf
 #   scripts/linux.sh window      build the window, build/bin/seekling, and test it without a screen
+#   scripts/linux.sh rust        build the Rust sf, test the window with it and compare it with build/bin/sf
 #   scripts/linux.sh package     do both and put the release archive into dist
 # The window needs CMake, a C++ compiler and the development files of Qt 6.4 or later, on Fedora qt6-qtbase-devel.
 # If those are not installed but unpacked somewhere, CMAKE_PREFIX_PATH says where.
@@ -44,6 +45,13 @@ window() {
     SEEKLING_SF=$PWD/build/bin/sf QT_QPA_PLATFORM=offscreen timeout 300 build/qt/window_tests
 }
 
+# After `build` and `window`.
+rust() {
+    cargo build --locked --release -p seekling-cli
+    SEEKLING_SF=$PWD/target/release/sf QT_QPA_PLATFORM=offscreen timeout 300 build/qt/window_tests
+    python3 -I experiments/parity/linux.py build/bin/sf target/release/sf
+}
+
 package() {
     local ver name stage id=io.github.pavluntiyj.seekling
     ver=$(tr -d '[:space:]' < VERSION)
@@ -73,6 +81,7 @@ case "${1:-}" in
     test) blood check linux; blood test -k engine.; blood test -k linux. ;;
     build) build ;;
     window) window ;;
+    rust) rust ;;
     package) build; window; package ;;
-    *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
+    *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

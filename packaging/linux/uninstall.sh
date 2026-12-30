@@ -12,8 +12,8 @@ rm -f "${data:?}/icons/hicolor/256x256/apps/io.github.pavluntiyj.seekling.png"
 for f in seekling sf README.md QUERY.md CHANGELOG.md LICENSE.txt THIRD-PARTY-NOTICES.md BLOOD-LICENSE.txt UNICODE-LICENSE.txt uninstall.sh seekling.new sf.new uninstall.sh.new; do rm -f "${to:?}/${f:?}"; done
 rmdir "$to" 2>/dev/null || true
 if [ "${1:-}" = --data ]; then
-    # sf writes .<name>.blood-tmp-<pid>-<n> and then renames it. The window's settings have Qt's lock beside them.
-    for f in index.sfidx settings.ini runs.txt; do rm -f "${data:?}/seekling/$f" "${data:?}/seekling/.$f.blood-tmp-"*; done
+    # sf writes <name>.<pid>.tmp and then renames it. Until it was written in Rust that was .<name>.blood-tmp-<pid>-<n>. The window's settings have Qt's lock beside them.
+    for f in index.sfidx settings.ini runs.txt; do rm -f "${data:?}/seekling/$f" "${data:?}/seekling/$f."[0-9]*.tmp "${data:?}/seekling/.$f.blood-tmp-"*; done
     rm -f "${data:?}/seekling/settings.ini.lock"
     rmdir "$data/seekling" 2>/dev/null || true
     echo "Seekling is gone, with its settings, its index and its counts of opened files."

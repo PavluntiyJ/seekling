@@ -1,5 +1,9 @@
 //! `sf`, which searches file names from the command line.
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(all(target_os = "linux", test))]
+mod linux_tests;
 #[cfg(windows)]
 mod sf;
 #[cfg(all(windows, test))]
@@ -12,8 +16,14 @@ fn main() -> std::process::ExitCode {
     sf::run(&args, &mut std::io::stdout(), &mut std::io::stderr()).into()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn main() -> std::process::ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    linux::run(&args, &mut std::io::stdout(), &mut std::io::stderr()).into()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("sf for Linux is in src/linux");
+    eprintln!("sf runs on Windows and Linux");
     std::process::exit(1);
 }

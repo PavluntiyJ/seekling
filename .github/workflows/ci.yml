@@ -69,8 +69,10 @@ jobs:
         run: scripts/linux.sh package
       - name: Install and uninstall
         run: scripts/linux-install-test.sh
+      - name: The same window with the Rust sf, and its answers next to those of the Blood one
+        run: scripts/linux.sh rust
 
-  # What has moved to Rust so far. On Linux that is the engine; the other crates are empty there.
+  # What has moved to Rust so far. The crates for the other system are empty.
   # rustup reads the version from rust-toolchain.toml.
   rust:
     name: Rust (${{ matrix.os }})
@@ -90,6 +92,9 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
+      - name: Tests in a time zone that changes its clock
+        if: runner.os == 'Linux'
+        run: TZ=Europe/Berlin cargo test --locked -p seekling-linux
       - name: Format and lint the fuzz targets
         if: runner.os == 'Linux'
         run: |

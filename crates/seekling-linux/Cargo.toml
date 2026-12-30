@@ -1,0 +1,17 @@
+[package]
+name = "seekling-linux"
+description = "What Seekling asks of Linux: mounts, folder listings, inotify and what is in files, and the server behind the window"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Elsewhere this crate is empty, so that the workspace still builds.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.192"
+rayon = "1.12.0"
+seekling-engine = { path = "../seekling-engine" }
+
+[lints.rust]
+unsafe_code = "deny"
