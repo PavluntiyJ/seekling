@@ -70,12 +70,37 @@ jobs:
       - name: Install and uninstall
         run: scripts/linux-install-test.sh
 
+  # The engine in Rust, which will take the place of src/engine. rustup reads the version from rust-toolchain.toml.
+  rust:
+    name: Rust engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+      - name: Format and lint the fuzz targets
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check --manifest-path fuzz/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path fuzz/Cargo.toml -- -D warnings
+
   # Constant-name aggregator job for branch protection rules.
   # Keep this job name stable so renaming internal jobs never breaks branch rules.
   ready:
     name: CI / Ready
     runs-on: ubuntu-latest
-    needs: [check, linux]
+    needs: [check, linux, rust]
     if: always()
     steps:
       - name: Verify required jobs succeeded
@@ -86,6 +111,10 @@ jobs:
           fi
           if [ "${{ needs.linux.result }}" != "success" ]; then
             echo "linux job finished with status: ${{ needs.linux.result }}"
+            exit 1
+          fi
+          if [ "${{ needs.rust.result }}" != "success" ]; then
+            echo "rust job finished with status: ${{ needs.rust.result }}"
             exit 1
           fi
           echo "All required checks passed."

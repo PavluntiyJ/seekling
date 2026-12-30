@@ -1,0 +1,76 @@
+# Feeds the engine files that nobody made. How to run it: README.md.
+[package]
+name = "seekling-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+default-run = "seekling-fuzz"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = { version = "0.4", optional = true }
+seekling-engine = { path = "../crates/seekling-engine" }
+
+# Not a part of the workspace above: that one builds everywhere with the stable compiler.
+[workspace]
+members = ["."]
+
+[features]
+# cargo-fuzz needs libFuzzer. The program that runs without it doesn't.
+default = ["libfuzzer"]
+libfuzzer = ["dep:libfuzzer-sys"]
+
+[profile.release]
+debug = 1
+overflow-checks = true
+
+[[bin]]
+name = "index"
+path = "fuzz_targets/index.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf"
+path = "fuzz_targets/pdf.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zip"
+path = "fuzz_targets/zip.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "efu"
+path = "fuzz_targets/efu.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ntfs"
+path = "fuzz_targets/ntfs.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "release"
+path = "fuzz_targets/release.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false

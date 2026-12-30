@@ -156,6 +156,12 @@ pub fn Index.find(ix: Index, rec: u32) -> Option<u32> {
 /// "." and ".." stand for a folder itself and the one above it, never for a file in it.
 pub fn dot_name(name: [u8]) -> bool { name.len() > 0 && name.len() <= 2 && name[0] == '.' && name[name.len() - 1] == '.' }
 
+/// Whether a row can have this name. An index file with any other is refused.
+pub fn usable_name(name: [u8]) -> bool {
+    for b in name { if b == 0 { return false } }
+    name.len() > 0 && !dot_name(name)
+}
+
 @inline
 pub fn fold(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
 

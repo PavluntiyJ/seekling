@@ -8,6 +8,9 @@
 - Seekling can look for a new version once a day. It asks first, sends nothing about you, and opens the download page only when you choose to. **Look for new versions** in the gear menu switches it on or off.
 - The path column shrinks to make room when you enable another column.
 - Building an index, `path:` and `ext:` searches, and looking for text in files and Office documents are faster. The numbers are in `PERFORMANCE.md`.
+- Results of `attrib:` searches refresh when a file's attributes change. A file that was no longer hidden used to stay in the results of `attrib:h`.
+- When a file is renamed over one that you had opened from results, the count of the replaced file no longer comes back after a restart.
+- An unusual path reported for a drive without a change journal can no longer make the saved index unreadable, which meant building it again.
 - Built with Blood 0.0.28. Saved indexes from earlier versions still load.
 
 ## 0.2.1

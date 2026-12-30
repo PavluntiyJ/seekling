@@ -1,0 +1,7 @@
+/// Prints what the Blood engine answers, for a comparison with the Rust one. `run.ps1` builds it outside the workspace.
+Package {
+    name: "parity"
+    version: "0.0.0"
+    entry: "parity.main"
+    deps: [Dep { name: "engine" }]
+}
