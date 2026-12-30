@@ -1,0 +1,23 @@
+# The move of Seekling from Blood to Rust. `src` still holds the Blood program, which is what is released.
+[workspace]
+resolver = "3"
+members = ["crates/seekling-engine"]
+# Needs a nightly compiler and has a lock file of its own.
+exclude = ["fuzz"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+
+# `panic` stays "unwind": what a damaged document makes panic is caught where documents are read.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+# Sums of numbers out of files must not wrap around unnoticed.
+overflow-checks = true
+
+# The tests go through a lot of data.
+[profile.test]
+opt-level = 2
