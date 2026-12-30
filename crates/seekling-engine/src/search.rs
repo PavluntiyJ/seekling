@@ -246,7 +246,7 @@ fn test_row(ix: &Index, regexes: &[Regex], l: &Leaf, i: usize, ups: &[u8], sourc
         Leaf::Ext(list) => !dir && ext_hit(if_wide(raw, wide, buf), list),
         Leaf::Name { text, ascii } => (wide || *ascii) && has(if_wide(raw, wide, buf), text),
         Leaf::Exact(text) => fold_eq(if_wide(raw, wide, buf), text),
-        Leaf::Ends(text) => ends(if_wide(raw, wide, buf), &text[..text.len() - 1]),
+        Leaf::Ends(text) => ends(if_wide(raw, wide, buf), text.strip_suffix(&[0]).unwrap_or(text)),
         Leaf::Wild(text) => wild(if_wide(raw, wide, buf), text),
         Leaf::Regex(k) => regexes[*k].is_match(raw),
         Leaf::Case(text) => has_plain(raw, text),

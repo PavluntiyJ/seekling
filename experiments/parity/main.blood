@@ -110,7 +110,14 @@ priv fn query(ix: engine.Index, text: str) -> str needs { std.tasks.Tasks } {
         match l.ask {
             .Content { text, enc } => {
                 let n = engine.Needle.for_encoding(text, enc)
-                out.push(" content ${std.text.fmt_hex_u64(engine.digest(text, 0), 16)} ${n.longest}")
+                let found = Sum.new()
+                for i in 0..std.num.min(ix.len(), 200) {
+                    let hay: Vec<u8> = ix.name(i).to_vec()
+                    for c in ix.name(i) { hay.push(0); hay.push(c) }
+                    hay.push(0)
+                    found.int(if n.found(hay) { 1 } else { 0 })
+                }
+                out.push(" content ${std.text.fmt_hex_u64(engine.digest(text, 0), 16)} ${n.longest} ${found.done()}")
             }
             .Created { lo, hi } => out.push(" created $lo $hi")
             .Accessed { lo, hi } => out.push(" accessed $lo $hi")
@@ -218,7 +225,14 @@ priv fn follow(mut ix: engine.Index, mut r: Reader) -> str {
     let live: Vec<str> = []
     for i in 0..ix.len() { if !ix.is_dead(i) { live.push("${ix.path(i)} ${ix.flags[i]} ${ix.size[i]}") } }
     live.sort()
-    "${s.done()} ${live.len()} live ${std.text.fmt_hex_u64(engine.digest(std.bytes.of_str(std.text.join(live, "\n")), 0), 16)}"
+    let have: Vec<str> = []
+    for i in 0..ix.len() { if !ix.is_dead(i) && ix.parent[i] != engine.NONE { have.push("${ix.path(i)} ${if ix.is_dir(i) { "1" } else { "0" }}") } }
+    let want: Vec<str> = []
+    for p in paths { want.push("X:\\$p ${if there.lookup(p) ?? false { "1" } else { "0" }}") }
+    have.sort()
+    want.sort()
+    let right = if std.text.join(have, "\n") == std.text.join(want, "\n") { "right" } else { "wrong" }
+    "$right ${s.done()} ${live.len()} live ${std.text.fmt_hex_u64(engine.digest(std.bytes.of_str(std.text.join(live, "\n")), 0), 16)}"
 }
 
 /// Lines with one verb each, for the counts of opened files and one's own filters.

@@ -139,7 +139,16 @@ fn query(ix: &Index, text: &str) -> String {
         let _ = match &l.ask {
             Ask::Content { text, enc } => {
                 let text: &[u8] = text.as_ref();
-                write!(out, " content {} {}", hex(text), Needle::for_encoding(text, *enc).longest)
+                let needle = Needle::for_encoding(text, *enc);
+                // Each name, and then the same as UTF-16 of both kinds if it is ASCII.
+                let mut found = Sum::default();
+                for i in 0..ix.len().min(200) {
+                    let mut hay = ix.name(i).to_vec();
+                    hay.extend(ix.name(i).iter().flat_map(|&c| [0, c]));
+                    hay.push(0);
+                    found.int(u64::from(needle.found(&hay)));
+                }
+                write!(out, " content {} {} {}", hex(text), needle.longest, found.done())
             }
             Ask::Created { lo, hi } => write!(out, " created {lo} {hi}"),
             Ask::Accessed { lo, hi } => write!(out, " accessed {lo} {hi}"),
@@ -213,7 +222,8 @@ fn above(path: &str) -> &str {
     path.rsplit_once('\\').map_or("", |p| p.0)
 }
 
-/// Events, then the paths that are there afterwards. A new folder is filled in as a scan would.
+/// Events, then the paths that are there afterwards. A new folder is filled in as a scan would. Says whether the index is right:
+/// whether it has these paths and no others.
 fn follow(ix: &mut Index, r: &mut Reader) -> String {
     let events: Vec<Event> = (0..r.int(4)).map(|_| Event { kind: r.int(4) as u32, path: r.text() }).collect();
     let mut paths = Vec::new();
@@ -255,7 +265,15 @@ fn follow(ix: &mut Index, r: &mut Reader) -> String {
     let mut live: Vec<String> =
         (0..ix.len()).filter(|&i| !ix.is_dead(i)).map(|i| format!("{} {} {}", ix.path(i), ix.flags[i], ix.size[i])).collect();
     live.sort();
-    format!("{} {} live {}", s.done(), live.len(), hex(live.join("\n").as_bytes()))
+    let mut have: Vec<String> = (0..ix.len())
+        .filter(|&i| !ix.is_dead(i) && ix.parent[i] != NONE)
+        .map(|i| format!("{} {}", ix.path(i), u8::from(ix.is_dir(i))))
+        .collect();
+    let mut want: Vec<String> = paths.iter().map(|(p, dir)| format!("X:\\{p} {}", u8::from(*dir))).collect();
+    have.sort();
+    want.sort();
+    let right = if have == want { "right" } else { "wrong" };
+    format!("{right} {} {} live {}", s.done(), live.len(), hex(live.join("\n").as_bytes()))
 }
 
 /// Lines with one verb each, for the counts of opened files and one's own filters.

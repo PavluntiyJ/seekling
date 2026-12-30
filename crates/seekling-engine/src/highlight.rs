@@ -37,7 +37,7 @@ fn collect(q: &Query, at: u32, neg: bool, out: &mut Vec<Term>) {
     let (text, exact) = match leaf {
         Some(Leaf::Name { text, .. } | Leaf::StartWith(text) | Leaf::EndWith(text) | Leaf::Exact(text)) => (&text[..], false),
         Some(Leaf::WholeWord { text, exact_case }) => (&text[..], *exact_case),
-        Some(Leaf::Ends(text)) => (&text[..text.len() - 1], false),
+        Some(Leaf::Ends(text)) => (text.strip_suffix(&[0]).unwrap_or(text), false),
         Some(Leaf::Case(text)) => (&text[..], true),
         Some(Leaf::Path(text)) => (text.get(last_slash(text) + 1..).unwrap_or(text), false),
         _ => return,

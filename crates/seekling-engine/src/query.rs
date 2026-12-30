@@ -129,7 +129,8 @@ pub const SAME_MODIFIED: u32 = 4;
 pub const SAME_NAME_PART: u32 = 8;
 pub const SAME_ATTRIB: u32 = 16;
 
-#[derive(Clone, Debug, Default)]
+/// Made by `parse`, so there is always a node at `root`.
+#[derive(Clone, Debug)]
 pub struct Query {
     /// All of these must hold too, whatever the nodes say.
     pub late: Vec<Late>,
@@ -198,7 +199,8 @@ pub fn parse(text: &str, now: Now) -> Result<Query, BadQuery> {
 
 /// The rows that pass both queries. Errors are about `text`; `filter` is the program's own.
 pub fn parse_both(filter: &str, text: &str, now: Now) -> Result<Query, BadQuery> {
-    let mut p = Parser { src: filter.into(), at: 0, depth: 0, groups: 0, nots: 0, sealed: 0, either: None, q: Query::default(), now };
+    let q = Query { late: vec![], dupe: 0, limit: 0, leaves: vec![], nodes: vec![], regexes: vec![], root: 0, counted: vec![] };
+    let mut p = Parser { src: filter.into(), at: 0, depth: 0, groups: 0, nots: 0, sealed: 0, either: None, q, now };
     let a = if filter.is_empty() { None } else { Some(p.all()?) };
     p.src = text.into();
     p.at = 0;

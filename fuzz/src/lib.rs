@@ -4,8 +4,10 @@ use seekling_engine::ntfs::{Mft, mft_runs, runs, touched, usn_records};
 use seekling_engine::*;
 use std::sync::atomic::AtomicU64;
 
-/// All targets by name.
-pub const TARGETS: [(&str, fn(&[u8])); 5] = [("index", index), ("pdf", pdf), ("zip", zip), ("efu", efu), ("ntfs", ntfs)];
+/// A name, and what it does with the bytes.
+type Target = (&'static str, fn(&[u8]));
+
+pub const TARGETS: [Target; 6] = [("index", index), ("pdf", pdf), ("zip", zip), ("efu", efu), ("ntfs", ntfs), ("release", release)];
 
 /// An index file. Its checksum is put right first, because no fuzzer would find one and anybody can compute it.
 pub fn index(data: &[u8]) {
@@ -53,6 +55,11 @@ pub fn efu(data: &[u8]) {
     for (_, ix) in read_efu(data, "C:\\lists").unwrap_or_default() {
         assert!(load(&save(&ix)).is_ok(), "an index made of a list can be saved and loaded");
     }
+}
+
+/// What GitHub says about the newest release.
+pub fn release(data: &[u8]) {
+    let _ = newer_release(data, "0.2.1");
 }
 
 /// The first byte says what the rest is: journal records, reports about a folder, cluster runs or file records.
