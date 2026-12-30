@@ -13,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QMenu;
 class QProgressBar;
+class QPushButton;
 class QSystemTrayIcon;
 class QTreeView;
 
@@ -85,6 +86,7 @@ private:
     QTreeView *list_;
     QLabel *status_, *note_, *news_text_;
     QProgressBar *busy_;
+    QPushButton *choose_;
     QFrame *news_bar_;
     QMenu *menu_, *row_menu_, *searches_;
     QAction *counting_, *hidden_, *updates_, *tray_action_;
