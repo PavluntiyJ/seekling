@@ -165,19 +165,18 @@ Under **View**, enable **Times Opened column**, turn off **Count what I open** o
 
 ## Build from source
 
-Seekling is a native Windows app written in [Blood](https://github.com/anomalyco/blood).
-Use **PowerShell 7**, **MSVC 2022 Build Tools** with a Windows SDK and **Node.js 22.15+** to unpack LLVM.
+Seekling is written in [Rust](https://www.rust-lang.org), with a plain Win32 window on Windows and a Qt window on Linux.
+On Windows, use **PowerShell 7**, **rustup** and **MSVC 2022 Build Tools** with a Windows SDK.
 [Contributing](CONTRIBUTING.md#set-up) has the commands that install them.
 
 ```powershell
-.\scripts\bootstrap.ps1
 .\scripts\dev.ps1
 .\scripts\ci.ps1 -Quick
 ```
 
-Bootstrap downloads the pinned toolchain and library and verifies their hashes. `dev.ps1` builds and starts the app.
+`dev.ps1` builds and starts the app. The first build fetches the pinned compiler and libraries.
 Without `-Quick`, `ci.ps1` also makes a release build, runs benchmarks and drives real windows on your desktop,
-which take the focus while it runs.
+which take the focus while it runs. On Linux, `scripts/linux.sh package` builds the window and `sf`, tests the window and makes the archive.
 
 <details>
 <summary><strong>Development and verification scripts</strong></summary>
@@ -186,23 +185,24 @@ which take the focus while it runs.
 | --- | --- |
 | `dev.ps1` | Build and launch the app. |
 | `build.ps1` | Build the release programs. |
-| `test.ps1` · `lint.ps1` · `format.ps1` | Run tests, lint or whitespace checks. |
+| `test.ps1` · `lint.ps1` · `format.ps1` | Run the tests, Clippy, or the format check (`-Fix` formats). |
 | `benchmark.ps1` | Run synthetic benchmarks with up to 10 million files. |
 | `smoke.ps1` | Time the real window. `-AllDrives` includes drives without a journal. |
 | `ui.ps1` | Check accessibility, scaling, selection, opening files and DLL loading. |
 | `actions.ps1` | Check file operations, watched sources, concurrent starts, memory and handle use. |
 | `headless.ps1` | Run a window check on a hidden desktop at low priority. |
 | `install-test.ps1` | Exercise installation and removal with temporary stand-ins. |
-| `mutants.ps1` | Introduce one bug at a time to see whether tests catch it. |
+| `mutants.ps1` | Introduce one bug at a time to see whether the engine's tests catch it (needs cargo-mutants). |
 | `release.ps1` | Run all checks and create the ZIP and checksums in `dist`. |
 | `release-notes.ps1` | Preview the GitHub release notes for the version in `VERSION`. |
+| `notices.ps1` | Write `THIRD-PARTY-NOTICES.md` after a library was added or removed. |
 | `clean.ps1` | Remove build output. |
 
 GitHub Actions runs quick checks and a release build on pushes to `main` and pull requests.
-Run the window checks locally. The prototypes in `experiments/` are outside CI.
+Run the window checks locally.
 
 </details>
 
 [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-[MIT license](LICENSE) · The release archive includes notices for Blood and Unicode.
+[MIT license](LICENSE) · [Notices](THIRD-PARTY-NOTICES.md) of the libraries in the programs

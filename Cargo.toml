@@ -1,4 +1,4 @@
-# The move of Seekling from Blood to Rust. `src` still holds the Blood program, which is what is released.
+# Seekling: the engine, what it asks of Windows and of Linux, the window for Windows, and `sf`.
 [workspace]
 resolver = "3"
 members = ["crates/*"]

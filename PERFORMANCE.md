@@ -3,6 +3,42 @@
 Unless a section says otherwise, measured on 2026-12-26 with version 0.1.1 (then called SwiftFind) on one machine: Ryzen 7 9700X (8 cores), 32 GB RAM, Windows 11 Pro
 build 26300. Other machines will differ. Repeat with `scripts\benchmark.ps1` and `scripts\smoke.ps1`.
 
+## In Rust, on Windows
+
+Measured on 2026-12-30 on the same machine: the last build in Blood (commit cb3009f) and the same program in Rust. `sf bench 1000000`, medians of three runs each, taken in turns, in ms, with other
+programs open.
+
+| Made-up index, 1M files | Blood | Rust |
+|---|---|---|
+| Build | 161 | 138 |
+| Load | 27 | 20 |
+| Search median | 1.3 | 1.0 |
+| Search p95 | 4.3 | 2.4 |
+| `path:shader` | 4.5 | 2.6 |
+| Sort by size | 14 | 14 |
+| Sort by path | 17 | 14 |
+| Private memory | 98 MB | 68 MB |
+
+The real window in Rust, one run of `scripts\smoke.ps1` with 2.0 million files, without the drive that has no journal: later starts show the window after 48 ms and results after 64 ms, scrolling a page 6.3 ms.
+A new file is seen after 0.1 s, a renamed or deleted one after 0.4 s. No processor time was measured at rest; with a query that matches most files on screen, 4.4% of one core.
+Memory: 156 MB working set, 133 MB private.
+
+## In Rust, on Linux
+
+One run each of `sf bench 1000000` on a machine of GitHub (AMD EPYC 7763, 4 threads, Ubuntu 24.04), on 2026-12-30. Such machines are shared, so small differences mean nothing; the larger ones have not been looked into.
+
+| Made-up index, 1M files | Blood | Rust |
+|---|---|---|
+| Load | 88 | 67 |
+| Search median | 5.6 | 5.5 |
+| Search p95 | 10 | 12 |
+| A regular expression | 7.7 | 12 |
+| Sort by size | 29 | 46 |
+| Sort by path | 24 | 39 |
+| Rename 1000 folders | 3.3 | 4.8 |
+
+There, indexing `/usr/share` took 305 ms with Blood and 274 ms with Rust, and looking for a word in all `.py` files 133 and 58 ms, best of five.
+
 ## Faster engine, on Linux
 
 Measured on 2026-12-30 on a Ryzen 7 9700X (8 cores), 32 GB RAM, Fedora 45, Linux 7.3, Blood 0.0.25: the engine before and after this change with the same benchmark,

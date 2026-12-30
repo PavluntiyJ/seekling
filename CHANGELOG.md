@@ -11,7 +11,7 @@
 - Results of `attrib:` searches refresh when a file's attributes change. A file that was no longer hidden used to stay in the results of `attrib:h`.
 - When a file is renamed over one that you had opened from results, the count of the replaced file no longer comes back after a restart.
 - An unusual path reported for a drive without a change journal can no longer make the saved index unreadable, which meant building it again.
-- Built with Blood 0.0.28. Saved indexes from earlier versions still load.
+- **Seekling is now written in Rust** instead of Blood. Saved indexes, settings and counts from earlier versions still load.
 
 ## 0.2.1
 

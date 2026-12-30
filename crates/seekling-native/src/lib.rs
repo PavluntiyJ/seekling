@@ -1,5 +1,4 @@
-//! What Seekling asks of Windows: volumes, folder listings, the change journal, the MFT and what is in files. It is a port of
-//! `src/native`, which is written in Blood.
+//! What Seekling asks of Windows: volumes, folder listings, the change journal, the MFT and what is in files.
 #![cfg(windows)]
 
 mod journal;

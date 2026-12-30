@@ -250,7 +250,7 @@ fn a_folder_that_left_is_not_taken_for_the_new_one_in_its_place() {
     assert_eq!(ix.live(), 3);
 }
 
-/// Not in the Blood version, which leaves the file in the index when the batch is long.
+/// Up to 0.2.1 the file stayed in the index when the batch was long.
 #[test]
 fn a_folder_takes_the_place_of_a_file_in_a_batch_of_any_length() {
     for others in [0, 100] {

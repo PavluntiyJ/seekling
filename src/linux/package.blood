@@ -1,7 +1,0 @@
-/// `sf` for Linux, which is also what the window runs behind it. It shares `engine` with the Windows programs and nothing else.
-Package {
-    name: "linux"
-    entry: "linux.main"
-    deps: [Dep { name: "engine" }]
-    ffi: Ffi { symbols: ["inotify_init1", "inotify_add_watch", "inotify_rm_watch", "poll", "eventfd", "read", "write", "close", "statx"] }
-}

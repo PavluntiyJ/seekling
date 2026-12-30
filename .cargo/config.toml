@@ -1,0 +1,4 @@
+# The C runtime goes into the programs. VCRUNTIME140.dll is no part of Windows, so without this they would not start on a computer
+# where nothing else has installed it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,5 +1,4 @@
-//! These tests change real files, but only inside a temporary folder of their own. Each has the name of the test in `src/native`
-//! that it was ported from.
+//! These tests change real files, but only inside a temporary folder of their own.
 
 mod files;
 mod probe;

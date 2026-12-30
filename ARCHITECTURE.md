@@ -1,15 +1,16 @@
 # Architecture
 
 ```
-Seekling.exe (src/app)                  sf.exe (src/cli)
+Seekling.exe (seekling-app)             sf.exe (seekling-cli)
   window thread   search thread   index threads (journal drives, other drives)
         \              |              /
           Db: one index per drive, behind a mutex
                        |
-     src/native: volumes, folder scan, change journal     src/engine: index, query, search, file
+  seekling-native: volumes, folder scan, change journal     seekling-engine: index, query, search, file
 ```
 
-`engine` has no host access at all; its package declares no capabilities. `native` and `app` hold the Win32 calls.
+The programs are written in Rust; each part is a package under `crates`. The engine makes no calls to the system at all. `seekling-native` and `seekling-app` hold the Win32 calls, each
+in a few modules that may use `unsafe`. Up to version 0.2.1 Seekling was written in Blood. Index files, settings and counts of that time are read as they are.
 
 ## Index
 
@@ -92,8 +93,8 @@ a rebuild ask each time, and "No" goes on with the other drives. The index file 
 
 ### Watching them
 
-While the program runs, `ReadDirectoryChangesW` reports what happens on such a drive (`src/native/watch.blood`). Windows writes into the 1 MB buffer on its own, so that memory
-is freed only after the call was cancelled and Windows said it is done with it. The reports are taken as hints (`src/engine/follow.blood`): each path is looked up on the disk once, outside the lock, and only what is
+While the program runs, `ReadDirectoryChangesW` reports what happens on such a drive (`watch.rs` in `seekling-native`). Windows writes into the 1 MB buffer on its own, so that memory
+is freed only after the call was cancelled and Windows said it is done with it. The reports are taken as hints (`follow.rs` in the engine): each path is looked up on the disk once, outside the lock, and only what is
 there counts. Folders that moved are the exception, since nothing is said about what is in them; their row is hung elsewhere. A folder that is new is listed by itself.
 A random test compares the result with a fresh scan.
 
@@ -102,15 +103,15 @@ Drives on USB, FireWire and card readers are not watched, because an open handle
 
 ## Window
 
-Plain Win32 written in Blood: a native title bar, edit box, owner-drawn buttons and a virtual list view that asks for each visible cell. There is no C shim.
+Plain Win32: a native title bar, edit box, owner-drawn buttons and a virtual list view that asks for each visible cell.
 
-Blood's own UI package was tried first. A trivial window with it used 122 MB of memory and took 675 ms to appear, against goals of 75 MB per million files and 500 ms. It
+A UI toolkit, the one of Blood, was tried first. A trivial window with it used 122 MB of memory and took 675 ms to appear, against goals of 75 MB per million files and 500 ms. It
 also delivered no right-clicks. The Win32 window appears in about 50 ms.
 
 Mica is used for the title bar only. GDI text over Mica loses its opacity, so the rest is drawn in matching solid colours.
 
 There is one instance per data folder, held by a named mutex until everything is saved. At log-off Windows may end the process as soon as
-`WM_ENDSESSION` is answered, so a window subclass saves the settings and waits up to four seconds for the indexes before it answers.
+`WM_ENDSESSION` is answered, so the window procedure saves the settings and waits up to four seconds for the indexes before it answers.
 
 Windows can call the window procedure again while it is running. `Look`, a plain copyable struct with handles and colours, is copied out at each entry. `Data` is opened only
 briefly; a nested call finds it taken and falls through to the default, or for new results, asks to be called again.
@@ -165,9 +166,9 @@ list and the root, because a list may hold paths of a `C:` that has nothing to d
 
 ## Linux
 
-`src/linux` is `sf` for Linux: `index`, `search`, `volumes`, and `serve`, which the window in `src/qt` talks to over a pipe. The window is C++ with Qt Widgets,
-because that gives it the look, the dialogs and the accessibility of the desktop, and a crash in one of the two can't take the other along. It uses `engine` unchanged and nothing from
-`native`. Its tests are marked for Linux, so the Windows checks leave them out.
+`seekling-linux` is behind `sf` for Linux: `index`, `search`, `volumes`, and `serve`, which the window in `src/qt` talks to over a pipe. The window is C++ with Qt Widgets,
+because that gives it the look, the dialogs and the accessibility of the desktop, and a crash in one of the two can't take the other along. It uses the engine unchanged and nothing from
+`seekling-native`. On Windows it is empty, so its tests run only on Linux.
 
 - The root of an index is `\`, and the engine joins names with `\` as always, so `path:` and `infolder:` need no second version.
   Only `path_of` writes `/`. A name that holds a `\` itself is printed right, but `path:` can't tell it from a folder; `exact:` finds it.
@@ -181,19 +182,19 @@ because that gives it the look, the dialogs and the accessibility of the desktop
   that overflowed, causes a new scan, with a rest of ten times its length (0.5 to 60 seconds) before the next. F5 never waits. Once a quarter of the rows are dead, the index is made anew.
 - Every folder needs a watch of its own. At most half of what the user may have are used (`max_user_watches`), and the rest of the folders are
   counted in the `state` line, so that the window can say that changes there are not seen.
-- The disk is read without the lock on the index, so a slow disk doesn't hold up a search. `src/linux/serve.blood` describes the lines on the pipe.
+- The disk is read without the lock on the index, so a slow disk doesn't hold up a search. `serve.rs` describes the lines on the pipe.
 - A search that asks the disk keeps the records of its results and not their rows, because files go on changing meanwhile. Only a new scan gives records other numbers, and then the search is made again.
   Documents share 1 GiB for unpacking, counted by the most that each could need, so a few made for it can't take all the memory on a computer with many cores.
 - The window asks for the rows on screen only, 256 at a time. After a change of the index row numbers mean nothing any more, so it searches again and selects the same paths.
   Before anything is done with files, every selected row has to be there; otherwise nothing is done at all.
 - Names are bytes. One that isn't UTF-8 is found and shown, but not opened, moved or renamed, because Qt would turn it into another name.
-- `src/engine/alike.blood` lists files and what searches find among them. The tests make those files on Windows and on Linux, and both have to find just that.
+- `alike.rs` in the engine lists files and what searches find among them. The tests make those files on Windows and on Linux, and both have to find just that.
 - `sf serve` keeps the counts of opened files in `runs.txt` beside the index; the window says what was opened or renamed. Capitals matter there, and a
   path that isn't UTF-8 or has a line break or a backslash in it is not counted. Saved searches and own filters are in the window's `settings.ini`, and it tells `sf serve` the filters.
 
 ## PDF
 
-`src/engine/pdf.blood` doesn't use the table of objects at the end of a file, which is often damaged, but looks for the objects themselves. From the pages it follows only what text needs: the
+`pdf.rs` in the engine doesn't use the table of objects at the end of a file, which is often damaged, but looks for the objects themselves. From the pages it follows only what text needs: the
 content, fonts with their `ToUnicode` maps, and drawings used on the page. The result says whether it is whole. If not, only a hit counts, since "not in there" can't be known.
 
 ## Dates on the screen

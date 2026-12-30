@@ -16,7 +16,7 @@ offset; no filter or other code of another program is loaded for it, for PDFs ne
 It makes one kind of network connection of its own, and only after you said yes: once a day it asks `api.github.com` over HTTPS for the newest release. The request has the
 name of the program and nothing about you or your files; GitHub sees your address, as with any web page. Three numbers are taken from the answer, the download page is fixed in the program, and
 nothing is downloaded or run. The gear menu switches it off. A network drive that you switched on is read through Windows, as Explorer does; until then nothing on it is touched. The same goes for
-folders and file lists on a server that you added: they are opened when the program starts, and Windows then signs in to that server as you. `WS2_32.dll` is in the import table because Blood's runtime links it.
+folders and file lists on a server that you added: they are opened when the program starts, and Windows then signs in to that server as you.
 
 On Linux the same rules hold. The index is kept in `~/.local/share/seekling`, which only you can read. Links are never followed, pipes and devices never opened, and file systems on servers are left out unless
 you choose a folder on one. The window and `sf serve` talk through a private pipe. On the session bus the window offers one call, which brings it to the front.
@@ -67,5 +67,5 @@ it with planted copies. Version 0.1.0 lacked this. It does not help against some
 - Any program running as you can read the index or send messages to the window. It could do the same with Explorer.
 - "More options" loads other programs' Explorer extensions into Seekling. The normal menu does not.
 - Programs are not signed, so SmartScreen may warn about them. Check `SHA256SUMS.txt`, or the build provenance of the ZIP with `gh attestation verify`; the [README](README.md#get-started) shows how.
-- Blood 0.0.28 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.
-- On Linux, Blood can't make position-independent programs yet, so the code of `sf` is always at the same address. The window is one, with stack protection and read-only relocations.
+- Both programs are written in Rust, with its bounds checks, and with checks for numbers that overflow in release builds too. The few modules that call the system may use `unsafe`, where the compiler can't rule out memory errors; [AGENTS.md](AGENTS.md) names them. The window for Linux is C++.
+- They contain a few libraries of others, which `THIRD-PARTY-NOTICES.md` names. `Cargo.lock` pins them by hash.

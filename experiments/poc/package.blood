@@ -1,7 +1,0 @@
-Package {
-    name: "poc"
-    ffi: Ffi {
-        symbols: ["*"]
-        windows: Link { libs: ["user32", "gdi32", "kernel32"] }
-    }
-}

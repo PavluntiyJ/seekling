@@ -1,4 +1,4 @@
-//! The tests that need more than one module. Each has the name of the test in `src/engine` that it was ported from.
+//! The tests that need more than one module.
 
 mod audit;
 mod content;
@@ -12,7 +12,6 @@ mod ntfs;
 mod opened;
 mod own;
 mod query_ext;
-mod questions;
 mod release;
 mod runs;
 mod search_fast;

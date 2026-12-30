@@ -1,4 +1,4 @@
-// Talks to `sf serve`, which has the index. The lines are described in src/linux/serve.blood.
+// Talks to `sf serve`, which has the index. The lines are described in crates/seekling-linux/src/serve.rs.
 #pragma once
 #include <QByteArray>
 #include <QList>
