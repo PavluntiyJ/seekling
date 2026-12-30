@@ -63,8 +63,8 @@ search. So put something with them that leaves few files, such as `ext:` or `pat
 
 ## Filters of your own
 
-Type `work:=path:projects !ext:tmp` and press Ctrl+H to keep it. From then on `work:` stands for that search: `work: report`, `!work:`. `work:=` with nothing after it and
-Ctrl+H takes it away. Names have 2 to 20 letters, digits, `-` or `_`. In `settings.ini` they are the `filter=` lines.
+Type `work:=path:projects !ext:tmp` and press Ctrl+H (Ctrl+D on Linux) to keep it. From then on `work:` stands for that search: `work: report`, `!work:`. `work:=` with nothing after it and
+the same key takes it away. Names have 2 to 20 letters, digits, `-` or `_`. In `settings.ini` they are the `filter=` lines.
 
 ## More rules
 
@@ -81,6 +81,6 @@ wildcards there or after `path:`.
 
 ## Saved and recent searches
 
-Ctrl+H, or the gear menu, saves the search in the box, forgets it again, and brings back a saved or recent one. Up to 50 are saved, as `saved=` lines in
+Ctrl+H, or Ctrl+D on Linux, saves the search in the box, forgets it again, and brings back a saved or recent one. Up to 50 are saved, as `saved=` lines in
 `settings.ini`. A search counts as recent once you opened, showed or copied one of its results; the last 20 are kept in memory only and are gone when
 the program ends.

@@ -25,7 +25,7 @@ pub struct Db {
     pub gen: u64
     /// The query on screen, so that only changes that matter refresh it.
     pub watch: Option<engine.Query>
-    pub runs: Runs = Runs {}
+    pub runs: engine.Runs = engine.Runs {}
 }
 
 /// `by_runs` sorts by how often files were opened, and `sort` is by name then. `most` is how many files may be asked about, less only in tests.
@@ -74,6 +74,10 @@ pub struct Mail {
     /// How many index threads have saved what they had and ended.
     pub done: u64 = 0
     pub quit: bool = false
+    /// Whether to look for a newer version, the day that was last done, and the version found, if it is newer than this one.
+    pub updates: bool = false
+    pub checked: u64 = 0
+    pub newer: str = ""
     /// The drives switched off, and the experimental ones switched on.
     pub skip: Vec<str> = []
     pub include: Vec<str> = []
@@ -123,7 +127,7 @@ pub const M_DATES: u32 = 0x800A
 
 /// What both threads need besides the shared state.
 @derive(Copy)
-pub struct Wires { pub hwnd: u64, pub find: u64, pub index: u64, pub slow: u64, pub dates: u64 = 0 }
+pub struct Wires { pub hwnd: u64, pub find: u64, pub index: u64, pub slow: u64, pub dates: u64 = 0, pub news: u64 = 0 }
 
 /// Wakes both index threads.
 pub fn wake(w: Wires) needs { Win } {
@@ -211,6 +215,7 @@ pub fn stop_all(mail: std.sync.Shared<std.sync.Mutex<Mail>>, stamp: std.sync.Sha
     let _ = stamp.with { s => s.fetch_add(1, .AcqRel) }
     let _ = Win.set_event(w.find)
     let _ = Win.set_event(w.dates)
+    let _ = Win.set_event(w.news)
     wake(w)
 }
 
@@ -234,7 +239,7 @@ pub fn searcher(db: std.sync.Shared<std.sync.Mutex<Db>>, mail: std.sync.Shared<s
         }
         owed = false
         if move ask is .Some(a) { last = move a }
-        let reads = asks_disk(expand(last.text, last.own))
+        let reads = asks_disk(engine.expand(last.text, last.own))
         if reads {
             mail.with_mutex { mut m => m.reading = true }
             let _ = Win.post(w.hwnd, M_STATUS, 0, 0)
@@ -367,11 +372,11 @@ priv fn sort_by_disk(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, mut out: F
 pub fn search(db: std.sync.Shared<std.sync.Mutex<Db>>, a: Ask, stamp: std.sync.Atomic<u64>, again: bool) -> Option<Found> needs { native.K32, std.sys.Clock, std.tasks.Tasks } {
     let t = std.perf.now_ns()
     let out = Found { gen: 0, mine: a.mine, bases: [], rows: [], ns: 0, error: "", again }
-    if definition(a.text) is .Some((name, query)) {
+    if engine.definition(a.text) is .Some((name, query)) {
         out.error = if query.len() > 0 { "Ctrl+H saves this as the filter $name:" } else { "Ctrl+H removes the filter $name:" }
         return .Some(out)
     }
-    let q = try { native.parse(FILTERS[a.filter].1, expand(a.text, a.own), std.sys.Clock.wall().ns / 1_000_000_000)? } catch { engine.BadQuery { why, .. } => { out.error = why; return .Some(out) } }
+    let q = try { native.parse(FILTERS[a.filter].1, engine.expand(a.text, a.own), std.sys.Clock.wall().ns / 1_000_000_000)? } catch { engine.BadQuery { why, .. } => { out.error = why; return .Some(out) } }
     out.terms = engine.highlight_terms(q)
     let lists: Vec<Vec<u32>> = []
     let keyed: Vec<engine.Sortable> = []

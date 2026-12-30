@@ -1,7 +1,7 @@
 # ![Seekling — Offline file search for Windows 11](docs/seekling.svg)
 
 <p align="center">
-  <strong><a href="https://github.com/PavluntiyJ/seekling/releases/latest">Download for Windows x64</a></strong>
+  <strong><a href="https://github.com/PavluntiyJ/seekling/releases/latest">Download for Windows or Linux x64</a></strong>
   &nbsp; · &nbsp; <a href="docs/QUERY.md">Search syntax</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">What's new</a>
   &nbsp; · &nbsp; <a href="PERFORMANCE.md">Benchmarks</a>
@@ -10,8 +10,9 @@
 **Find files and folders as you type.** Seekling indexes names, sizes and modification dates on your PC.
 Search inside a PDF, narrow the list to today's downloads, or drag a result straight into another app.
 
-Seekling runs without administrator rights or a background service. It sends no telemetry or crash reports
-and never checks for updates. It only uses the network for sources you add yourself.
+Seekling runs without administrator rights or a background service. It sends no telemetry or crash reports.
+It uses the network for sources you add yourself and, if you say yes when it asks, to look on GitHub once a day for a new version.
+It tells you about one and never installs it by itself.
 
 ## Get started
 
@@ -63,6 +64,15 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -KeepData
 ```
 
 </details>
+
+### On Linux
+
+You need an x64 processor with AVX2, glibc 2.39 and Qt 6.4 or later. Extract `Seekling-<version>-linux-x64.tar.gz` and run
+`./install.sh`: it installs for your account only, and Seekling appears in the application menu. Running the script of a newer version updates it, and
+`~/.local/lib/seekling/uninstall.sh` removes it. On the first start you choose which folders are indexed. After that the list follows changes while Seekling runs.
+
+The window uses Qt, so on KDE it looks like the other programs there. Searches are the same as on Windows, with `runcount:`,
+filters of your own and saved searches; the menu for those is on Ctrl+D, since Ctrl+H shows hidden files on Linux. For a global shortcut, add Seekling under **Shortcuts** in the settings of your desktop.
 
 ## Try a search
 

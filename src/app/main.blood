@@ -220,6 +220,7 @@ priv fn pump(h: u64) needs { Win, Com, native.K32 } {
         else if m.hwnd == h && (m.message == M_GEAR || m.message == M_TRAY_MENU) {
             if gear_menu(l, m.message == M_TRAY_MENU) { let _ = Win.destroy(h) }
         }
+        else if m.hwnd == h && m.message == M_NEWS { if m.wp == 1 { ask_updates(l) } else { take_news(l) } }
         else if m.hwnd == h && m.message == M_DRAG { drag_selected(l) }
         else if l.list != 0 && m.message >= 0x0100 && m.message <= 0x0108 && Win.send(l.list, 0x1018, 0, 0) == m.hwnd.to_i64() {
             // The box a name is edited in handles Enter and Escape itself.
@@ -252,7 +253,7 @@ priv fn release(move d: Data) -> Settings {
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    provide { std.Unsafe } { provide { Win, Procs, Com, native.K32, std.tasks.PoolTasks } {
+    provide { std.Unsafe } { provide { Win, Procs, Com, Http, native.K32, std.tasks.PoolTasks } {
         native.harden()
         let args = std.os.args()
         let exe = exe_path()
@@ -275,8 +276,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             Win.ole_uninit()
             return 1
         }
-        let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0), dates: Win.event(0, 0, 0, 0) }
-        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide), runs: Runs.parse(std.sys.Fs.read_text("$dir\\runs.txt") ?? "") })
+        let w = Wires { hwnd: l.h, find: Win.event(0, 0, 0, 0), index: Win.event(0, 0, 0, 0), slow: Win.event(0, 0, 0, 0), dates: Win.event(0, 0, 0, 0), news: Win.event(0, 0, 0, 0) }
+        let db = std.sync.Shared.new_mutex(Db { vols: [], gen: 1, watch: .None, hide: engine.Hide.new(s.hide), runs: engine.Runs.parse(std.sys.Fs.read_text("$dir\\runs.txt") ?? "") })
         // Started in the notification area, nobody is looking until the window is asked for.
         // Without the icon there, the window waits as a button in the taskbar.
         let quiet = args.contains("--hidden")
@@ -284,7 +285,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         // Copies with a data folder of their own start with Windows side by side.
         let own = args.contains("--data") || dir != full_path(data_dir([], exe))
         let run = Start { name: if own { cls.clone() } else { NAME.clone() }, line: start_line(exe, if own { .Some(dir.clone()) } else { .None }) }
-        let mail = std.sync.Shared.new_mutex(Mail { visible: !quiet, skip: s.skip.clone(), include: s.include.clone(), folders: s.folders.clone(), lists: s.lists.clone() })
+        let mail = std.sync.Shared.new_mutex(Mail { visible: !quiet, skip: s.skip.clone(), include: s.include.clone(), folders: s.folders.clone(), lists: s.lists.clone(), updates: s.updates ?? false, checked: s.checked })
         let stamp = std.sync.Shared.new_atomic<u64>(0)
         let halt = std.sync.Shared.new_atomic<u64>(0)
         let halt_slow = std.sync.Shared.new_atomic<u64>(0)
@@ -304,6 +305,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
             let finding = fork { searcher(db, mail, stamp, w) }
             let indexing = fork { indexer(db, mail, halt, w, dir, false) }
             let scanning = fork { indexer(db, mail, halt_slow, w, dir, true) }
+            let looking = fork { updater(mail, w) }
             let dating = fork { dater(db, mail, w, dir) }
             if s.tray { set_tray(l, true) }
             if quiet && !hidden { let _ = Win.show(l.h, 7) }
@@ -312,12 +314,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
                 let _ = Win.focus(l.edit)
             }
             ask(look(l.h) ?? l)
+            // Not in a copy with a data folder of its own, which is for tests and tries. The gear menu has the switch there too.
+            if !quiet && !own && s.updates is .None { let _ = Win.post(l.h, M_NEWS, 1, 0) }
             pump(l.h)
             stop_all(mail, stamp, halt, halt_slow, w)
             finding.join_ok()
             indexing.join_ok()
             scanning.join_ok()
             dating.join_ok()
+            looking.join_ok()
         }
         let settings = release(std.hot.box_into_inner<Data>(l.data))
         std.hot.box_drop<Look>(look_box)

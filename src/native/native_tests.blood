@@ -876,3 +876,54 @@ test "the buffer of a watch is not freed while Windows may still write to it" {
         assert done && kept && !e.open()
     }
 }
+
+/// What differs from the list that holds for every system.
+priv fn alike(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, K32, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    for f in engine.ALIKE_FILES {
+        let path = "$top\\${f.0.replace("/", "\\")}"
+        if f.0.ends_with("/") { std.sys.Fs.create_dir(path[0..path.len() - 1].clone())? } else { std.sys.Fs.write(path, std.bytes.of_str(f.1))? }
+    }
+    // With the folder's own path as the label the paths in the index are real ones.
+    let (rows, _) = scan(top, top, false, std.sync.Atomic.new(0u64))
+    let ix = rows.finish()
+    let stamp = std.sync.Atomic.new(1u64)
+    let out: Vec<str> = []
+    for s in engine.ALIKE_SEARCHES {
+        let q = parse("", s.0, std.sys.Clock.wall().ns / 1_000_000_000)?
+        let bits = engine.find_bits(ix, q, stamp, 1)
+        let found = engine.pick(bits, ix, engine.count_bits(bits), stamp, 1)
+        if q.late.len() > 0 {
+            let probe = Probe.new(q)
+            found.retain { r =>
+                let p: Vec<u8> = []
+                ix.path_into(r.to_u64(), mut p)
+                probe.passes(p, stamp, 1)
+            }
+        }
+        if q.dupe != 0 {
+            let keys: Vec<u64> = []
+            for r in found { keys.push(ix.twin_key(r.to_u64(), q.dupe)) }
+            let two = engine.twins(keys)
+            let kept: Vec<u32> = []
+            for i in 0..two.len() { if two[i] { kept.push(found[i]) } }
+            found = move kept
+        }
+        if q.limit > 0 { found.truncate(std.num.min(found.len(), q.limit)) }
+        let got = engine.alike_names(ix, found, "$top\\")
+        if got != s.1 { out.push("${s.0} finds $got") }
+    }
+    out
+}
+
+test "searches find what they find on Linux" {
+    provide { std.sys.Host, K32, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try alike(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            for x in v { std.sys.Stdio.eprintln(x) }
+            assert v.len() == 0
+        }
+    }
+}

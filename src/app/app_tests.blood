@@ -685,23 +685,10 @@ test "a filter button and its word mean the same" {
     for i in 0..6u64 { assert FILTERS[i + 2].1 == "ext:${engine.TYPES[i].1}" }
 }
 
-test "filters of one's own" {
-    assert definition("Work:= path:src !tmp ") == .Some(("work", "path:src !tmp")) && definition("work:=") == .Some(("work", ""))
-    // Words that mean something already, names that are none, and no name.
-    for bad in ["size:=1", "Content:=x", "video:=x", "c:=x", "a b:=x", ":=x", "work", "work:x", "a.b:=c", "abcdefghijklmnopqrstu:=x"] { assert definition(bad) is .None }
-    let own: Vec<(str, str)> = []
-    set_own(mut own, "work", "a|b")
-    set_own(mut own, "loop", "loop: work:")
-    set_own(mut own, "work", "c|d")
-    assert own.len() == 2 && own[1] == ("work", "c|d")
-    for c in [("x work: y", "x <c|d>  y"), ("WORK:", "<c|d> "), ("!work:", "!<c|d> "), ("work:foo", "<c|d> foo"), ("network: \"work: work:\" awork:", "network: \"work: work:\" awork:"), ("loop:", "<loop: work:> "), ("work:work:", "<c|d> <c|d> "), ("é work:", "é <c|d> "), ("", "")] { assert expand(c.0, own) == c.1 }
-    assert expand("work:", []) == "work:"
+test "filters of one's own are kept" {
+    let own: Vec<(str, str)> = [("work", "c|d"), ("loop", "loop: work:")]
     let s = Settings { own: own.clone() }
     assert Settings.parse(s.text()).own == own
-    set_own(mut own, "work", "")
-    assert own.len() == 1
-    for i in 0..100u64 { set_own(mut own, "f$i", "x") }
-    assert own.len() == MAX_OWN
 }
 
 test "a network drive is off until it is switched on" {

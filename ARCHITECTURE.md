@@ -163,6 +163,30 @@ and is deleted when the folder is taken out of the settings. A folder that can't
 A list is read again when its size or date changed, which is looked at every few seconds at most. It gives one index for each root in it. Those are labelled with the
 list and the root, because a list may hold paths of a `C:` that has nothing to do with the one in this computer. They are never saved.
 
+## Linux
+
+`src/linux` is `sf` for Linux: `index`, `search`, `volumes`, and `serve`, which the window in `src/qt` talks to over a pipe. The window is C++ with Qt Widgets,
+because that gives it the look, the dialogs and the accessibility of the desktop, and a crash in one of the two can't take the other along. It uses `engine` unchanged and nothing from
+`native`. Its tests are marked for Linux, so the Windows checks leave them out.
+
+- The root of an index is `\`, and the engine joins names with `\` as always, so `path:` and `infolder:` need no second version.
+  Only `path_of` writes `/`. A name that holds a `\` itself is printed right, but `path:` can't tell it from a folder; `exact:` finds it.
+- Rows are numbered as they come, because inode numbers have 64 bits. The folders above the one that was indexed get rows as well.
+- A scan enters file systems on local disks and leaves out `/proc`, `/sys`, `tmpfs`, overlays and servers, unless it starts inside one.
+  It never follows links, and it enters no folder twice, going by device and inode.
+- `sf serve` keeps its index current with `inotify`, because Btrfs and ext4 have no journal that a user may read. A report only marks the folder
+  it came from; that folder is listed again and compared with the index, so lost or reordered reports about one name do no harm.
+  If the kernel's queue overflows, everything is scanned again. A saved index does not follow anything.
+- Every folder needs a watch of its own. At most half of what the user may have are used (`max_user_watches`), and the rest of the folders are
+  counted in the `state` line, so that the window can say that changes there are not seen.
+- The disk is read without the lock on the index, so a slow disk doesn't hold up a search. `src/linux/serve.blood` describes the lines on the pipe.
+- The window asks for the rows on screen only, 256 at a time. After a change of the index row numbers mean nothing any more, so it searches again and selects the same paths.
+  Before anything is done with files, every selected row has to be there; otherwise nothing is done at all.
+- Names are bytes. One that isn't UTF-8 is found and shown, but not opened, moved or renamed, because Qt would turn it into another name.
+- `src/engine/alike.blood` lists files and what searches find among them. The tests make those files on Windows and on Linux, and both have to find just that.
+- `sf serve` keeps the counts of opened files in `runs.txt` beside the index; the window says what was opened or renamed. Capitals matter there, and a
+  path that isn't UTF-8 or has a line break or a backslash in it is not counted. Saved searches and own filters are in the window's `settings.ini`, and it tells `sf serve` the filters.
+
 ## PDF
 
 `src/engine/pdf.blood` doesn't use the table of objects at the end of a file, which is often damaged, but looks for the objects themselves. From the pages it follows only what text needs: the

@@ -1,44 +1,5 @@
 namespace app
 
-test "counts survive a round trip, and nonsense is passed over" {
-    let r = Runs {}
-    for p in ["C:\\a.txt", "C:\\Übung.txt", "c:\\A.TXT"] { r.add(p) }
-    assert r.news && r.len() == 2 && r.of("C:\\A.txt") == 2 && r.of("C:\\übung.TXT") == 1 && r.of("C:\\b") == 0
-    // The one opened last is last.
-    assert r.text() == "1\tC:\\Übung.txt\n2\tc:\\A.TXT\n"
-    let t = Runs.parse(r.text())
-    assert t.text() == r.text() && !t.news
-    assert Runs.parse("").len() == 0
-    let bad = Runs.parse("\n\t\n5\n0\tC:\\zero\n-1\tC:\\less\nx\tC:\\word\n99999999999999999999\tC:\\much\n2000000000\tC:\\more\n3\t\n4\tC:\\good\r\n\u{fffd}")
-    assert bad.text() == "4\tC:\\good\n"
-    let full = Runs.parse("1000000000\tC:\\x")
-    full.add("C:\\x")
-    assert full.of("C:\\x") == 1_000_000_000
-}
-
-test "when there are too many counts, the least used and oldest goes" {
-    let r = Runs {}
-    r.add("C:\\old often")
-    r.add("C:\\old often")
-    for i in 0..MAX_RUNS { r.add("C:\\f$i") }
-    assert r.len() == MAX_RUNS && r.of("C:\\old often") == 2 && r.of("C:\\f0") == 0 && r.of("C:\\f1") == 1
-    r.clear()
-    assert r.len() == 0 && r.news && r.text() == ""
-}
-
-test "a count follows a renamed file or folder" {
-    let r = Runs.parse("3\tC:\\dir\\a.txt\n2\tC:\\dir\n4\tC:\\dirt\\b\n7\tC:\\new\\gone\n5\tC:\\newer\n")
-    r.moved("C:\\dir", "C:\\new")
-    assert r.of("C:\\newer") == 5
-    r.moved("C:\\newer", "C:\\dirt\\b")
-    assert r.news && r.text() == "3\tC:\\new\\a.txt\n2\tC:\\new\n5\tC:\\dirt\\b\n"
-    r.moved("C:\\new", "C:\\NEW")
-    assert r.text() == "3\tC:\\NEW\\a.txt\n2\tC:\\NEW\n5\tC:\\dirt\\b\n"
-    r.news = false
-    r.moved("C:\\nothing", "C:\\else")
-    assert !r.news
-}
-
 test "results can be sorted by how often they were opened, over several drives" {
     provide { native.K32, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
         let vols: Vec<Vol> = []
@@ -48,7 +9,7 @@ test "results can be sorted by how often they were opened, over several drives" 
             for i in 0..3u32 { let _ = b.add(100 + i, 1, 5, 0, 1, 1, std.bytes.of_str("f$i${label[0..1]}")) }
             vols.push(Vol { label: label.clone(), serial: 1, ntfs: true, ix: b.finish() })
         }
-        let runs = Runs.parse("2\tC:\\f2C\n9\tD:\\f1D\n1\tE:\\f0C\n")
+        let runs = engine.Runs.parse("2\tC:\\f2C\n9\tD:\\f1D\n1\tE:\\f0C\n")
         let db = std.sync.Shared.new_mutex(Db { vols: move vols, gen: 1, watch: .None, runs: move runs })
         let stamp = std.sync.Atomic.new(1u64)
         let got: Vec<str> = []

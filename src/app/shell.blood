@@ -62,7 +62,7 @@ pub fn saved_menu(l: Look) needs { Win } {
     let text = box_text(l.edit).trim().clone()
     let (saved, recent) = std.hot.try_with_box<Data, (Vec<str>, Vec<str>)>(l.data) { d => (d.settings.saved.clone(), d.recent.clone()) } ?? ([], [])
     let own = std.hot.try_with_box<Data, Vec<(str, str)>>(l.data) { d => d.settings.own.clone() } ?? []
-    let made = definition(text)
+    let made = engine.definition(text)
     let m = Win.menu()
     if made is .Some((name, query)) { item(m, 2, if query.len() > 0 { "Save the filter $name:" } else { "Remove the filter $name:" }, false) }
     else if text.len() > 0 { item(m, 1, if saved.contains(text) { "Forget this search" } else { "Save this search" }, false) }
@@ -79,7 +79,7 @@ pub fn saved_menu(l: Look) needs { Win } {
     if id == 1 { change(l) { mut s => toggle_saved(mut s.saved, text) } }
     let pick = if id == 2 {
         let .Some((name, query)) = made else { return }
-        change(l) { mut s => set_own(mut s.own, name, query) }
+        change(l) { mut s => engine.set_own(mut s.own, name, query) }
         if query.len() > 0 { "$name: " } else { "" }
     } else if id >= 300 && id < 300 + own.len() { if made is .Some(_) { "${own[id - 300].0}: " } else { "${own[id - 300].0}: $text".trim_end().clone() } } else if id >= 100 && id < 100 + saved.len() { saved[id - 100].clone() } else if id >= 200 && id < 200 + recent.len() { recent[id - 200].clone() } else { return }
     let _ = Win.set_text(l.edit, wide(pick))
@@ -643,6 +643,52 @@ priv fn make_room(l: Look) needs { Win } {
     if all > r.r.to_i64() && path > least { let _ = Win.send(l.list, 0x101E, 1, std.num.max(path - (all - r.r.to_i64()), least)) }
 }
 
+/// Switches the look for newer versions on or off.
+priv fn set_updates(l: Look, on: bool) needs { Win } {
+    let news = std.hot.try_with_box_mut<Data, u64>(l.data) { mut d =>
+        d.settings.updates = .Some(on)
+        // Whoever switches it on wants to know now.
+        d.mail.with_mutex { mut m => m.updates = on; m.checked = 0; if !on { m.newer = "" } }
+        d.wires.news
+    } ?? 0
+    if news != 0 { let _ = Win.set_event(news) }
+}
+
+/// Asks once whether to look for newer versions.
+pub fn ask_updates(l: Look) needs { Win } {
+    let yes = tell_box(l, "Look for a new version of $NAME once a day?\n\n$NAME would ask github.com for the number of the newest version and tell you if there is one. It sends nothing about you or your files, and downloads and installs nothing by itself.\n\nYou can change this in the gear menu.", NAME, 0x24)
+    set_updates(l, yes == 6)
+}
+
+/// Opens the page with the newest version in the browser.
+priv fn open_releases(l: Look) needs { Win } {
+    let page = wide_static(engine.RELEASE_PAGE)
+    let b: Vec<u8> = Vec.filled(112, 0u8)
+    b.put_u32_le(0, 112)
+    b.put_u32_le(4, 0x100)
+    b.put_u64_le(8, l.h)
+    b.put_u64_le(24, page)
+    b.put_u32_le(48, 1)
+    let _ = Win.execute(mut b.view_of_mut())
+    if page != 0 { let _ = Win.free(page) }
+}
+
+/// The version that is newer than this one, or nothing.
+priv fn newer_now(l: Look) -> str { std.hot.try_with_box<Data, str>(l.data) { d => d.mail.with_mutex { mut m => m.newer.clone() } } ?? "" }
+
+/// Remembers that it was looked for today, and tells of a newer version, once for each. While the window is hidden, only the
+/// menu says so.
+pub fn take_news(l: Look) needs { Win } {
+    let seen = Win.visible(l.h) != 0
+    let newer = std.hot.try_with_box_mut<Data, str>(l.data) { mut d =>
+        let (day, v) = d.mail.with_mutex { mut m => (m.checked, m.newer.clone()) }
+        d.settings.checked = day
+        if v.len() == 0 || v == d.settings.told || !seen { "" } else { d.settings.told = v.clone(); v }
+    } ?? ""
+    if newer.len() == 0 { return }
+    if tell_box(l, "$NAME $newer is available. You have $VERSION.\n\nOpen the download page?", NAME, 0x44) == 6 { open_releases(l) }
+}
+
 /// The settings menu. Returns true to quit.
 pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
     let s = std.hot.try_with_box<Data, Settings>(l.data) { d => d.settings.clone() } ?? Settings {}
@@ -687,6 +733,8 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
         item(drives, 40 + i, "${v.label}  ${v.fs}$note", wanted(v.fs, v.label, s.skip, s.include))
     }
     if from_tray { item(m, 1, "Show $NAME", false); line(m) }
+    let newer = newer_now(l)
+    if newer.len() > 0 { item(m, 38, "Download $NAME $newer…", false); line(m) }
     sub(m, theme, "Theme")
     sub(m, cols_m, "View")
     sub(m, keys, "Global shortcut")
@@ -703,6 +751,7 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
     let run = std.hot.try_with_box<Data, Start>(l.data) { d => d.run.clone() } ?? Start { name: "", line: "" }
     let starting = run.name.len() > 0 && starts(run, RUN, APPROVED)
     item(m, 8, "Start with Windows", starting)
+    item(m, 39, "Look for new versions", s.updates ?? false)
     line(m)
     item(m, 3, "Check for changes\tF5", false)
     item(m, 4, "Rebuild the index", false)
@@ -798,10 +847,12 @@ pub fn gear_menu(l: Look, from_tray: bool) -> bool needs { Win } {
         let was = s.hide[id - 100].clone()
         hide(l) { mut list => list.retain { f => f != was } }
     }
+    else if id == 38 { open_releases(l) }
+    else if id == 39 { set_updates(l, !(s.updates ?? false)) }
     else if id == 3 { request(l, false) }
     else if id == 4 { request(l, true) }
     else if id == 5 { help(l) }
-    else if id == 6 { let _ = tell_box(l, "$NAME $VERSION\n\nFast, offline file name search.\nWritten in Blood. Nothing leaves this computer.", NAME, 0x40) }
+    else if id == 6 { let _ = tell_box(l, "$NAME $VERSION\n\nFast, offline file name search.\nWritten in Blood. Nothing about you or your files leaves this computer.", NAME, 0x40) }
     else if id == 7 { return true }
     else if id == 9 {
         if from_tray { bring_up(l) }

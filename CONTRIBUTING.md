@@ -59,7 +59,7 @@ GitHub Actions runs `scripts\ci.ps1 -Quick` and a release build on the pull requ
 
 ## What will not be merged
 
-- Network access of any kind in the app: updates, telemetry, crash reports.
+- Network access in the app beyond the look for a new version that the user agreed to: telemetry, crash reports, downloads, installing updates.
 - A Windows service, a scheduled task, a request for administrator rights, or anything that starts the program again on its own.
 - Scans that nobody asked for on drives where a scan costs kernel memory.
 - Test data with real file names, `settings.ini`, and index files.
