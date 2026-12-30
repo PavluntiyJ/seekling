@@ -28,9 +28,10 @@ leaving it out.** This holds for the app, the tests, and every command you type 
 Layout: `src/engine` (pure: index, query, search, file format, NTFS records), `src/native` (volumes, scan,
 journal), `src/app` (window), `src/cli` (`sf` and the benchmarks), `src/qt` (the window for Linux, C++ and Qt), `src/linux` (`sf` for Linux; `scripts/linux.sh` builds and tests it). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
 
-`crates/seekling-engine`, `crates/seekling-native` and `crates/seekling-cli` are `src/engine`, `src/native` and `src/cli` in Rust. `unsafe` is allowed only in `win32.rs` and `watch.rs` of the second. Nothing uses them yet: Seekling moves to Rust part by part, and until `src/app` has moved
+`crates/seekling-engine`, `seekling-native`, `seekling-app` and `seekling-cli` are `src/engine`, `src/native`, `src/app` and `src/cli` in Rust. `unsafe` is allowed only in `simd.rs` of the first, `win32.rs` and `watch.rs` of the second and `win/` of the third. Seekling moves to Rust part by part, and until `src/linux` has moved too
 the Blood code is what is released. Check it with `cargo test` and `cargo clippy --all-targets -- -D warnings`, and with `experiments\parity\run.ps1`, which compares its
-answers with those of the Blood engine. [fuzz/README.md](fuzz/README.md) says how to fuzz it.
+answers with those of the Blood engine. To check the window, copy `scripts`, `VERSION` and the two programs from `target\release` (into `build\bin`) to a folder of their own and run
+`scripts\headless.ps1` with `ui.ps1`, `actions.ps1` or `smoke.ps1` there, one at a time: each makes a drive that the others would index. [fuzz/README.md](fuzz/README.md) says how to fuzz it.
 
 After changing tests or the code they cover, run `scripts\mutants.ps1`. Before a commit run `scripts\ci.ps1 -Quick`; before a release `scripts\release.ps1`, which runs everything.
 `scripts\bootstrap.ps1 -Hooks` makes Git run the quick checks for you.

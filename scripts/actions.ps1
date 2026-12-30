@@ -115,6 +115,8 @@ try {
         Set-Content "$slow\words.txt" 'Zebra crossing'; Set-Content "$slow\in\words.txt" 'nothing'
         # Such results don't refresh themselves, so the index has to know the files first.
         Set-Query $app 'words'
+        # The list has two rows already, from the search before.
+        Start-Sleep -Milliseconds 60
         Wait-Until { (Get-Rows $app) -eq 2 } 'two files of one name are there'
         Set-Query $app 'mine: content:ZEBRA'
         Wait-Until { (Get-Rows $app) -eq 1 } 'a file is found by its contents'

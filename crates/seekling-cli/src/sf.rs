@@ -4,9 +4,8 @@ use rayon::prelude::*;
 use seekling_engine::bench::{bench_ms, bench_start, bench_update};
 use seekling_engine::*;
 use seekling_native as native;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -130,20 +129,8 @@ fn load_from(path: &str, out: &mut dyn Write) -> Result<Index, Stop> {
     Ok(ix)
 }
 
-/// Writes a file under another name first, so that nobody finds half of it and the old one stays if this fails.
 pub fn write_whole(path: &str, data: &[u8]) -> Result<(), Stop> {
-    let mut part = PathBuf::from(path).into_os_string();
-    part.push(format!(".{}.tmp", std::process::id()));
-    let part = Path::new(&part);
-    let write = || {
-        let mut f = File::create_new(part)?;
-        let done = f.write_all(data).and_then(|()| f.sync_all());
-        drop(f);
-        done.and_then(|()| fs::rename(part, path)).inspect_err(|_| {
-            let _ = fs::remove_file(part);
-        })
-    };
-    write().map_err(|e| Stop::File(path.into(), e))
+    native::write_whole(path, data).map_err(|e| Stop::File(path.into(), e))
 }
 
 fn search(file: &str, query: &[&str], network: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Stop> {

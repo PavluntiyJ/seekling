@@ -116,6 +116,8 @@ try {
         Remove-Item "$live\$id-two.txt"
         $r.delete_seen_ms = Wait-Rows $app { $args[0] -eq 0 }
         Set-Query $app 'regex:('
+        # The list is empty already, from the search before.
+        Start-Sleep -Milliseconds 60
         [void](Wait-Rows $app { $args[0] -eq 0 })
         if ((Get-Status $app 4) -ne 'the regular expression is not valid') { throw "a bad pattern shows: $(Get-Status $app 4)" }
         # Every filter has to work with every kind of query.
