@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.pavluntiyj.seekling</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Seekling</name>
+  <summary>Find files and folders as you type</summary>
+  <developer id="io.github.pavluntiyj"><name>PavluntiyJ</name></developer>
+  <description>
+    <p>Seekling indexes the names, sizes and dates of your files and shows matches while you type. The list follows changes on the disk.</p>
+    <p>It can also look inside text files, PDFs and Office documents. Nothing about you or your files leaves your computer.</p>
+  </description>
+  <launchable type="desktop-id">io.github.pavluntiyj.seekling.desktop</launchable>
+  <url type="homepage">https://github.com/PavluntiyJ/seekling</url>
+  <url type="bugtracker">https://github.com/PavluntiyJ/seekling/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

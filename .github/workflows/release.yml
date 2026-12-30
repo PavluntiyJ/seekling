@@ -21,8 +21,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A job of its own without rights to write anything, on the oldest system the program is meant for.
+  linux:
+    name: Build and test (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Compiler and Qt
+        run: sudo apt-get update && sudo apt-get install -y clang lld cmake ninja-build qt6-base-dev libgl1-mesa-dev
+
+      - name: Bootstrap pinned toolchain
+        run: scripts/linux.sh bootstrap
+
+      - name: Tests
+        run: scripts/linux.sh test
+
+      - name: Build, test the window and package
+        run: scripts/linux.sh package
+
+      - name: Install and uninstall
+        run: scripts/linux-install-test.sh
+
+      - name: Hand over the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/Seekling-*-linux-x64.tar.gz
+          if-no-files-found: error
+
   build-release:
     name: Build, verify, attest, and draft release
+    needs: linux
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -76,11 +113,25 @@ jobs:
         shell: pwsh
         run: ./scripts/release.ps1 -SkipChecks
 
+      - name: Take the Linux archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: dist
+
+      - name: Add it to the checksums
+        shell: pwsh
+        run: |
+          $f = "dist/Seekling-${{ steps.ver.outputs.version }}-linux-x64.tar.gz"
+          $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+          Add-Content dist/SHA256SUMS.txt "$hash  $(Split-Path -Leaf $f)"
+
       - name: Attest build provenance for zip and checksums
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/Seekling-${{ steps.ver.outputs.version }}-x64.zip
+            dist/Seekling-${{ steps.ver.outputs.version }}-linux-x64.tar.gz
             dist/SHA256SUMS.txt
 
       - name: Prepare download links and release notes
@@ -94,7 +145,8 @@ jobs:
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
           $zip = "dist/Seekling-${{ steps.ver.outputs.version }}-x64.zip"
-          gh release create $tag $zip dist/SHA256SUMS.txt `
+          $tar = "dist/Seekling-${{ steps.ver.outputs.version }}-linux-x64.tar.gz"
+          gh release create $tag $zip $tar dist/SHA256SUMS.txt `
             --draft `
             --verify-tag `
             --title "Seekling ${{ steps.ver.outputs.version }}" `

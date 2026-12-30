@@ -74,6 +74,10 @@ pub struct Mail {
     /// How many index threads have saved what they had and ended.
     pub done: u64 = 0
     pub quit: bool = false
+    /// Whether to look for a newer version, the day that was last done, and the version found, if it is newer than this one.
+    pub updates: bool = false
+    pub checked: u64 = 0
+    pub newer: str = ""
     /// The drives switched off, and the experimental ones switched on.
     pub skip: Vec<str> = []
     pub include: Vec<str> = []
@@ -123,7 +127,7 @@ pub const M_DATES: u32 = 0x800A
 
 /// What both threads need besides the shared state.
 @derive(Copy)
-pub struct Wires { pub hwnd: u64, pub find: u64, pub index: u64, pub slow: u64, pub dates: u64 = 0 }
+pub struct Wires { pub hwnd: u64, pub find: u64, pub index: u64, pub slow: u64, pub dates: u64 = 0, pub news: u64 = 0 }
 
 /// Wakes both index threads.
 pub fn wake(w: Wires) needs { Win } {
@@ -211,6 +215,7 @@ pub fn stop_all(mail: std.sync.Shared<std.sync.Mutex<Mail>>, stamp: std.sync.Sha
     let _ = stamp.with { s => s.fetch_add(1, .AcqRel) }
     let _ = Win.set_event(w.find)
     let _ = Win.set_event(w.dates)
+    let _ = Win.set_event(w.news)
     wake(w)
 }
 

@@ -1,0 +1,17 @@
+namespace app
+
+test "nothing is looked for until the user says so, and then once a day" {
+    let s = Settings.parse("theme=dark\n")
+    assert s.updates is .None && !s.text().contains("updates=")
+    assert !due(s.updates ?? false, 0, 20_000)
+    assert due(true, 0, 20_000) && !due(true, 20_000, 20_000) && due(true, 19_999, 20_000) && due(true, 20_001, 20_000)
+}
+
+test "the answer about new versions is kept" {
+    let s = Settings.parse("updates=1\nchecked=20817\ntold=0.3.0\n")
+    let t = Settings.parse(s.text())
+    assert t.updates == .Some(true) && t.checked == 20817 && t.told == "0.3.0"
+    assert Settings.parse("updates=0").updates == .Some(false) && Settings.parse(Settings.parse("updates=0").text()).updates == .Some(false)
+    let bad = Settings.parse("updates=yes\nchecked=-4\ntold=0123456789012345678901234567890")
+    assert bad.updates is .None && bad.checked == 0 && bad.told.len() == 0
+}

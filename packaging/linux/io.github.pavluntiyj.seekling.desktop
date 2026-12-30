@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Seekling
+GenericName=File Search
+GenericName[ru]=Поиск файлов
+Comment=Find files and folders as you type
+Comment[ru]=Находит файлы и папки, пока вы печатаете
+Exec=seekling
+Icon=io.github.pavluntiyj.seekling
+Terminal=false
+Categories=Utility;FileTools;Qt;
+Keywords=search;find;files;locate;
+Keywords[ru]=поиск;найти;файлы;папки;
+StartupNotify=true
+SingleMainWindow=true

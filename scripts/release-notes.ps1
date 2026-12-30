@@ -21,10 +21,13 @@ if (!$notes -or $notes -match 'TODO: summarize changes') {
 $base = "https://github.com/$Repository"
 $assets = "$base/releases/download/v$version"
 $zip = "Seekling-$version-x64.zip"
+$tar = "Seekling-$version-linux-x64.tar.gz"
 @"
-**[Download $zip]($assets/$zip)** · [SHA-256 checksums]($assets/SHA256SUMS.txt) · [Search guide]($base/blob/v$version/docs/QUERY.md)
+**[Windows: $zip]($assets/$zip)** · **[Linux: $tar]($assets/$tar)** · [SHA-256 checksums]($assets/SHA256SUMS.txt) · [Search guide]($base/blob/v$version/docs/QUERY.md)
 
 Windows 11 x64 with AVX2. Extract the ZIP and open ``Seekling.exe``. For portable use, create an empty ``portable.txt`` beside the executable before the first launch.
+
+Linux x64 with AVX2, glibc 2.39 and Qt 6.4 or later. Extract the archive and run ``./install.sh``; it needs no administrator rights.
 
 ---
 

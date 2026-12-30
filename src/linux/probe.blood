@@ -1,0 +1,184 @@
+/// Asks the disk what the index doesn't have: what is in a file, and when it was made or last read.
+namespace linux
+
+/// The most files whose contents one search reads.
+pub const MAX_READ: u64 = 100_000
+
+/// A query's late terms, ready for many files.
+pub struct Probe { asks: Vec<(engine.Late, Option<engine.Needle>)>, pub reads: bool }
+
+/// A character in Windows-1251, or nothing if it isn't there. Old Cyrillic text files are in it.
+priv fn in_1251(s: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    for c in std.text.chars(s) {
+        let n: u32 = c
+        out.push(if n < 0x80 { n.to_u8() } else if n >= 0x410 && n <= 0x44F { (n - 0x410 + 0xC0).to_u8() } else {
+            match n {
+                0x401 => 0xA8u8, 0x451 => 0xB8, 0x404 => 0xAA, 0x454 => 0xBA, 0x406 => 0xB2, 0x456 => 0xB3, 0x407 => 0xAF, 0x457 => 0xBF,
+                0x490 => 0xA5, 0x491 => 0xB4, 0x40E => 0xA1, 0x45E => 0xA2, 0x2116 => 0xB9, 0xAB => 0xAB, 0xBB => 0xBB,
+                _ => return .None,
+            }
+        })
+    }
+    .Some(out)
+}
+
+priv fn needle(text: [u8], enc: engine.Encoding) -> engine.Needle {
+    let n = engine.Needle.for_encoding(text, enc)
+    if enc == .Utf8 || enc == .Utf16Le || enc == .Utf16Be { return n }
+    let plain = true
+    for c in text { if c >= 0x80 { plain = false } }
+    if plain && enc == .Auto { return n }
+    let chars: Vec<(Vec<u8>, Vec<u8>)> = []
+    let all = for c in engine.both_cases(text) {
+        let .Some(low) = in_1251(c.0) else { break false }
+        let .Some(up) = in_1251(c.1) else { break false }
+        chars.push((low, up))
+    } else { true }
+    if all { engine.Needle.also(mut n, move chars) }
+    n
+}
+
+pub fn Probe.new(q: engine.Query) -> Probe {
+    let p = Probe { asks: [], reads: false }
+    for l in q.late {
+        let n: Option<engine.Needle> = if l.ask is .Content { text, enc } { p.reads = true; .Some(needle(text, enc)) } else { .None }
+        p.asks.push((l.clone(), n))
+    }
+    p
+}
+
+/// O_NOFOLLOW, O_NONBLOCK, O_CLOEXEC and O_NOCTTY: no links, and no waiting for a pipe that nobody writes to.
+priv const OPEN: i32 = 0x20000 | 0x800 | 0x80000 | 0x100
+
+/// Whether a file passes all of them. One that can't be asked doesn't, with or without a `!`. Gives up once `stamp`
+/// moves on from `mine`.
+pub fn Probe.passes(p: Probe, path: [u8], stamp: std.sync.Atomic<u64>, mine: u64) -> bool needs { std.os.Libc, Sys } {
+    if stamp.load(.Relaxed) != mine { return false }
+    try { ask(p, path, stamp, mine)? } catch { std.os.Errno { .. } => false }
+}
+
+priv fn ask(p: Probe, path: [u8], stamp: std.sync.Atomic<u64>, mine: u64) -> bool needs { std.os.Libc, Sys } fails { std.os.Errno } {
+    // About the name itself, which neither reads the file nor counts as an access.
+    let st = std.os.lstat_bytes(path)?
+    // The quick ones first.
+    for a in p.asks {
+        let hit = match a.0.ask {
+            // Some file systems don't know when a file was made.
+            .Created { lo, hi } => { let .Some(t) = born(path) else { return false }; seconds(t) >= lo && seconds(t) <= hi }
+            .Accessed { lo, hi } => { let t = seconds(std.sys.stat_atime(st).sec); t >= lo && t <= hi }
+            .Content { .. } => !a.0.not,
+        }
+        if hit == a.0.not { return false }
+    }
+    if !p.reads { return true }
+    // Folders, links, pipes and devices are never read.
+    if std.sys.stat_mode(st) & 0xF000 != 0x8000 { return false }
+    let f = std.os.open_bytes(path, OPEN, 0)?
+    defer { std.os.close_quiet(move f) }
+    let now = f.fstat()?
+    // It may have been replaced since.
+    if std.sys.stat_mode(now) & 0xF000 != 0x8000 { return false }
+    let size = std.num.max(std.sys.stat_size(now), 0).to_u64()
+    for a in p.asks {
+        if a.1 is .Some(n) {
+            // An encoding is asked for to look at the bytes as they are.
+            let plain = a.0.ask is .Content { enc: .Auto, .. }
+            let found = if plain && engine.is_document(path) { document_holds(f, size, n, stamp, mine)? }
+                else if plain && engine.is_pdf(path) { pdf_holds(f, size, n, stamp, mine)? }
+                else { holds(f, n, stamp, mine)? }
+            let .Some(hit) = found else { return false }
+            if hit == a.0.not { return false }
+        }
+    }
+    true
+}
+
+priv const BLOCK: u64 = 1_048_576
+
+/// Fills `b` from the place `at` on. False if the file ends before that.
+priv fn read_at(f: std.os.Fd, at: u64, mut b: [u8]) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    let have: u64 = 0
+    while have < b.len() {
+        let got = f.pread(mut b[have..], at + have)?
+        if got == 0 { return false }
+        have += got
+    }
+    true
+}
+
+/// The same as `holds`, for a document that is packed.
+priv fn document_holds(f: std.os.Fd, size: u64, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
+    let tail: Vec<u8> = Vec.filled(std.num.min(size, engine.ZIP_TAIL), 0u8)
+    if !read_at(f, size - tail.len(), mut tail.view_of_mut())? { return .None }
+    let .Some((at, len)) = engine.directory(tail, size) else { return .None }
+    let dir: Vec<u8> = Vec.filled(len, 0u8)
+    if !read_at(f, at, mut dir.view_of_mut())? { return .None }
+    let .Some(parts) = engine.text_parts(dir, size) else { return .None }
+    for p in parts {
+        if stamp.load(.Relaxed) != mine { return .None }
+        let head: [u8; 30] = [0; 30]
+        if !read_at(f, p.at, mut head)? { return .None }
+        let .Some(from) = engine.part_data(p, head, size) else { return .None }
+        let data: Vec<u8> = Vec.filled(p.packed, 0u8)
+        if !read_at(f, from, mut data.view_of_mut())? { return .None }
+        let .Some(text) = engine.part_text(p, move data) else { return .None }
+        if n.found(text) { return .Some(true) }
+    }
+    .Some(false)
+}
+
+/// The same as `holds`, for a PDF file. One where some of the text can't be read is no better than one that can't be opened,
+/// unless the text was found in the rest.
+priv fn pdf_holds(f: std.os.Fd, size: u64, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
+    if size == 0 || size > engine.PDF_MAX_FILE { return .None }
+    let data: Vec<u8> = Vec.filled(size, 0u8)
+    if !read_at(f, 0, mut data.view_of_mut())? { return .None }
+    let .Some(got) = engine.pdf_text(data) { stamp.load(.Relaxed) != mine } else { return .None }
+    if n.found(got.text) { return .Some(true) }
+    if got.whole { .Some(false) } else { .None }
+}
+
+/// Whether the file has the text in it; nothing if the search moved on.
+priv fn holds(f: std.os.Fd, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
+    // None of its characters exist in this encoding.
+    if n.longest == 0 { return .Some(false) }
+    // Text across the edge of two blocks is found because the end of one is kept for the next.
+    let b: Vec<u8> = Vec.filled(BLOCK + n.longest, 0u8)
+    let kept: u64 = 0
+    let at: u64 = 0
+    loop {
+        if stamp.load(.Relaxed) != mine { return .None }
+        let got = f.pread(mut b.slice_mut(kept, b.len()), at)?
+        if got == 0 { return .Some(false) }
+        at += got
+        let end = kept + got
+        if n.found(b.view_of()[0..end]) { return .Some(true) }
+        let keep = std.num.min(end, n.longest - 1)
+        for i in 0..keep { b[i] = b[end - keep + i] }
+        kept = keep
+    }
+}
+
+/// The rows worth asking the disk about, and whether some were left out because there were too many files to read.
+pub fn candidates(ix: engine.Index, rows: Vec<u32>, q: engine.Query) -> (Vec<u32>, bool) {
+    let reads = q.late.any({ l => l.ask is .Content { .. } })
+    if !reads { return (rows.clone(), false) }
+    let out: Vec<u32> = []
+    for r in rows {
+        // Only files have contents.
+        if ix.is_dir(r.to_u64()) { continue }
+        if out.len() == MAX_READ { return (out, true) }
+        out.push(r)
+    }
+    (out, false)
+}
+
+/// Those of `rows` that pass the query's late terms, asked on all cores. `paths` are where they are.
+pub fn passing(rows: Vec<u32>, paths: Vec<Vec<u8>>, q: engine.Query, stamp: std.sync.Atomic<u64>, mine: u64) -> Vec<u32> needs { std.os.Libc, Sys, std.tasks.Tasks } {
+    let p = Probe.new(q)
+    let hits = std.tasks.par_map_dynamic(paths.view_of(), 16) { x => p.passes(x, stamp, mine) }
+    let out: Vec<u32> = []
+    for i in 0..rows.len() { if hits[i] { out.push(rows[i]) } }
+    out
+}

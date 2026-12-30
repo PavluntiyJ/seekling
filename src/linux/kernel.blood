@@ -1,0 +1,87 @@
+/// The calls to Linux that Blood's library doesn't have. All are thread-safe.
+namespace linux
+
+pub shareable extern service Sys {
+    fn notify_init(flags: i32) -> i32 = "inotify_init1"
+    /// `path` ends in a zero.
+    fn notify_add(fd: i32, @ptr path: [u8], mask: u32) -> i32 = "inotify_add_watch"
+    fn notify_drop(fd: i32, wd: i32) -> i32 = "inotify_rm_watch"
+    fn poll(@ptr mut fds: [u8], n: u64, ms: i32) -> i32 = "poll"
+    fn event(start: u32, flags: i32) -> i32 = "eventfd"
+    fn read(fd: i32, @ptr mut out: [u8], n: u64) -> i64 = "read"
+    fn write(fd: i32, @ptr from: [u8], n: u64) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn statx(dir: i32, @ptr path: [u8], flags: i32, mask: u32, mut out: std.os.StatxBuf) -> i32 = "statx"
+}
+
+/// When a file was made, in seconds since 1970. Some file systems don't know.
+pub fn born(path: [u8]) -> Option<i64> needs { Sys } {
+    let p = path.to_vec()
+    p.push(0)
+    let st = std.os.zero_statx()
+    // AT_FDCWD, about the name itself, STATX_BTIME.
+    if Sys.statx(-100, p, 0x900, 0x800, mut st) != 0 || st.mask & 0x800 == 0 { .None } else { .Some(st.btime_sec) }
+}
+
+/// What a watched folder reports: files written and closed, attributes, names that come and go, and its own end. Not every
+/// single write, since a program that writes all the time would keep the index busy.
+pub const WATCHED: u32 = 0x8 | 0x4 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800
+/// IN_ONLYDIR, IN_DONT_FOLLOW and IN_EXCL_UNLINK.
+priv const CAREFUL: u32 = 0x0100_0000 | 0x0200_0000 | 0x0400_0000
+
+/// Starts watching one folder. Less than zero if it can't be, above all when the user's watches are used up.
+pub fn watch(fd: i32, path: [u8]) -> i32 needs { Sys } {
+    let p = path.to_vec()
+    p.push(0)
+    Sys.notify_add(fd, p, WATCHED | CAREFUL)
+}
+
+/// Something to wake a thread with that waits in `wait`.
+pub fn new_bell() -> i32 needs { Sys } { Sys.event(0, 0x80800) }
+
+pub fn ring(bell: i32) needs { Sys } { let _ = Sys.write(bell, [1u8, 0, 0, 0, 0, 0, 0, 0], 8) }
+
+/// Waits until there is something to read in one of the two, or for `ms`, for ever if that is less than zero. Quiets the
+/// bell. A number less than zero stands for nothing to wait for.
+pub fn wait(bell: i32, other: i32, ms: i32) needs { Sys } {
+    let b: Vec<u8> = Vec.filled(16, 0u8)
+    b.put_u32_le(0, bell.cast_unsigned())
+    b.put_u16_le(4, 1)
+    b.put_u32_le(8, other.cast_unsigned())
+    b.put_u16_le(12, 1)
+    let _ = Sys.poll(mut b.view_of_mut(), 2, ms)
+    if std.bytes.load_u16_le(b, 6) != 0 {
+        let n: [u8; 8] = [0; 8]
+        let _ = Sys.read(bell, mut n, 8)
+    }
+}
+
+/// One report: which watch, what happened, and to what name in the folder.
+pub struct Report { pub wd: i32, pub mask: u32, pub name: Vec<u8> }
+
+/// Reads the records that inotify gives. One that makes no sense ends them, since nothing after it can be found.
+pub fn reports(b: [u8]) -> Vec<Report> {
+    let out: Vec<Report> = []
+    let at: u64 = 0
+    while at + 16 <= b.len() {
+        let len = std.bytes.load_u32_le(b, at + 12).to_u64()
+        if len > b.len() - at - 16 { break }
+        let to = at + 16
+        while to < at + 16 + len && b[to] != 0 { to += 1 }
+        out.push(Report { wd: std.bytes.load_u32_le(b, at).cast_signed(), mask: std.bytes.load_u32_le(b, at + 4), name: b[at + 16..to].to_vec() })
+        at += 16 + len
+    }
+    out
+}
+
+/// Everything that was reported since the last time, without waiting.
+pub fn fetch(fd: i32) -> Vec<Report> needs { Sys } {
+    let out: Vec<Report> = []
+    let b: Vec<u8> = Vec.filled(65536, 0u8)
+    for _ in 0..64u64 {
+        let n = Sys.read(fd, mut b.view_of_mut(), 65536)
+        if n <= 0 { break }
+        out.append_move(reports(b.view_of()[0..std.num.min(n.to_u64(), b.len())]))
+    }
+    out
+}

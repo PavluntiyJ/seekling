@@ -1,0 +1,323 @@
+/// They run only on Linux. The tests of the scan make real files, but only inside a temporary folder of their own.
+namespace linux
+
+/// The real paths of the rows, below `top` only, sorted.
+priv fn listing(ix: engine.Index, rows: Vec<u32>, top: str) -> str {
+    let out: Vec<str> = []
+    for r in rows {
+        let p: Vec<u8> = []
+        path_of(ix, r.to_u64(), mut p)
+        let t = std.text.from_utf8_lossy(p)
+        if t.starts_with("$top/") { out.push(t[top.len() + 1..].clone()) }
+    }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+/// What a search finds below `top`.
+priv fn found(ix: engine.Index, top: str, text: str) -> str needs { std.sys.Clock, std.os.Libc, Sys, std.tasks.Tasks } fails { engine.BadQuery, std.sys.IoError } {
+    listing(ix, find(ix, parse(text)?).0, top)
+}
+
+priv fn index(top: str, mounted: Vec<Mount>) -> engine.Index needs { std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } {
+    let w = scan([std.bytes.of_str(top)], Rules.new(mounted, -1, 0), std.sync.Atomic.new(0u64))
+    assert w.denied == 0
+    w.all.finish()
+}
+
+@target(os: "linux")
+test "mounts are read, escapes and all" {
+    let text = b"22 1 0:20 / / rw,noatime shared:1 - btrfs /dev/a rw\n23 22 0:21 / /proc rw - proc proc rw\n24 22 0:22 / /mnt/my\\040disk\\134 rw shared:2 master:1 - ext4 /dev/b rw\n25 22 0:23 / /srv rw - ext4 /dev/c rw\n26 22 0:24 / /srv rw - nfs4 host:/x rw\nshort - line\n\n27 22 0:25 / /odd\\9 rw -\n"
+    let out: Vec<str> = []
+    for m in parse_mounts(text) { out.push("${std.text.from_utf8_lossy(m.at)}=${m.fs}:${m.local()}") }
+    // The later mount on `/srv` covers the earlier one.
+    assert out == ["/=btrfs:true", "/proc=proc:false", "/mnt/my disk\\=ext4:true", "/srv=nfs4:false"]
+}
+
+@target(os: "linux")
+test "container layers are known by the end of their path" {
+    assert is_layers(b"/mnt/win/ProgramData/Microsoft/Windows/Containers/Layers")
+    assert !is_layers(b"/mnt/win/ProgramData/Microsoft/Windows/Containers")
+    assert !is_layers(b"/mnt/win/ProgramData/Microsoft/Windows/Containers/Layers2")
+    assert !is_layers(b"/x")
+}
+
+@target(os: "linux")
+test "an index from Windows keeps its separators" {
+    let b = engine.Builder.new()
+    let _ = b.add(5, 5, 5, engine.F_DIR, 0, 0, b"C:")
+    let _ = b.add(16, 1, 5, 0, 0, 0, b"a.txt")
+    let ix = b.finish()
+    let out: Vec<u8> = []
+    path_of(ix, 1, mut out)
+    assert out.view_of().eq(b"C:\\a.txt")
+}
+
+/// Searches in a folder with names and links that Windows can't have.
+priv fn odd_names(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, std.os.Errno, engine.BadQuery } {
+    for d in ["src", "src/main", "src_old", ".git"] { std.sys.Fs.create_dir("$top/$d")? }
+    for f in ["File", "file", "a\\b", "src/main/report.txt", "src_old/x", ".git/config", "Übersicht_ДАННЫЕ"] { std.sys.Fs.write("$top/$f", std.bytes.of_str("12345"))? }
+    std.os.link_bytes(std.bytes.of_str("$top/File"), std.bytes.of_str("$top/twin"))?
+    // Not UTF-8.
+    let odd: Vec<u8> = std.bytes.of_str("$top/bad")
+    odd.push(255)
+    std.os.link_bytes(std.bytes.of_str("$top/File"), odd)?
+    // One link to the folder it is in, one out of the tree, and one to nothing.
+    std.os.symlink(".", "$top/src/loop")?
+    std.os.symlink("/", "$top/out")?
+    std.os.symlink("nowhere", "$top/lost")?
+    let ix = index(top, [])
+    let bytes: Vec<u8> = []
+    for r in find(ix, parse("bad")?).0 { path_of(ix, r.to_u64(), mut bytes) }
+    let out: Vec<str> = ["${bytes == odd}"]
+    for r in find(ix, parse("exact:file")?).0 { out.push("${ix.size[r.to_u64()]}") }
+    for q in ["", "case:File", "exact:a\\b", "данные", "src/main", "path:$top/src/", "infolder:src", "parent:$top/src", "attrib:h", "attrib:l", "main/*"] { out.push(found(ix, top, q)?) }
+    out
+}
+
+@target(os: "linux")
+test "a folder is scanned with every name that Linux allows" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        // A failure is looked at only after the folder is gone.
+        let got: Option<Vec<str>> = try odd_names(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == [
+                "true", "5", "5",
+                ".git .git/config File a\\b bad\u{FFFD} file lost out src src/loop src/main src/main/report.txt src_old src_old/x twin Übersicht_ДАННЫЕ",
+                "File", "a\\b", "Übersicht_ДАННЫЕ", "src/main src/main/report.txt",
+                "src/loop src/main src/main/report.txt", "src/loop src/main src/main/report.txt", "src/loop src/main",
+                ".git", "lost out src/loop", "",
+            ]
+        }
+    }
+}
+
+/// What is found where a scan has to stop.
+priv fn borders(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    let path = top.clone()
+    for d in ["ProgramData", "Microsoft", "Windows", "Containers", "Layers", "one"] {
+        path = "$path/$d"
+        std.sys.Fs.create_dir(path)?
+    }
+    for d in ["far", "near"] {
+        std.sys.Fs.create_dir("$top/$d")?
+        std.sys.Fs.write("$top/$d/in", [])?
+    }
+    // The folder the scan starts in is entered whatever it is.
+    let mounted: Vec<Mount> = [
+        Mount { at: std.bytes.of_str(top), fs: "tmpfs" }, Mount { at: std.bytes.of_str("$top/far"), fs: "nfs4" },
+        Mount { at: std.bytes.of_str("$top/near"), fs: "ext4" },
+    ]
+    let ix = index(top, mounted)
+    [found(ix, top, "infolder:Containers")?, found(ix, top, "<far | near | exact:in>")?]
+}
+
+@target(os: "linux")
+test "other file systems and container layers are listed but not entered" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        // A failure is looked at only after the folder is gone.
+        let got: Option<Vec<str>> = try borders(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == ["ProgramData/Microsoft/Windows/Containers/Layers", "far near near/in"]
+        }
+    }
+}
+
+/// A link that a scan starts with, and how many folders were refused.
+priv fn closed(top: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.create_dir("$top/a")?
+    std.sys.Fs.write("$top/a/in", [])?
+    std.os.symlink("a", "$top/b")?
+    let real = real_path(std.bytes.of_str("$top/b"))? == real_path(std.bytes.of_str("$top/a"))?
+    // Not resolved first, as if the folder had been replaced by a link meanwhile.
+    let stop = std.sync.Atomic.new(0u64)
+    let linked = scan([std.bytes.of_str("$top/b")], Rules.new([], -1, 0), stop).denied
+    let gone = scan([std.bytes.of_str("$top/none")], Rules.new([], -1, 0), stop).denied
+    ["$real $linked $gone"]
+}
+
+@target(os: "linux")
+test "a folder that can't be opened is counted, and links are followed only at the start" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        // A failure is looked at only after the folder is gone.
+        let got: Option<Vec<str>> = try closed(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == ["true 1 1"]
+        }
+    }
+}
+
+/// A search by date in an index that was saved, and the days of a year that `to_utc` gets wrong.
+priv fn dates(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery, engine.BadFile } {
+    std.sys.Fs.write("$top/now", [])?
+    let ix = engine.load(engine.save(index(top, [])))?
+    let wrong: u64 = 0
+    // Noon on every day of 2026, so on both sides of each change of the clock.
+    for day in 0..365u32 {
+        let utc = 1_767_225_600 + day * 86_400 + 43_200
+        let local = utc.to_i64() + std.sys.Clock.zone_offset(std.time.Timestamp { ns: utc.to_i64() * 1_000_000_000 })?
+        if to_utc(local.to_u32())? != utc { wrong += 1 }
+    }
+    [found(ix, top, "now dm:today")?, "$wrong"]
+}
+
+@target(os: "linux")
+test "a saved index loads again, and dates are local ones" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        // A failure is looked at only after the folder is gone.
+        let got: Option<Vec<str>> = try dates(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == ["now", "0"]
+        }
+    }
+}
+
+/// Searches that ask the disk.
+priv fn asked(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    std.sys.Fs.write("$top/utf8.txt", std.bytes.of_str("Привет, Needle here"))?
+    // The same word in Windows-1251.
+    std.sys.Fs.write("$top/old.txt", [0xCFu8, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2])?
+    // Across the edge of two blocks.
+    let far: Vec<u8> = Vec.filled(1_048_573, 'x')
+    far.push_str("needle")
+    std.sys.Fs.write("$top/far.bin", far)?
+    std.sys.Fs.write("$top/none.txt", [])?
+    std.sys.Fs.create_dir("$top/needle")?
+    let made = try { std.os.symlink("utf8.txt", "$top/link.txt")?; true } catch { std.os.Errno { .. } => false }
+    assert made
+    let ix = index(top, [])
+    let out: Vec<str> = []
+    for q in ["content:needle", "content:привет", "utf8content:привет", "ext:txt !content:needle", "ext:txt da:>2000", "ext:txt dc:<1990"] { out.push(found(ix, top, q)?) }
+    out
+}
+
+@target(os: "linux")
+test "contents and dates are read from the disk, but not through links" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try asked(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == ["far.bin utf8.txt", "old.txt utf8.txt", "utf8.txt", "none.txt old.txt", "link.txt none.txt old.txt utf8.txt", ""]
+        }
+    }
+}
+
+@target(os: "linux")
+test "reports are taken apart, and a broken one ends them" {
+    let b: Vec<u8> = Vec.filled(16, 0u8)
+    b.put_u32_le(0, 7)
+    b.put_u32_le(4, 0x100)
+    b.put_u32_le(12, 4)
+    b.push_bytes(b"ab\0\0")
+    let short = b.clone()
+    for _ in 0..12u64 { short.push(0) }
+    short.push_u32_le(0xFFFF_FFFF)
+    let got = reports(short)
+    assert got.len() == 1 && got[0].wd == 7 && got[0].mask == 0x100 && got[0].name.view_of().eq(b"ab")
+    assert reports(b.view_of()[0..19]).len() == 0
+}
+
+/// Brings the index up to date the way the window does.
+priv fn catch_up(mut eye: Eye, mut ix: engine.Index, rules: Rules, stop: std.sync.Atomic<u64>) needs { std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } {
+    if !eye.take(fetch(eye.fd)) { return }
+    let again = eye.plan(ix)
+    read_again(mut again, rules, stop)
+    let news = eye.compare(ix, again)
+    eye.fill(mut news, rules, stop)
+    let _ = ix.apply(news.changes)
+    eye.tidy(ix, rules)
+}
+
+/// After every step, whether the followed index has the same files as a new scan, and how many folders are watched.
+priv fn followed(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    let stop = std.sync.Atomic.new(0u64)
+    let rules = Rules.new([], new_notify(), 100)
+    let eye = Eye.none()
+    std.sys.Fs.create_dir("$top/a")?
+    std.sys.Fs.write("$top/a/one", [])?
+    let (ix, _) = eye.start([std.bytes.of_str(top)], rules, stop)
+    let out: Vec<str> = []
+    for step in 0..7u64 {
+        if step == 0 { std.sys.Fs.write("$top/a/two", std.bytes.of_str("123"))? }
+        else if step == 1 { std.sys.Fs.create_dir("$top/b")?; std.sys.Fs.create_dir("$top/b/c")?; std.sys.Fs.write("$top/b/c/deep", [])? }
+        else if step == 2 { std.sys.Fs.rename("$top/a", "$top/b/moved")? }
+        // Only a watch that moved along sees this.
+        else if step == 3 { std.sys.Fs.write("$top/b/moved/three", [])? }
+        else if step == 4 { std.sys.Fs.write("$top/b/moved/two", std.bytes.of_str("12345"))?; std.sys.Fs.rename("$top/b/moved/one", "$top/b/moved/ONE")? }
+        else if step == 5 { std.sys.Fs.remove_tree("$top/b/c")? }
+        // Another folder takes the name of one that is gone.
+        else { std.sys.Fs.rename("$top/b/moved", "$top/x")?; std.sys.Fs.create_dir("$top/b/moved")?; std.sys.Fs.write("$top/b/moved/new", [])? }
+        catch_up(mut eye, mut ix, rules, stop)
+        let have = found(ix, top, "")?
+        let same = have == found(index(top, []), top, "")?
+        out.push("$same ${eye.wds.len()} $have")
+    }
+    let sizes = found(ix, top, "size:5b")?
+    out.push("$sizes ${eye.lost}")
+    eye.close()
+    out
+}
+
+@target(os: "linux")
+test "an index follows what happens in its folders" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try followed(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == [
+                "true 2 a a/one a/two",
+                "true 4 a a/one a/two b b/c b/c/deep",
+                "true 4 b b/c b/c/deep b/moved b/moved/one b/moved/two",
+                "true 4 b b/c b/c/deep b/moved b/moved/one b/moved/three b/moved/two",
+                "true 4 b b/c b/c/deep b/moved b/moved/ONE b/moved/three b/moved/two",
+                "true 3 b b/moved b/moved/ONE b/moved/three b/moved/two",
+                "true 4 b b/moved b/moved/new x x/ONE x/three x/two",
+                "x/two false",
+            ]
+        }
+    }
+}
+
+@target(os: "linux")
+test "fields survive the pipe, whatever is in a name" {
+    let line: Vec<u8> = []
+    escape(b"a\tb\nc\\t\xFF", mut line)
+    assert line.view_of().eq(b"a\\tb\\nc\\\\t\xFF")
+    line.push_str("\t\tlast\\")
+    let f = fields(line)
+    assert f.len() == 3 && f[0].view_of().eq(b"a\tb\nc\\t\xFF") && f[1].len() == 0 && f[2].view_of().eq(b"last\\")
+    assert fields(b"").len() == 1
+}
+
+/// Whether the bounds of the date in `late` are those of the same date in the index.
+priv fn same_day(late: str) -> bool needs { std.sys.Clock } fails { engine.BadQuery, std.sys.IoError } {
+    let q = parse("dm:2026-07-01 $late:2026-07-01")?
+    let want = for l in q.leaves { if l is .Date { lo, hi } { break (lo, hi) } } else { (0u32, 0u32) }
+    let got = match q.late[0].ask { .Created { lo, hi } => (lo, hi), .Accessed { lo, hi } => (lo, hi), _ => (0u32, 0u32) }
+    // The first of July 2026, as if it were UTC.
+    let start = to_utc(1_782_864_000)?
+    want == got && want.0 == start && want.1 == start + 86_399
+}
+
+@target(os: "linux")
+test "a day is a local one for every kind of date" {
+    provide { std.sys.Host } {
+        assert same_day("dc")? && same_day("da")?
+    }
+}

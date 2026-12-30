@@ -2,7 +2,7 @@
 
 Rules that must hold:
 
-- The app itself stays completely offline with zero telemetry, crash reporting or update checks: it connects to nothing on its own, except to network drives, folders and file lists that the user explicitly added.
+- The app has zero telemetry and crash reporting. It connects to nothing on its own, except to network drives, folders and file lists that the user explicitly added, and, only after the user said yes, once a day to GitHub to read the number of the newest release (`src/app/news.blood`). That request says nothing about the user, and nothing is downloaded or installed.
 - Git remotes and GitHub Actions CI are permitted for development and releases, but never commit an index (`*.sfidx`), `settings.ini`, a real file name, personal paths/emails, or anything under `build`, `dist`, `reports` or `.toolchain`.
 - Owner commits (`PavluntiyJ`) must use the GitHub noreply email (`PavluntiyJ@users.noreply.github.com`).
 - Tests touch real files only inside temporary folders they made.
@@ -26,7 +26,7 @@ leaving it out.** This holds for the app, the tests, and every command you type 
 - Full scans of a Btrfs drive through WinBtrfs also cost kernel memory until a restart, about 250 MB each. Don't run one unless the user asked for it.
 
 Layout: `src/engine` (pure: index, query, search, file format, NTFS records), `src/native` (volumes, scan,
-journal), `src/app` (window), `src/cli` (`sf` and the benchmarks). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
+journal), `src/app` (window), `src/cli` (`sf` and the benchmarks), `src/qt` (the window for Linux, C++ and Qt), `src/linux` (`sf` for Linux; `scripts/linux.sh` builds and tests it). [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
 
 After changing tests or the code they cover, run `scripts\mutants.ps1`. Before a commit run `scripts\ci.ps1 -Quick`; before a release `scripts\release.ps1`, which runs everything.
 `scripts\bootstrap.ps1 -Hooks` makes Git run the quick checks for you.
