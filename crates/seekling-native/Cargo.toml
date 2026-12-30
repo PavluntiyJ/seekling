@@ -1,0 +1,39 @@
+[package]
+name = "seekling-native"
+description = "What Seekling asks of Windows: volumes, folder listings, the change journal, the MFT and what is in files"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Elsewhere this crate is empty, so that the workspace still builds.
+[target.'cfg(windows)'.dependencies]
+rayon = "1.12.0"
+seekling-engine = { path = "../seekling-engine" }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.101.0"
+features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_WindowsProgramming",
+]
+
+[target.'cfg(windows)'.dev-dependencies]
+miniz_oxide = "0.9.1"
+
+[lints.rust]
+unsafe_code = "deny"
