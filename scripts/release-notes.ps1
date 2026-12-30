@@ -24,7 +24,9 @@ $zip = "Seekling-$version-x64.zip"
 @"
 **[Download $zip]($assets/$zip)** · [SHA-256 checksums]($assets/SHA256SUMS.txt) · [Search guide]($base/blob/v$version/docs/QUERY.md)
 
-Windows 11 x64 with AVX2. Extract the ZIP and open ``Seekling.exe``. For portable use, create an empty ``portable.txt`` beside the executable before the first launch.
+64-bit Windows 11 on a processor with AVX2, which nearly every Windows 11 PC has. ARM PCs are not supported. Extract the ZIP and open ``Seekling.exe``. For portable use, create an empty ``portable.txt`` beside the executable before the first launch.
+
+Seekling has no paid code-signing certificate, so Windows SmartScreen may say that it protected your PC. If you downloaded the ZIP from this page, choose **More info**, then **Run anyway**. To check the download first, see the end of these notes.
 
 ---
 
@@ -37,6 +39,12 @@ Run this in the download folder and compare the hash with the line for ``$zip`` 
 
 ~~~powershell
 Get-FileHash .\$zip -Algorithm SHA256
+~~~
+
+GitHub also signs a record that the ZIP was built from this repository by its release workflow. With the [GitHub CLI](https://cli.github.com) installed and signed in, verify it:
+
+~~~powershell
+gh attestation verify .\$zip --repo $Repository
 ~~~
 
 </details>

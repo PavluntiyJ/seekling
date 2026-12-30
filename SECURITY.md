@@ -25,7 +25,7 @@ fail the check described under "Untrusted input" are left alone. If "Start with 
 ## Your index is private data
 
 An index lists every file name you can see. It is stored in `%LOCALAPPDATA%\Seekling`, which Windows
-keeps private to your account and administrators. It is not encrypted. `settings.ini` beside it has the searches you saved; recent searches are never written. `runs.txt` has the paths of up to 2,000 files opened from the list and how often, without times; the gear menu, under View, switches that off and forgets them. A portable copy keeps it beside the program, so
+keeps private to your account and administrators. It is not encrypted. `settings.ini` beside it has the searches you saved; recent searches are never written. In versions after 0.2.1, `runs.txt` has the paths of up to 2,000 files opened from the list and how often, without times; the gear menu, under View, switches that off and forgets them. A portable copy keeps it beside the program, so
 anyone who can read that folder can read your file names.
 
 ## Untrusted input
@@ -60,5 +60,5 @@ it with planted copies. Version 0.1.0 lacked this. It does not help against some
 
 - Any program running as you can read the index or send messages to the window. It could do the same with Explorer.
 - "More options" loads other programs' Explorer extensions into Seekling. The normal menu does not.
-- Programs are not signed. Check `SHA256SUMS.txt`.
+- Programs are not signed, so SmartScreen may warn about them. Check `SHA256SUMS.txt`, or the build provenance of the ZIP with `gh attestation verify`; the [README](README.md#get-started) shows how.
 - Blood 0.0.25 is a young compiler. Its bounds checks are on in release builds, and all pointer use is confined to `src/native` and `src/app`.

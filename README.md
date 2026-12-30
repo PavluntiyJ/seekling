@@ -15,14 +15,38 @@ and never checks for updates. It only uses the network for sources you add yours
 
 ## Get started
 
-1. On **Windows 11 x64 with AVX2**, [download the latest release](https://github.com/PavluntiyJ/seekling/releases/latest) and extract the ZIP for x64.
+1. On **64-bit Windows 11**, [download the latest release](https://github.com/PavluntiyJ/seekling/releases/latest) and extract the ZIP for x64.
+   The processor needs AVX2, which nearly every Windows 11 PC has. ARM PCs are not supported.
 2. Open **`Seekling.exe`**. For a portable copy, create an empty `portable.txt` beside it **before the first launch**.
 3. Start typing. Press **Enter** to open a result or **Ctrl+Enter** to see it in its folder.
+
+> [!NOTE]
+> **Windows may say that it protected your PC.** Seekling has no paid code-signing certificate, so SmartScreen does not
+> recognize it. If you downloaded it from the releases page above, choose **More info**, then **Run anyway**.
+> You can check the download first, as shown below.
+
+<details>
+<summary><strong>Check that the download is genuine</strong></summary>
+
+In PowerShell, compare the hash of the ZIP with its line in `SHA256SUMS.txt` on the release page.
+
+```powershell
+Get-FileHash .\Seekling-*-x64.zip -Algorithm SHA256
+```
+
+GitHub also signs a record that the ZIP was built from this repository by its release workflow.
+With the [GitHub CLI](https://cli.github.com) installed and signed in, verify it by giving the name of your ZIP:
+
+```powershell
+gh attestation verify .\Seekling-0.2.1-x64.zip --repo PavluntiyJ/seekling
+```
+
+</details>
 
 <details>
 <summary><strong>Install for your account, use the terminal or uninstall</strong></summary>
 
-For a Start menu shortcut, run this from the extracted folder in PowerShell.
+For a Start menu shortcut, open the extracted folder, right-click an empty area, choose **Open in Terminal** and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -133,15 +157,17 @@ Under **View**, enable **Times Opened column**, turn off **Count what I open** o
 
 Seekling is a native Windows app written in [Blood](https://github.com/anomalyco/blood).
 Use **PowerShell 7**, **MSVC 2022 Build Tools** with a Windows SDK and **Node.js 22.15+** to unpack LLVM.
+[Contributing](CONTRIBUTING.md#set-up) has the commands that install them.
 
 ```powershell
 .\scripts\bootstrap.ps1
-.\scripts\build.ps1
-.\scripts\ci.ps1
+.\scripts\dev.ps1
+.\scripts\ci.ps1 -Quick
 ```
 
-Bootstrap downloads the pinned toolchain and library and verifies their hashes.
-For a shorter check, run `.\scripts\ci.ps1 -Quick`.
+Bootstrap downloads the pinned toolchain and library and verifies their hashes. `dev.ps1` builds and starts the app.
+Without `-Quick`, `ci.ps1` also makes a release build, runs benchmarks and drives real windows on your desktop,
+which take the focus while it runs.
 
 <details>
 <summary><strong>Development and verification scripts</strong></summary>
@@ -149,6 +175,7 @@ For a shorter check, run `.\scripts\ci.ps1 -Quick`.
 | Under `scripts\` | Purpose |
 | --- | --- |
 | `dev.ps1` | Build and launch the app. |
+| `build.ps1` | Build the release programs. |
 | `test.ps1` · `lint.ps1` · `format.ps1` | Run tests, lint or whitespace checks. |
 | `benchmark.ps1` | Run synthetic benchmarks with up to 10 million files. |
 | `smoke.ps1` | Time the real window. `-AllDrives` includes drives without a journal. |
