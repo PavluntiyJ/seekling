@@ -50,6 +50,8 @@ private:
     void search();
     void refresh();
     void take(quint64 id, quint64 count, quint64 micros, bool more);
+    bool answered();
+    void runPending();
     void restoreSelection(int first, int last);
     void status();
     void act(const std::function<void(const QList<QByteArray> &)> &what);
@@ -90,6 +92,11 @@ private:
     QTimer typing_, again_, hourly_;
     quint64 id_ = 0, count_ = 0, micros_ = 0, files_ = 0, denied_ = 0, unwatched_ = 0;
     bool more_ = false, scanning_ = false, fresh_ = true, leaving_ = false, late_ = false;
+    // The rows on screen are not yet of the search asked for now.
+    bool stale_ = false;
+    // An Enter that waits for those rows.
+    enum class Pending { None, Open, Reveal };
+    Pending pending_ = Pending::None;
     QString wrong_;
     // The filter that the text in the box makes or ends.
     QString made_, made_query_;

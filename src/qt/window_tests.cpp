@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <QTreeView>
 #include <QtTest>
+#include <signal.h>
 #include <sys/stat.h>
 
 static void put(const QByteArray &path, const QByteArray &what = "x") {
@@ -26,6 +27,23 @@ public:
     QList<QUrl> got;
 public slots:
     void take(const QUrl &u) { got << u; }
+};
+
+// Holds `sf` still while this lives, so that a search has no answer until it is let go.
+class Held {
+    pid_t pid_ = 0;
+public:
+    Held() {
+        QFile f(QStringLiteral("/proc/thread-self/children"));
+        if (f.open(QIODevice::ReadOnly)) pid_ = pid_t(f.readAll().simplified().split(' ')[0].toInt());
+        if (pid_ > 0) ::kill(pid_, SIGSTOP);
+    }
+    ~Held() { go(); }
+    bool held() const { return pid_ > 0; }
+    void go() {
+        if (pid_ > 0) ::kill(pid_, SIGCONT);
+        pid_ = 0;
+    }
 };
 
 class WindowTests : public QObject {
@@ -249,6 +267,74 @@ private slots:
         // What was opened above is recent.
         choose(searches(), QStringLiteral("apple.txt"));
         QTRY_COMPARE(names(), QStringList{"apple.txt"});
+    }
+    void enterWaitsForTheAnswer() {
+        Opener o;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &o, "take");
+        const QUrl small = QUrl::fromLocalFile(QFile::decodeName(top_ + "/small.txt"));
+        // Enter after the search was asked for, and then while the typing has not stopped yet.
+        for (const bool asked : {true, false}) {
+            type(QStringLiteral("large"));
+            QCOMPARE(names(), QStringList{"large.txt"});
+            QSignalSpy done(w_, &Window::searched);
+            {
+                Held sf;
+                QVERIFY(sf.held());
+                // An answer to what was typed before may still come.
+                if (!asked) w_->box()->setText(QStringLiteral("large.t"));
+                w_->box()->setText(QStringLiteral("content:needle"));
+                if (asked) QTest::qWait(600);
+                QTest::keyClick(w_->box(), Qt::Key_Return);
+                QCOMPARE(done.count(), 0);
+                QCOMPARE(o.got, QList<QUrl>{});
+            }
+            QTRY_COMPARE(o.got, QList<QUrl>{small});
+            QTest::qWait(600);
+            QCOMPARE(o.got, QList<QUrl>{small});
+            o.got.clear();
+        }
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
+    void aWaitingEnterIsDropped() {
+        Opener o;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &o, "take");
+        // By typing on, by Escape, by a filter button, and by there being nothing to find.
+        for (const char *then : {"type", "escape", "filter", "nothing"}) {
+            type(QStringLiteral("large"));
+            QCOMPARE(names(), QStringList{"large.txt"});
+            QSignalSpy done(w_, &Window::searched);
+            {
+                Held sf;
+                QVERIFY(sf.held());
+                w_->box()->setText(qstrcmp(then, "nothing") ? QStringLiteral("content:needle") : QStringLiteral("content:no-such-text"));
+                QTest::qWait(600);
+                QTest::keyClick(w_->box(), Qt::Key_Return);
+                if (!qstrcmp(then, "type")) w_->box()->setText(QStringLiteral("content:needle small"));
+                if (!qstrcmp(then, "escape")) QTest::keyClick(w_->box(), Qt::Key_Escape);
+                if (!qstrcmp(then, "filter")) QTest::keyClick(w_, Qt::Key_1, Qt::ControlModifier);
+                QTest::qWait(600);
+            }
+            QTRY_VERIFY(done.count() > 0);
+            QTest::qWait(600);
+            QCOMPARE(o.got, QList<QUrl>{});
+        }
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
+    void manyLongPathsAreCounted() {
+        QTemporaryDir dir;
+        Server s(qEnvironmentVariable("SEEKLING_SF"), dir.filePath(QStringLiteral("index.sfidx")));
+        QSignalSpy restarted(&s, &Server::restarted), found(&s, &Server::found);
+        s.start();
+        QList<QByteArray> paths;
+        // Together more than the 1 MiB that one line may have.
+        for (int i = 0; i < 1500; ++i) paths << "/nowhere/" + QByteArray(900, '\t') + QByteArray::number(i);
+        s.opened(paths);
+        s.find(1, "name", false, QString(), QString());
+        QTRY_COMPARE(found.count(), 1);
+        QFile runs(dir.filePath(QStringLiteral("runs.txt")));
+        QVERIFY(runs.open(QIODevice::ReadOnly));
+        QCOMPARE(runs.readAll().count('\n'), paths.size());
+        QCOMPARE(restarted.count(), 0);
     }
     void theIndexIsPrivate() {
         struct stat st;

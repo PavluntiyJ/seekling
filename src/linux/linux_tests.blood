@@ -239,11 +239,11 @@ priv fn catch_up(mut eye: Eye, mut ix: engine.Index, rules: Rules, stop: std.syn
     let news = eye.compare(ix, again)
     eye.fill(mut news, rules, stop)
     let _ = ix.apply(news.changes)
-    eye.tidy(ix, rules)
+    eye.tidy(ix)
 }
 
 /// After every step, whether the followed index has the same files as a new scan, and how many folders are watched.
-priv fn followed(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+priv fn followed(top: str, compacted: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
     let stop = std.sync.Atomic.new(0u64)
     let rules = Rules.new([], new_notify(), 100)
     let eye = Eye.none()
@@ -262,6 +262,8 @@ priv fn followed(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os
         // Another folder takes the name of one that is gone.
         else { std.sys.Fs.rename("$top/b/moved", "$top/x")?; std.sys.Fs.create_dir("$top/b/moved")?; std.sys.Fs.write("$top/b/moved/new", [])? }
         catch_up(mut eye, mut ix, rules, stop)
+        // Rows get other numbers, while records and so the watches stay.
+        if compacted { ix = ix.compact() }
         let have = found(ix, top, "")?
         let same = have == found(index(top, []), top, "")?
         out.push("$same ${eye.wds.len()} $have")
@@ -276,7 +278,7 @@ priv fn followed(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os
 test "an index follows what happens in its folders" {
     provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
-        let got: Option<Vec<str>> = try followed(tmp.path().clone())
+        let got: Option<Vec<str>> = try followed(tmp.path().clone(), false)
         tmp.close()?
         assert got is .Some(_)
         if got is .Some(v) {
@@ -292,6 +294,165 @@ test "an index follows what happens in its folders" {
             ]
         }
     }
+}
+
+@target(os: "linux")
+test "an index that was made anew goes on following" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try followed(tmp.path().clone(), true)
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == [
+                "true 2 a a/one a/two",
+                "true 4 a a/one a/two b b/c b/c/deep",
+                "true 4 b b/c b/c/deep b/moved b/moved/one b/moved/two",
+                "true 4 b b/c b/c/deep b/moved b/moved/one b/moved/three b/moved/two",
+                "true 4 b b/c b/c/deep b/moved b/moved/ONE b/moved/three b/moved/two",
+                "true 3 b b/moved b/moved/ONE b/moved/three b/moved/two",
+                "true 4 b b/moved b/moved/new x x/ONE x/three x/two",
+                "x/two false",
+            ]
+        }
+    }
+}
+
+/// What the followed index has, whether a new scan has the same, and how many folders are not watched.
+priv fn agreed(eye: Eye, ix: engine.Index, top: str) -> str needs { std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { engine.BadQuery, std.sys.IoError } {
+    let have = found(ix, top, "")?
+    "${have == found(index(top, []), top, "")?} ${eye.unwatched} $have"
+}
+
+/// Many changes with a small allowance, and then a rename when it is used up to the last watch.
+priv fn allowed(top: str, deep: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    let stop = std.sync.Atomic.new(0u64)
+    std.sys.Fs.create_dir("$top/a")?
+    std.sys.Fs.create_dir("$top/b")?
+    let eye = Eye.none()
+    let rules = Rules.new([], new_notify(), 20)
+    let (ix, _) = eye.start([std.bytes.of_str(top)], rules, stop)
+    for i in 0..60u64 {
+        std.sys.Fs.write("$top/a/f", std.bytes.of_str("$i"))?
+        catch_up(mut eye, mut ix, rules, stop)
+    }
+    for i in 0..30u64 {
+        std.sys.Fs.create_dir("$top/a/n$i")?
+        catch_up(mut eye, mut ix, rules, stop)
+        std.sys.Fs.remove_tree("$top/a/n$i")?
+        std.sys.Fs.rename(if i % 2 == 0 { "$top/b" } else { "$top/c" }, if i % 2 == 0 { "$top/c" } else { "$top/b" })?
+        catch_up(mut eye, mut ix, rules, stop)
+    }
+    std.sys.Fs.create_dir("$top/new")?
+    catch_up(mut eye, mut ix, rules, stop)
+    std.sys.Fs.write("$top/new/late", [])?
+    catch_up(mut eye, mut ix, rules, stop)
+    let out: Vec<str> = [agreed(eye, ix, top)?]
+    // As many as there are folders now: the top one, `a`, `b`, `new` and those below `b`.
+    let path = "$top/b"
+    for i in 0..deep {
+        path = "$path/d"
+        std.sys.Fs.create_dir(path)?
+    }
+    catch_up(mut eye, mut ix, rules, stop)
+    let full = Rules.new([], rules.notify, 4 + deep.to_i64())
+    std.sys.Fs.rename("$top/b", "$top/moved")?
+    catch_up(mut eye, mut ix, full, stop)
+    let below = "$top/moved"
+    for _ in 0..deep { below = "$below/d" }
+    std.sys.Fs.write("$below/last", [])?
+    catch_up(mut eye, mut ix, full, stop)
+    out.push("${agreed(eye, ix, top)?} ${eye.wds.len()}")
+    eye.close()
+    out
+}
+
+@target(os: "linux")
+test "listing a folder again takes nothing from the watch allowance" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try allowed(tmp.path().clone(), 2)
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == ["true 0 a a/f b new new/late", "true 0 a a/f moved moved/d moved/d/d moved/d/d/last new new/late 6"]
+        }
+    }
+}
+
+/// Which changes to the names on the way to a root ask for a new scan, and what that scan finds.
+priv fn guarded(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    let stop = std.sync.Atomic.new(0u64)
+    let root = "$top/up/root"
+    std.sys.Fs.create_dir("$top/up")?
+    std.sys.Fs.create_dir(root)?
+    let eye = Eye.none()
+    let out: Vec<str> = []
+    for step in 0..9u64 {
+        let rules = Rules.new([], new_notify(), 100)
+        let (ix, refused) = eye.look([std.bytes.of_str(root)], rules, stop)
+        out.push("$refused ${found(ix, top, "")?}")
+        if step == 0 { std.sys.Fs.write("$top/up/root2", [])?; std.sys.Fs.create_dir("$top/other")?; std.sys.Fs.write("$root/in", [])? }
+        else if step == 1 { std.sys.Fs.remove_tree(root)? }
+        else if step == 2 { std.sys.Fs.create_dir(root)? }
+        else if step == 3 { std.sys.Fs.rename(root, "$top/up/away")? }
+        else if step == 4 { std.sys.Fs.rename("$top/up/away", root)? }
+        // A folder further up.
+        else if step == 5 { std.sys.Fs.rename("$top/up", "$top/aside")? }
+        // It comes back one level at a time.
+        else if step == 6 { std.sys.Fs.create_dir("$top/up")? }
+        else if step == 7 { std.sys.Fs.create_dir(root)? }
+        else { std.sys.Fs.write("$root/last", [])? }
+        let _ = eye.take(fetch(eye.fd))
+        out.push("${eye.lost}")
+    }
+    eye.close()
+    out
+}
+
+@target(os: "linux")
+test "a root that goes, comes or gets another name is scanned again" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try guarded(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            assert v == [
+                "0 up up/root", "false",
+                "0 up up/root up/root/in", "true",
+                "1 ", "true",
+                "0 up up/root", "true",
+                "1 ", "true",
+                "0 up up/root", "true",
+                "1 ", "true",
+                "1 ", "true",
+                "0 up up/root", "false",
+            ]
+        }
+    }
+}
+
+@target(os: "linux")
+test "the rest between scans has limits" {
+    assert rest(0) == 500 && rest(50) == 500 && rest(51) == 510 && rest(6_000) == 60_000 && rest(3_600_000) == 60_000
+}
+
+@target(os: "linux")
+test "an index is worn once much of it is dead" {
+    let b = engine.Builder.new()
+    let _ = b.add(engine.ROOT_REC, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"r")
+    for i in 0..9_000u32 { let _ = b.add(16 + i, 0, engine.ROOT_REC, 0, 0, 0, b"f") }
+    let ix = b.finish()
+    let gone: Vec<engine.Change> = []
+    for i in 0..8_300u32 { gone.push(.Gone(16 + i)) }
+    let _ = ix.apply(gone)
+    assert !worn(ix)
+    let more: Vec<engine.Change> = []
+    for i in 8_300..8_900u32 { more.push(.Gone(16 + i)) }
+    let _ = ix.apply(more)
+    assert worn(ix)
+    assert !worn(ix.compact())
 }
 
 @target(os: "linux")

@@ -161,6 +161,8 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
     connect(&typing_, &QTimer::timeout, this, &Window::search);
     connect(&again_, &QTimer::timeout, this, &Window::refresh);
     connect(box_, &QLineEdit::textChanged, this, [this](const QString &t) {
+        stale_ = true;
+        pending_ = Pending::None;
         // Reading files starts only when the typing has stopped for a moment.
         static const QRegularExpression slow(QStringLiteral("(content|dc|da):"), QRegularExpression::CaseInsensitiveOption);
         late_ = t.contains(slow);
@@ -169,10 +171,11 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
         for (int i = 0; i + 1 < mine.size(); i += 2) late_ = late_ || (t.contains(mine[i] + u':', Qt::CaseInsensitive) && mine[i + 1].contains(slow));
         typing_.start(late_ ? 400 : 0);
     });
-    connect(filters_, &QButtonGroup::idClicked, this, [this] { search(); });
+    connect(filters_, &QButtonGroup::idClicked, this, [this] { pending_ = Pending::None; search(); });
     connect(&server_, &Server::found, this, &Window::take);
     connect(&server_, &Server::bad, this, [this](quint64 id, const QString &why) {
         if (id != id_) return;
+        if (answered()) pending_ = Pending::None;
         wrong_ = why;
         count_ = 0;
         model_->show(id, 0);
@@ -181,6 +184,7 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
     });
     connect(&server_, &Server::filter, this, [this](quint64 id, const QString &name, const QString &query) {
         if (id != id_) return;
+        if (answered()) pending_ = Pending::None;
         made_ = name;
         made_query_ = query;
         wrong_ = query.isEmpty() ? tr("Ctrl+D removes the filter %1:").arg(name) : tr("Ctrl+D saves this as the filter %1:").arg(name);
@@ -369,6 +373,7 @@ void Window::search() {
     typing_.stop();
     again_.stop();
     fresh_ = true;
+    stale_ = true;
     kept_.clear();
     kept_current_.clear();
     made_.clear();
@@ -389,7 +394,10 @@ void Window::refresh() {
     const Row *c = model_->row(list_->currentIndex().row());
     const QByteArray current = c ? c->path : QByteArray();
     const int scroll = list_->verticalScrollBar()->value();
+    // The same search again, so what is on screen is as good as before.
+    const bool stale = stale_;
     search();
+    stale_ = stale;
     fresh_ = false;
     kept_ = keep;
     kept_current_ = current;
@@ -409,7 +417,25 @@ void Window::take(quint64 id, quint64 count, quint64 micros, bool more) {
         list_->verticalScrollBar()->setValue(kept_scroll_);
     }
     status();
+    // Later, because opening may run an event loop.
+    if (answered() && pending_ != Pending::None) QTimer::singleShot(0, this, &Window::runPending);
     emit searched();
+}
+
+// An answer to the search asked last is here. It is not the one wanted while more is being typed.
+bool Window::answered() {
+    if (typing_.isActive()) return false;
+    stale_ = false;
+    return true;
+}
+
+void Window::runPending() {
+    if (pending_ == Pending::None || stale_) return;
+    const bool show = pending_ == Pending::Reveal;
+    pending_ = Pending::None;
+    if (!model_->rowCount()) return;
+    if (!list_->currentIndex().isValid()) list_->setCurrentIndex(model_->index(0, 0));
+    if (show) reveal(); else open();
 }
 
 void Window::restoreSelection(int first, int last) {
@@ -750,16 +776,20 @@ bool Window::eventFilter(QObject *o, QEvent *e) {
                 if (!list_->currentIndex().isValid() && model_->rowCount()) list_->setCurrentIndex(model_->index(0, 0));
                 return true;
             }
+            // Only the results for this text, never those of the one before.
+            if (enter && stale_) {
+                pending_ = k->modifiers() & Qt::ControlModifier ? Pending::Reveal : Pending::Open;
+                return true;
+            }
             if (enter && model_->rowCount()) {
-                // Only what is on screen for this text, never the results of the one before.
-                if (typing_.isActive()) return true;
                 if (!list_->currentIndex().isValid()) list_->setCurrentIndex(model_->index(0, 0));
                 if (k->modifiers() & Qt::ControlModifier) reveal(); else open();
                 return true;
             }
+            if (k->key() == Qt::Key_Escape) pending_ = Pending::None;
             if (k->key() == Qt::Key_Escape && !box_->text().isEmpty()) { box_->clear(); return true; }
         } else if (o == list_) {
-            if (k->key() == Qt::Key_Escape) { box_->setFocus(); return true; }
+            if (k->key() == Qt::Key_Escape) { pending_ = Pending::None; box_->setFocus(); return true; }
             if (k->key() == Qt::Key_Up && k->modifiers() == Qt::NoModifier && list_->currentIndex().row() <= 0) { box_->setFocus(); return true; }
         }
     }
