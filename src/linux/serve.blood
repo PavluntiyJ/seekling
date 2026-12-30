@@ -177,6 +177,9 @@ priv fn indexing(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shar
     let eye = Eye.none()
     let rules = Rules.new([], -1, 0)
     let roots: Vec<Vec<u8>> = []
+    let refused: u64 = 0
+    // When missed changes may cause the next scan.
+    let ready: u64 = 0
     loop {
         let (quit, scan_now) = desk.with_mutex { mut d =>
             let go = std.mem.replace(mut d.again, false)
@@ -184,20 +187,21 @@ priv fn indexing(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shar
             (d.quit, go)
         }
         if quit { eye.close(); return }
+        let began = std.perf.now_ns()
+        if eye.lost && !scan_now && began < ready { wait(bell, -1, ((ready - began) / 1_000_000).to_i32() + 1); continue }
         if scan_now || eye.lost {
             tell(out, std.bytes.of_str("state\tscanning\t0\t0\t0\n"))
             let mounted = try { mounts()? } catch { std.sys.IoError { .. } => [] }
             rules = Rules.new(mounted, new_notify(), allowance())
-            let real: Vec<Vec<u8>> = []
-            let missing: u64 = 0
-            for r in roots { match try real_path(r) { .Ok(p) => real.push(p), .Err(_) => { missing += 1 } } }
-            let (ix, denied) = eye.start(real, rules, stop)
+            let (ix, denied) = eye.look(roots, rules, stop)
+            refused = denied
+            ready = std.perf.now_ns() + rest((std.perf.now_ns() - began) / 1_000_000) * 1_000_000
             // Other folders were chosen meanwhile.
             if stop.load(.Relaxed) != 0 { continue }
             let file: Vec<u8> = if cache.len() > 0 { engine.save(ix) } else { [] }
             let files = ix.live()
             desk.with_mutex { mut d => d.ix = move ix; d.gen += 1 }
-            tell(out, std.bytes.of_str("state\tready\t$files\t${denied + missing}\t${eye.unwatched}\nchanged\n"))
+            tell(out, std.bytes.of_str("state\tready\t$files\t$refused\t${eye.unwatched}\nchanged\n"))
             // Without it the next start only takes longer.
             if cache.len() > 0 { try { std.os.save_atomic(cache, file)? } catch { std.os.Errno { code } => std.sys.Stdio.eprintln("the index was not saved: ${std.os.Errno { code }.message()}") } }
             continue
@@ -215,13 +219,18 @@ priv fn indexing(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shar
         // A listing that was cut short looks like an empty folder, and everything is scanned again anyway.
         if stop.load(.Relaxed) != 0 { continue }
         if news.changes.len() == 0 { continue }
-        let files = desk.with_mutex { mut d =>
+        let (files, old): (u64, Option<engine.Index>) = desk.with_mutex { mut d =>
             let _ = d.ix.apply(news.changes)
             d.gen += 1
-            eye.tidy(d.ix, rules)
-            d.ix.live()
+            eye.tidy(d.ix)
+            (d.ix.live(), if worn(d.ix) { .Some(d.ix.clone()) } else { .None })
         }
-        tell(out, std.bytes.of_str("state\tready\t$files\t0\t${eye.unwatched}\nchanged\n"))
+        // Made without the lock. Only this thread changes the index, so nothing is missed.
+        if move old is .Some(ix) {
+            let fresh = ix.compact()
+            desk.with_mutex { mut d => d.ix = move fresh; d.gen += 1 }
+        }
+        tell(out, std.bytes.of_str("state\tready\t$files\t$refused\t${eye.unwatched}\nchanged\n"))
     }
 }
 

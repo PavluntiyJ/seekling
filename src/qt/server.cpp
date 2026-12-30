@@ -85,7 +85,22 @@ void Server::setOwn(const QStringList &own) {
     for (const QString &s : own) f << s.toUtf8();
     send(f);
 }
-void Server::opened(const QList<QByteArray> &paths) { send(QList<QByteArray>{"opened"} + paths); }
+void Server::opened(const QList<QByteArray> &paths) {
+    // `sf serve` ends at a line of more than 1 MiB, so many paths take several.
+    QList<QByteArray> f{"opened"};
+    qsizetype size = f[0].size();
+    for (const QByteArray &p : paths) {
+        const qsizetype more = 1 + escaped(p).size();
+        if (f.size() > 1 && size + more >= 512 * 1024) {
+            send(f);
+            f.resize(1);
+            size = f[0].size();
+        }
+        f << p;
+        size += more;
+    }
+    if (f.size() > 1) send(f);
+}
 void Server::moved(const QByteArray &from, const QByteArray &to) { send({"moved", from, to}); }
 void Server::forget() { send({"forget"}); }
 void Server::scan() { send({"scan"}); }

@@ -40,7 +40,7 @@ foreach ($name in @(if ($values) { $values.GetValueNames() })) {
 }
 if (-not $KeepData -and (Test-Path -LiteralPath $Data)) {
     Get-ChildItem -LiteralPath $Data -File -Force |
-        Where-Object { $_.Name -like '*.sfidx' -or $_.Name -eq 'settings.ini' -or $_.Name -like '.*.sfidx.blood-tmp-*' -or $_.Name -like '.settings.ini.blood-tmp-*' } |
+        Where-Object { $_.Name -like '*.sfidx' -or $_.Name -in 'settings.ini', 'runs.txt' -or $_.Name -like '.*.sfidx.blood-tmp-*' -or $_.Name -like '.settings.ini.blood-tmp-*' -or $_.Name -like '.runs.txt.blood-tmp-*' } |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 $portable = [IO.Path]::Combine($From, 'portable.txt')

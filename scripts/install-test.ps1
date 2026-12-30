@@ -77,7 +77,7 @@ try {
         # What app[1] and data[1] match when read as patterns.
         foreach ($n in $names) { New-Dummy "$tmp\b\app1\$n" }
         New-Dummy "$tmp\b\data1\C-1.sfidx"
-        $ours = 'C-1.sfidx', 'settings.ini', '.C-1.sfidx.blood-tmp-7', '.settings.ini.blood-tmp-7'
+        $ours = 'C-1.sfidx', 'settings.ini', '.C-1.sfidx.blood-tmp-7', '.settings.ini.blood-tmp-7', 'runs.txt', '.runs.txt.blood-tmp-7'
         foreach ($n in $ours + 'keep.txt') { New-Dummy "$tmp\b\data[1]\$n" }
         Invoke-Uninstall @{ From = "$tmp\b\app[1]"; Data = "$tmp\b\data[1]" }
         Test-Installed "$tmp\b\app1"

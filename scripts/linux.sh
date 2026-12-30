@@ -58,7 +58,9 @@ package() {
     install -m 644 src/qt/icon.png "$stage/$name/$id.png"
     install -m 644 LICENSE "$stage/$name/LICENSE.txt"
     install -m 644 "$dir/LICENSE" "$stage/$name/BLOOD-LICENSE.txt"
-    sed -e 's|docs/QUERY.md|QUERY.md|g' -e 's|](LICENSE)|](LICENSE.txt)|g' README.md > "$stage/$name/README.md"
+    # As release.ps1 does: no banner, and what is not in the archive is linked on GitHub.
+    sed -e "s|^# !\[.*\](docs/seekling\.svg)|# Seekling $ver|" -e 's|docs/QUERY.md|QUERY.md|g' -e 's|](LICENSE)|](LICENSE.txt)|g' \
+        -e "s#\(PERFORMANCE\|ARCHITECTURE\|ROADMAP\|CONTRIBUTING\|SECURITY\)\.md#https://github.com/PavluntiyJ/seekling/blob/v$ver/&#g" README.md > "$stage/$name/README.md"
     # The same bytes for the same files, whoever packs them.
     tar --sort=name --owner=0 --group=0 --numeric-owner --mode=go-w --mtime="@$(git log -1 --format=%ct)" -C "$stage" -cf - "$name" | gzip -n9 > "dist/$name.tar.gz"
     ls -l "dist/$name.tar.gz"
