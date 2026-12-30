@@ -167,7 +167,7 @@ priv fn read_name(b: [u8], mut at: u64, end: u64) -> Option<Vec<u8>> {
             let h1 = hex_val(b[at + 1])
             let h2 = hex_val(b[at + 2])
             if h1 >= 0 && h2 >= 0 {
-                out.push(((h1 << 4) | h2).to_u8())
+                if out.len() < 128 { out.push(((h1 << 4) | h2).to_u8()) }
                 at += 3
                 continue
             }

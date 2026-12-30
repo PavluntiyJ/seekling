@@ -54,7 +54,7 @@ $all = @(
     , @($s, 'engine', 'the Kelvin sign is missed', "b == 'i' || b == 'k'", "b == 'i'")
     , @($s, 'engine', 'the dotted I is missed', "b == 'i' || b == 'k'", "b == 'k'")
     , @($s, 'engine', 'endings compare only ASCII', 'if ix.flags[i] & F_WIDE != 0 { fold_into(ix.name(i), mut buf); ends(buf, tail) } else { ends(ix.name(i), tail) }', 'ends(ix.name(i), tail)')
-    , @($s, 'engine', 'a changed size is not noticed', '.Size { .. } | .Date { .. } => true,', '.Size { .. } | .Date { .. } => want == false,')
+    , @($s, 'engine', 'a changed size is not noticed', '.Size { .. } | .Date { .. } | .Attrib { .. } => true,', '.Size { .. } | .Date { .. } | .Attrib { .. } => want == false,')
     , @($s, 'engine', 'ww: takes the end of a word', 'let left_ok = i == 0 || !is_word_byte(hay[i - 1])', 'let left_ok = true')
     , @($s, 'engine', 'infolder: takes any part of a path', '.InFolder(text) => inside_folders(ix, text, stamp, mine),', '.InFolder(text) => folders(ix, text, stamp, mine),')
     , @($sf, 'engine', 'infolder: takes the end of a longer name', '(at == 0 || needle[0] == 92 || path[at - 1] == 92) && ', '')
@@ -293,6 +293,12 @@ $all = @(
     , @($ix, 'engine', 'names that start alike are left unsorted', 'if j - i > 1 { sort_tie_run(ix, mut sorted, i, j, 8) }', '')
     , @('src\engine\content.blood', 'engine', 'text in the last block is missed', 'let lim = hay.len() - len + 1', 'let lim = at')
     , @('src\engine\opened.blood', 'engine', 'a renamed file loses its count', 'if changed {', 'if false {')
+    , @('src\engine\opened.blood', 'engine', 'a count that was replaced comes back', 'if r.list.len() != before { changed = true }', 'let _ = before')
+    , @($s, 'engine', 'changed attributes are not noticed', '.Size { .. } | .Date { .. } | .Attrib { .. } => true,', '.Size { .. } | .Date { .. } => true,')
+    , @($fo, 'engine', 'a path without a name is put in the index', 'next == NONE || !usable_name(name) {', 'next == NONE {')
+    , @($fo, 'engine', 'a folder moves to a name that is none', 'if usable_name(std.bytes.of_str(last_name(m.1))) { up = at_folder(ix, above(m.1), mut known) }', 'up = at_folder(ix, above(m.1), mut known)')
+    , @($ix, 'engine', 'a name may hold a zero', 'for b in name { if b == 0 { return false } }', '')
+    , @($pdf, 'engine', 'an escaped name has no limit', 'if out.len() < 128 { out.push(((h1 << 4) | h2).to_u8()) }', 'out.push(((h1 << 4) | h2).to_u8())')
 )
 $dir = Join-Path $Root 'build\mutants'
 # The unchanged code comes first: if its tests fail in a copy, no other result means anything.

@@ -89,10 +89,10 @@ pub fn Runs.moved(mut r: Runs, from: str, to: str) {
         if r.list[i].key != was && !(r.list[i].key.starts_with("$was\\") && own.len() > from.len() && own.starts_with(from)) { continue }
         let path = if r.list[i].key == was { to.clone() } else { "$to${own[from.len()..]}" }
         r.list[i] = Run { key: key_of(r, path), path, count: r.list[i].count }
-        r.news = true
         changed = true
     }
     if changed {
+        r.news = true
         r.by_key.clear()
         for x in r.list { r.by_key.insert(x.key.clone(), x.count) }
     }
