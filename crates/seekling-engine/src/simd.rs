@@ -61,19 +61,42 @@ mod avx2 {
     ) -> bool {
         let one = |c: u8| _mm256_set1_epi8(c.cast_signed());
         let (fa, fb, la, lb) = (one(first[0]), one(first[1]), one(last[0]), one(last[1]));
-        let mut at = from;
-        while end - at >= 32 {
+        // Which of the 32 places from `at` fit. The caller must make sure that `at + 32 <= end`.
+        let fit = |at: usize| {
             // SAFETY: `at + 32 <= end` and `end + gap <= hay.len()`, so both blocks lie inside `hay`.
             let (a, b) =
                 unsafe { (_mm256_loadu_si256(hay.as_ptr().add(at).cast()), _mm256_loadu_si256(hay.as_ptr().add(at + gap).cast())) };
             let is_first = _mm256_or_si256(_mm256_cmpeq_epi8(a, fa), _mm256_cmpeq_epi8(a, fb));
             let is_last = _mm256_or_si256(_mm256_cmpeq_epi8(b, la), _mm256_cmpeq_epi8(b, lb));
-            let mut bits = _mm256_movemask_epi8(_mm256_and_si256(is_first, is_last)).cast_unsigned();
+            _mm256_and_si256(is_first, is_last)
+        };
+        let mut each = |at: usize, fits: __m256i| {
+            let mut bits = _mm256_movemask_epi8(fits).cast_unsigned();
             while bits != 0 {
                 if hit(at + bits.trailing_zeros() as usize) {
                     return true;
                 }
                 bits &= bits - 1;
+            }
+            false
+        };
+        let mut at = from;
+        // Long stretches without any are passed in larger steps.
+        while end - at >= 128 {
+            let fits = [fit(at), fit(at + 32), fit(at + 64), fit(at + 96)];
+            let any = _mm256_or_si256(_mm256_or_si256(fits[0], fits[1]), _mm256_or_si256(fits[2], fits[3]));
+            if _mm256_testz_si256(any, any) == 0 {
+                for (k, fits) in fits.into_iter().enumerate() {
+                    if each(at + k * 32, fits) {
+                        return true;
+                    }
+                }
+            }
+            at += 128;
+        }
+        while end - at >= 32 {
+            if each(at, fit(at)) {
+                return true;
             }
             at += 32;
         }
@@ -102,6 +125,20 @@ fn both_ways_find_the_same_places() {
                 assert_eq!(each_pair(&hay, from, end, gap, *b"aA", *b"bB", |_| true), !want.is_empty());
             }
         }
+    }
+}
+
+#[test]
+fn a_single_place_is_found_wherever_it_is() {
+    for at in 0..400 {
+        let mut hay = [b'.'; 403];
+        (hay[at], hay[at + 3]) = (b'a', b'B');
+        let mut found = Vec::new();
+        assert!(!each_pair(&hay, 0, 400, 3, *b"aA", *b"bB", |p| {
+            found.push(p);
+            false
+        }));
+        assert_eq!(found, [at]);
     }
 }
 

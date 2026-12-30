@@ -3,7 +3,7 @@
 
 use crate::flate::{End, crc32, inflate};
 use crate::guard::guarded;
-use crate::text::{lossy, lower, push_char, u16_at, u32_at};
+use crate::text::{lossy, lower, u16_at, u32_at};
 
 const DOCUMENTS: [&str; 15] =
     ["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "pptx", "pptm", "ppsx", "potx", "odt", "ods", "odp", "epub"];
@@ -130,31 +130,30 @@ pub fn part_text(p: Part, data: Vec<u8>) -> Option<Vec<u8>> {
 
 /// Tags that end a line.
 fn is_block(name: &[u8]) -> bool {
-    const BLOCKS: [&str; 22] = [
-        "p",
-        "h",
-        "br",
-        "cr",
-        "row",
-        "c",
-        "si",
-        "li",
-        "div",
-        "td",
-        "th",
-        "tr",
-        "title",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "table-cell",
-        "line-break",
-        "comment",
-    ];
-    BLOCKS.iter().any(|b| b.as_bytes() == name)
+    matches!(
+        name,
+        b"p" | b"h"
+            | b"br"
+            | b"cr"
+            | b"row"
+            | b"c"
+            | b"si"
+            | b"li"
+            | b"div"
+            | b"td"
+            | b"th"
+            | b"tr"
+            | b"title"
+            | b"h1"
+            | b"h2"
+            | b"h3"
+            | b"h4"
+            | b"h5"
+            | b"h6"
+            | b"table-cell"
+            | b"line-break"
+            | b"comment"
+    )
 }
 
 /// XML without its tags. Paragraphs, cells and the like end up on lines of their own, and other white space is one space, so
@@ -181,16 +180,7 @@ pub fn plain_text(mut b: Vec<u8>) -> Vec<u8> {
                 i = end;
                 continue;
             }
-            let mut end = i + 1;
-            let mut quote = 0;
-            while end < n && (quote != 0 || b[end] != b'>') {
-                if quote == 0 && (b[end] == b'"' || b[end] == b'\'') {
-                    quote = b[end];
-                } else if b[end] == quote {
-                    quote = 0;
-                }
-                end += 1;
-            }
+            let end = i + 1 + tag_len(&b[i + 1..]);
             let closing = b.get(i + 1) == Some(&b'/');
             let from = if closing { i + 2 } else { i + 1 };
             let name = tag_name(&b[from..end]);
@@ -213,7 +203,7 @@ pub fn plain_text(mut b: Vec<u8>) -> Vec<u8> {
             continue;
         }
         if quiet {
-            i += 1;
+            i += memchr::memchr(b'<', &b[i..]).unwrap_or(n - i);
             continue;
         }
         if matches!(c, b' ' | b'\t' | b'\r' | b'\n') {
@@ -234,10 +224,7 @@ pub fn plain_text(mut b: Vec<u8>) -> Vec<u8> {
                 put_space(&mut b, &mut to, b' ');
             } else {
                 // Never longer than what it was written as.
-                let mut utf8 = Vec::with_capacity(4);
-                push_char(&mut utf8, ch);
-                b[to..to + utf8.len()].copy_from_slice(&utf8);
-                to += utf8.len();
+                to += ch.encode_utf8(&mut b[to..i + len]).len();
             }
             i += len;
             continue;
@@ -245,9 +232,29 @@ pub fn plain_text(mut b: Vec<u8>) -> Vec<u8> {
         b[to] = c;
         to += 1;
         i += 1;
+        // Most of a text is letters.
+        while i < n && !matches!(b[i], b'<' | b'&' | b' ' | b'\t' | b'\r' | b'\n' | 0xC2) {
+            b[to] = b[i];
+            to += 1;
+            i += 1;
+        }
     }
     b.truncate(to);
     b
+}
+
+/// How far away the `>` is that ends a tag, or the end. One between quotes doesn't.
+fn tag_len(b: &[u8]) -> usize {
+    let mut at = 0;
+    while let Some(k) = b[at..].iter().position(|c| matches!(c, b'>' | b'"' | b'\'')) {
+        at += k;
+        if b[at] == b'>' {
+            return at;
+        }
+        let Some(k) = b[at + 1..].iter().position(|&c| c == b[at]) else { break };
+        at += k + 2;
+    }
+    b.len()
 }
 
 /// White space after white space is dropped, but the end of a line wins over a space.
