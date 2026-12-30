@@ -34,7 +34,8 @@ pub(crate) fn upper_char(c: char) -> char {
     }
 }
 
-pub(crate) fn lower(s: &str) -> String {
+/// Every character in lower case, by the same rules on every system.
+pub fn lower(s: &str) -> String {
     s.chars().map(lower_char).collect()
 }
 

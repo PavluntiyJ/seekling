@@ -14,6 +14,9 @@ use windows_sys::Win32::Globalization::{GetACP, WC_NO_BEST_FIT_CHARS, WideCharTo
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+use windows_sys::Win32::System::Memory::{
+    CreateFileMappingW, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READONLY, UnmapViewOfFile,
+};
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime};
@@ -220,7 +223,8 @@ pub fn drive_type(label: &str) -> u32 {
     unsafe { GetDriveTypeW(wide(&format!("{label}\\")).as_ptr()) }
 }
 
-fn until_zero(b: &[u16]) -> String {
+/// The text before the first zero.
+pub fn until_zero(b: &[u16]) -> String {
     String::from_utf16_lossy(b.split(|&u| u == 0).next().unwrap_or_default())
 }
 
@@ -313,6 +317,38 @@ pub fn utc_time(local: [u16; 8]) -> Option<[u16; 8]> {
     let mut t = system_time([0; 8]);
     // SAFETY: as above.
     (unsafe { TzSpecificLocalTimeToSystemTime(null(), &system_time(local), &mut t) } != 0).then(|| fields(t))
+}
+
+/// Shows `f` a whole file without reading it into memory of our own. Nobody can write to the file meanwhile.
+pub fn with_mapped<T>(path: &str, f: impl FnOnce(&[u8]) -> T) -> Result<T> {
+    struct View(MEMORY_MAPPED_VIEW_ADDRESS);
+    impl Drop for View {
+        fn drop(&mut self) {
+            // SAFETY: the view is mapped, and no slice of it is left.
+            unsafe { UnmapViewOfFile(self.0) };
+        }
+    }
+    let file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(path)?;
+    let len = usize::try_from(file.metadata()?.len()).map_err(Error::other)?;
+    // Nothing can't be mapped.
+    if len == 0 {
+        return Ok(f(&[]));
+    }
+    // SAFETY: the file is open. A handle that isn't null is new and belongs to nobody else.
+    let map = unsafe {
+        let h = CreateFileMappingW(file.as_raw_handle(), null(), PAGE_READONLY, 0, 0, null());
+        if h.is_null() {
+            return Err(Error::last_os_error());
+        }
+        OwnedHandle::from_raw_handle(h)
+    };
+    // SAFETY: the handle is one of a mapping.
+    let view = View(unsafe { MapViewOfFile(map.as_raw_handle(), FILE_MAP_READ, 0, 0, len) });
+    if view.0.Value.is_null() {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: that many bytes are mapped until `view` is dropped. The file is open without sharing it for writing, so they stay.
+    Ok(f(unsafe { std::slice::from_raw_parts(view.0.Value.cast(), len) }))
 }
 
 /// Loads DLLs by name only from System32, not from the program's folder.

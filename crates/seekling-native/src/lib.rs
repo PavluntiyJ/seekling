@@ -9,6 +9,7 @@ mod scan;
 mod time;
 mod volume;
 mod watch;
+mod whole;
 mod win32;
 
 #[cfg(test)]
@@ -21,7 +22,8 @@ pub use scan::{build, scan};
 pub use time::{local_time, parse, utc_offset};
 pub use volume::{NETWORK, Volume, far_letters, is_far, reachable, volume, volumes};
 pub use watch::{Eye, Seen, facts, file_stamp, file_times, stays, wait_for, watch};
-pub use win32::{harden, memory, wide_path};
+pub use whole::write_whole;
+pub use win32::{drives, harden, memory, until_zero, wide, wide_path, with_mapped};
 
 /// The numbers in what Windows hands out. All panic outside of `b`.
 fn u32_at(b: &[u8], at: usize) -> u32 {

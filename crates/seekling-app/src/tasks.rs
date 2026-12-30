@@ -1,0 +1,104 @@
+//! Small jobs in the background: the dates that the index doesn't have, the counts of opened files, and the look for a newer version.
+
+use crate::names::elsewhere;
+use crate::shared::*;
+use crate::text::{NAME, VERSION};
+use crate::win::get;
+use seekling_engine::{RELEASE_HOST, RELEASE_PATH, Runs, newer_release, release_due};
+use seekling_native::{far_letters, file_times, write_whole};
+use std::fs;
+use std::io::Result;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn load_settings(dir: &str) -> String {
+    fs::read(format!("{dir}\\settings.ini")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+pub fn save_settings(dir: &str, text: &str) -> Result<()> {
+    write_whole(&format!("{dir}\\settings.ini"), text.as_bytes())
+}
+
+/// How often files were opened is in `runs.txt` in the data folder, and nowhere else.
+fn runs_file(dir: &str) -> String {
+    format!("{dir}\\runs.txt")
+}
+
+pub fn load_runs(dir: &str) -> Runs {
+    Runs::parse(&fs::read(runs_file(dir)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default(), false)
+}
+
+/// Writes the counts to the disk if there is news. If that fails, it is tried again with the next one.
+pub fn save_runs(s: &Shared) {
+    let text = {
+        let mut d = s.db();
+        std::mem::take(&mut d.runs.news).then(|| d.runs.text())
+    };
+    if text.is_some_and(|t| write_whole(&runs_file(&s.dir), t.as_bytes()).is_err()) {
+        s.db().runs.news = true;
+    }
+}
+
+/// Finds the dates of rows on screen until told to quit, and saves the counts of opened files.
+pub fn dater(s: &Shared) {
+    loop {
+        s.wires.dates.wait(u32::MAX);
+        save_runs(s);
+        let (rows, quit) = {
+            let mut m = s.mail();
+            (std::mem::take(&mut m.undated), m.quit)
+        };
+        if quit {
+            return;
+        }
+        let far = far_letters();
+        let mut found = Vec::new();
+        for r in rows {
+            // Those of an older screenful are no use to anybody.
+            let old = {
+                let m = s.mail();
+                m.quit || m.undated.first().is_some_and(|u| u.screen != r.screen)
+            };
+            if old {
+                break;
+            }
+            if !elsewhere(&r.path, &r.source, far)
+                && let Some(dates) = file_times(&r.path)
+            {
+                found.push(Dated { screen: r.screen, item: r.item, dates });
+            }
+        }
+        if !found.is_empty() {
+            s.mail().dated.append(&mut found);
+            s.post(M_DATES);
+        }
+    }
+}
+
+/// Looks for a newer version when it is time to, until told to quit: at most once a day, and only if the user said yes. It reads one public
+/// page of GitHub, sends nothing about the user or the computer, and neither downloads nor installs anything. An answer that didn't come is
+/// asked for again an hour later.
+pub fn updater(s: &Shared) {
+    loop {
+        let (quit, on, checked) = {
+            let m = s.mail();
+            (m.quit, m.updates, m.checked)
+        };
+        if quit {
+            return;
+        }
+        let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() / 86_400);
+        if release_due(on, checked, today)
+            && let Some(answer) = get(NAME, RELEASE_HOST, RELEASE_PATH, || s.mail().quit)
+        {
+            let newer = newer_release(&answer, VERSION).unwrap_or_default();
+            let mut m = s.mail();
+            // It may have been switched off meanwhile.
+            if m.updates {
+                m.checked = today;
+                m.newer = newer;
+            }
+            drop(m);
+            s.post(M_NEWS);
+        }
+        s.wires.news.wait(if on { 3_600_000 } else { u32::MAX });
+    }
+}

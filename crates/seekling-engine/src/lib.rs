@@ -51,4 +51,4 @@ pub use query::*;
 pub use release::*;
 pub use runs::{asks_runs, by_runs};
 pub use search::*;
-pub use text::fold_text;
+pub use text::{fold_text, lower};
