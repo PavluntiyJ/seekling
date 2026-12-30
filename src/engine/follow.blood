@@ -262,7 +262,8 @@ pub fn Index.move_folders(mut ix: Index, moves: Vec<(str, str)>) -> Vec<u32> {
         let up = NONE
         if m.1.len() > 0 {
             if at_path(ix, m.1, mut known) is .Some(there) { if there != row { batch.push(.Gone(ix.rec[there.to_u64()])) } }
-            up = at_folder(ix, above(m.1), mut known)
+            // Under a name that no row can have it is as good as gone.
+            if usable_name(std.bytes.of_str(last_name(m.1))) { up = at_folder(ix, above(m.1), mut known) }
             let _ = busy.insert(m.1.clone())
             add_above(mut over, m.1)
         }
@@ -309,7 +310,7 @@ pub fn Index.settle_paths(mut ix: Index, touched: Vec<str>, facts: Vec<Fact>) ->
                     batch.push(.Gone(ix.rec[i]))
                 }
                 let up = at_folder(ix, above(path), mut known)
-                if up == NONE || next == NONE || dot_name(name) { continue }
+                if up == NONE || next == NONE || !usable_name(name) { continue }
                 batch.push(.Set([Row { rec: next, seq: 0, parent: ix.rec[up.to_u64()], flags, size, mtime, name }]))
                 next = if next >= 0xFFFF_FFF0 { NONE } else { next + 1 }
                 if flags & F_DIR != 0 && !link { let _ = fresh.insert(path) }

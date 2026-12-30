@@ -113,10 +113,10 @@ impl Runs {
             };
             self.list[i].key = self.key_of(&path);
             self.list[i].path = path;
-            self.news = true;
             changed = true;
         }
         if changed {
+            self.news = true;
             self.by_key = self.list.iter().map(|x| (x.key.clone(), x.count)).collect();
         }
     }
