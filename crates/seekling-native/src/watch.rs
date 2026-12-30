@@ -42,7 +42,8 @@ pub struct Eye {
     armed: bool,
 }
 
-// SAFETY: the memory belongs to this eye alone, and no call it is used in cares about the thread.
+// SAFETY: the memory belongs to this eye alone. Windows ends the call of a thread that ends, which `look` then sees as the end of the
+// watching, so an eye should stay with the thread that opened it; memory is safe either way.
 unsafe impl Send for Eye {}
 
 /// Starts watching a folder such as `F:\` and everything below it.
@@ -117,11 +118,10 @@ impl Eye {
         if let (true, Some(dir), Some(event)) = (self.armed, &self.dir, &self.event) {
             // SAFETY: both handles are open, and the state is in memory that is still there.
             unsafe { CancelIoEx(dir.as_raw_handle(), self.mem.cast()) };
-            // The memory is Windows' until it says that it is done. If it never does, the memory is left to it.
-            if self.result() == Err(ERROR_IO_INCOMPLETE) {
-                // SAFETY: the handle is open.
-                free = unsafe { WaitForSingleObject(event.as_raw_handle(), 3000) } == WAIT_OBJECT_0;
-            }
+            // The memory is Windows' until it says that it is done, which is what the event is for. If it never does, the memory is left
+            // to it.
+            // SAFETY: the handle is open.
+            free = unsafe { WaitForSingleObject(event.as_raw_handle(), 3000) } == WAIT_OBJECT_0;
         }
         self.armed = false;
         self.dir = None;

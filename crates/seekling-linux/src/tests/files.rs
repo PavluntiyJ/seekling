@@ -115,6 +115,41 @@ fn contents_and_dates_are_read_from_the_disk_but_not_through_links() {
     }
 }
 
+/// A document with this text, in an archive that doesn't pack it.
+fn document(text: &str) -> Vec<u8> {
+    let mut crc = u32::MAX;
+    for b in text.bytes() {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 { crc >> 1 ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    let (name, len) = ("word/document.xml", (text.len() as u32).to_le_bytes());
+    let same = [&[0; 8][..], &(!crc).to_le_bytes(), &len, &len, &(name.len() as u16).to_le_bytes()].concat();
+    let part = [&b"PK\x03\x04\x14\0"[..], &same, &[0; 2], name.as_bytes(), text.as_bytes()].concat();
+    let dir = [&b"PK\x01\x02\x14\0\x14\0"[..], &same, &[0; 16], name.as_bytes()].concat();
+    let (long, at) = ((dir.len() as u32).to_le_bytes(), (part.len() as u32).to_le_bytes());
+    [&part[..], &dir, b"PK\x05\x06\0\0\0\0\x01\0\x01\0", &long, &at, &[0; 2]].concat()
+}
+
+#[test]
+fn documents_and_pdf_files_are_read_and_damaged_ones_are_unknown() {
+    let tmp = TempDir::new();
+    let pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+        3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 24 >>\nstream\nBT (needle and more) Tj ET\n\
+        endstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    tmp.put("a.docx", document("<w:t>nee</w:t><w:t>dle</w:t>"));
+    tmp.put("b.docx", "needle, but no archive");
+    tmp.put("c.pdf", pdf);
+    tmp.put("d.pdf", "%PDF-1.4 needle");
+    // Western text from before Unicode, with a letter that has no capital there.
+    tmp.put("e.txt", b"Gr\xFC\xDFe");
+    let ix = index(tmp.top(), &[]);
+    for (q, want) in [("content:needle", "a.docx c.pdf"), ("!content:needle file:", "e.txt"), ("content:grüße", "e.txt")] {
+        assert_eq!(found(&ix, tmp.top(), q), want, "{q}");
+    }
+}
+
 #[test]
 fn a_pipe_does_not_hold_up_a_search() {
     let tmp = TempDir::new();

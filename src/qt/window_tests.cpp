@@ -182,7 +182,8 @@ private slots:
         QCOMPARE(w_->model()->row(0)->path, top_ + "/tab\there.pdf");
         type(QStringLiteral("bold"));
         QCOMPARE(names().size(), 1);
-        QVERIFY(w_->model()->index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("&lt;b&gt;")));
+        const QString tip = w_->model()->index(0, 0).data(Qt::ToolTipRole).toString();
+        QVERIFY(tip.startsWith(QStringLiteral("<p")) && tip.contains(QStringLiteral("&lt;b&gt;")));
         QCOMPARE(usable(top_ + "/bad\xff.bin"), QString());
         QCOMPARE(usable("relative"), QString());
         QCOMPARE(shown("a\u202Etxt.exe"), QStringLiteral("a\uFFFDtxt.exe"));

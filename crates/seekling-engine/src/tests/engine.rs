@@ -303,3 +303,66 @@ fn path_terms_agree_with_searching_every_full_path() {
         assert_eq!(hits(&ix, &format!("path:\"{text}\"")), want);
     });
 }
+
+#[test]
+fn parents_are_found_among_records_far_apart() {
+    // Too far for a table with a place for each number.
+    let ix = build(&[
+        row(5, 5, "C:", true, 0),
+        row(40, 90_000_000, "a.txt", false, 1),
+        row(41, 50, "in a file", false, 1),
+        row(42, 89_999_999, "in nothing", false, 1),
+        row(43, 99_000_000, "beyond", false, 1),
+        row(50, 5, "file", false, 1),
+        row(80_000_000, 5, "up", true, 0),
+        row(90_000_000, 80_000_000, "far", true, 0),
+    ]);
+    assert_eq!(one(&ix, 40), r"C:\up\far\a.txt");
+    assert!([41, 42, 43].iter().all(|&rec| ix.find(rec).is_none()));
+    assert_eq!(ix.live(), 5);
+}
+
+#[test]
+fn a_chain_of_folders_ends_at_the_deepest_one_allowed() {
+    let n = MAX_DEPTH as u32 + 2;
+    // Each below the one before it, and then the other way round, where one walk goes all the way.
+    let down: Vec<u32> = (0..n).map(|i| if i == 0 { NONE } else { i - 1 }).collect();
+    let up: Vec<u32> = (0..n).map(|i| if i == n - 1 { NONE } else { i + 1 }).collect();
+    let (down, mut up) = (depths(&down, 0), depths(&up, n - 1));
+    up.reverse();
+    for d in [down, up] {
+        assert_eq!((d[0], d[MAX_DEPTH - 1]), (1, MAX_DEPTH as u16));
+        assert!(d[MAX_DEPTH..].iter().all(|&x| x == LOOSE));
+    }
+}
+
+#[test]
+fn one_of_two_links_can_move_or_get_another_name() {
+    let both = |a: Row, b: Row| Change::Set(vec![a, b]);
+    let first = || row(41, 31, "main.blood", false, 500);
+    for (was, now, path) in [
+        // The name stays, and the folder doesn't.
+        (row(41, 5, "x", false, 500), row(41, 30, "x", false, 500), r"C:\Projects\x"),
+        // The folder stays, and the name doesn't.
+        (row(41, 5, "x", false, 500), row(41, 5, "y", false, 500), r"C:\y"),
+    ] {
+        let mut ix = sample();
+        ix.apply(&[both(first(), was)]);
+        ix.apply(&[both(first(), now)]);
+        let mut paths: Vec<String> = ix.rows_of(41).iter().map(|&r| ix.path(r as usize)).collect();
+        paths.sort();
+        let mut want = [r"C:\Projects\src\main.blood", path];
+        want.sort();
+        assert_eq!(paths, want);
+    }
+}
+
+#[test]
+fn a_record_without_a_number_is_refused_and_never_loaded() {
+    let mut b = Builder::new();
+    assert!(b.add(5, 5, 5, F_DIR, 0, 0, b"C:") && !b.add(NONE, 1, 5, 0, 1, 1, b"none") && b.add(NONE - 1, 1, 5, 0, 1, 1, b"last"));
+    let mut ix = b.finish();
+    assert!(load(&save(&ix)).is_ok());
+    ix.rec[1] = NONE;
+    assert!(load(&save(&ix)).is_err());
+}

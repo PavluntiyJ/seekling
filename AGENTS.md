@@ -3,7 +3,7 @@
 Rules that must hold:
 
 - The app has zero telemetry and crash reporting. It connects to nothing on its own, except to network drives, folders and file lists that the user explicitly added, and, only after the user said yes, once a day to GitHub to read the number of the newest release (`crates/seekling-app/src/win/http.rs`). That request says nothing about the user, and nothing is downloaded or installed.
-- Git remotes and GitHub Actions CI are permitted for development and releases, but never commit an index (`*.sfidx`), `settings.ini`, a real file name, personal paths/emails, or anything under `build`, `dist`, `reports` or `target`.
+- Git remotes and GitHub Actions CI are permitted for development and releases, but never commit an index (`*.sfidx`), `settings.ini`, `runs.txt`, a real file name, personal paths/emails, or anything under `build`, `dist`, `reports` or `target`.
 - Owner commits (`PavluntiyJ`) must use the GitHub noreply email (`PavluntiyJ@users.noreply.github.com`).
 - Tests touch real files only inside temporary folders they made.
 - Do not install services, ask for elevation or change system settings.

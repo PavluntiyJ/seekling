@@ -322,8 +322,8 @@ pub fn add_folder(s: &mut Settings, path: &str) -> bool {
     let p = p.trim_end_matches('\\');
     let b = p.as_bytes();
     // `\\.\` and `\\?\` are no servers but ways to devices.
-    let far = b.len() > 4 && b.starts_with(br"\\") && b[3..].contains(&b'\\') && b[2] != b'.' && b[2] != b'?';
-    let near = b.len() > 3 && b[1] == b':' && b[2] == b'\\';
+    let far = b.len() > 4 && b.starts_with(br"\\") && b[3..].contains(&b'\\') && b[2] != b'.' && b[2] != b'?' && plain_parts(p, 2);
+    let near = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && plain_parts(p, 3);
     let fits = (far || near) && s.folders.len() < MAX_FOLDERS && !has_path(&s.folders, p);
     if fits {
         s.folders.push(p.to_owned());
@@ -335,7 +335,7 @@ pub fn add_folder(s: &mut Settings, path: &str) -> bool {
 /// shared folder of a server.
 pub fn add_list(s: &mut Settings, path: &str) -> bool {
     let b = path.as_bytes();
-    let near = b.len() > 3 && b[1] == b':' && b[2] == b'\\' && plain_parts(path, 3);
+    let near = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && plain_parts(path, 3);
     let far = b.len() > 4 && b.starts_with(br"\\") && b[2] != b'?' && plain_parts(path, 2) && path.split('\\').count() > 4;
     let fits = (near || far) && is_efu(b) && s.lists.len() < MAX_LISTS && !has_path(&s.lists, path);
     if fits {

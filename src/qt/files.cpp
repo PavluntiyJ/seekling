@@ -41,6 +41,8 @@ QString badName(const QString &name) {
     if (name.isEmpty()) return text("A name can't be empty.");
     if (name == QLatin1String(".") || name == QLatin1String("..")) return text("That name stands for a folder.");
     if (name.contains(u'/') || name.contains(QChar(0))) return text("A name can't contain a slash.");
+    // Where names are not in UTF-8, some letters would turn into question marks.
+    if (QFile::decodeName(QFile::encodeName(name)) != name) return text("This system can't write that name.");
     if (QFile::encodeName(name).size() > 255) return text("That name is too long.");
     return {};
 }

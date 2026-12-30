@@ -15,6 +15,7 @@
 *.obj
 *.log
 settings.ini
+runs.txt
 portable.txt
 
 # Left over from the time when Seekling was written in Blood.

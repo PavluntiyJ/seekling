@@ -120,16 +120,14 @@ fn resolve(h: &File, t: &Touched, b: &mut Block<65536>) -> Option<Change> {
         info(&f, FileNameInfo, b).ok()?;
         return Some(Change::Set(vec![row(t.parent, last_part(&b.0)?)]));
     }
-    if !hard_links(&f, b) {
-        return None;
-    }
-    let n = u32_at(&b.0, 4);
+    let links = hard_links(&f, b).filter(|b| b.len() >= 8)?;
+    let n = u32_at(links, 4);
     if n == 0 {
         // Deleted, but still open in some program.
         return Some(Change::Gone(t.rec));
     }
     let mut rows = Vec::new();
-    let mut rest = &b.0[8..];
+    let mut rest = &links[8..];
     for _ in 0..n {
         if rest.len() < 20 {
             break;

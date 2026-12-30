@@ -20,7 +20,7 @@ pub enum Kind {
 /// A cell of a table in quotes. A spreadsheet takes one that starts like a formula for one, quotes or not, so a `'` goes in front. A full path
 /// starts with a drive or `\\`, but an index or list that was tampered with can hold any text in its place.
 fn cell(text: &str) -> String {
-    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) { "'" } else { "" };
     format!("\"{guard}{}\"", text.replace('"', "\"\""))
 }
 

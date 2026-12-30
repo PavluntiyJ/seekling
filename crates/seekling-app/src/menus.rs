@@ -119,8 +119,8 @@ pub fn result_menu(l: &Look, at: isize) {
     };
     type Do = Box<dyn Fn(&Look)>;
     let (m, mut c) = (Menu::new(), Choices::<Do>(vec![]));
-    c.add(&m, Box::new(open_selected), "Open\tEnter", false);
-    c.add(&m, Box::new(reveal_selected), "Open containing folder\tCtrl+Enter", false);
+    c.add(&m, Box::new(|l| open_selected(l, false)), "Open\tEnter", false);
+    c.add(&m, Box::new(|l| reveal_selected(l, false)), "Open containing folder\tCtrl+Enter", false);
     m.line();
     c.add(&m, Box::new(|l| copy_files(l, false)), "Copy\tCtrl+C", false);
     c.add(&m, Box::new(|l| copy_files(l, true)), "Cut\tCtrl+X", false);
@@ -139,7 +139,7 @@ pub fn result_menu(l: &Look, at: isize) {
         m.sub(sub, "Hide from results");
     }
     m.line();
-    c.add(&m, Box::new(properties), "Properties\tAlt+Enter", false);
+    c.add(&m, Box::new(|l| properties(l, false)), "Properties\tAlt+Enter", false);
     c.add(&m, Box::new(move |l| explorer_menu(l, point)), "More options…", false);
     m.set_default(1);
     if let Some(f) = c.ask(m, point, false) {
@@ -156,7 +156,10 @@ fn explorer_menu(l: &Look, at: (i32, i32)) {
         refused(all.len() - files.len());
         return;
     }
-    let Some(menu) = FileMenu::new(l.main, &files) else { return };
+    let Some(menu) = FileMenu::new(l.main, &files) else {
+        tell("Explorer has no menu for this. A file may be gone, or its path too long.", MB_ICONWARNING);
+        return;
+    };
     let m = Menu::new();
     if menu.fill(&m) {
         let entry = m.choose(l.main, at, false);

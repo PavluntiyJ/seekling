@@ -37,6 +37,11 @@ fn damage(b: &mut Vec<u8>, other: &[u8], r: &mut Rng) {
 }
 
 fn main() {
+    // Without it the engine keeps panics to itself, and every target would seem to be fine.
+    if !cfg!(fuzzing) {
+        eprintln!("Build it with RUSTFLAGS='--cfg fuzzing', as README.md says.");
+        std::process::exit(2);
+    }
     let mut args = std::env::args().skip(1);
     let seconds = args.next().map_or(10, |s| s.parse().expect("how many seconds"));
     let seed: u64 = args.next().map_or(1, |s| s.parse().expect("a number to start from"));

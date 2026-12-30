@@ -12,7 +12,7 @@ use windows_sys::Wdk::Storage::FileSystem::{FileHardLinkInformation, NtQueryInfo
 use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE, SYSTEMTIME};
 use windows_sys::Win32::Globalization::{GetACP, WC_NO_BEST_FIT_CHARS, WideCharToMultiByte};
 use windows_sys::Win32::Storage::FileSystem::*;
-use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
 use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READONLY, UnmapViewOfFile,
@@ -116,12 +116,14 @@ pub fn info<const N: usize>(h: &File, class: FILE_INFO_BY_HANDLE_CLASS, out: &mu
     told(unsafe { GetFileInformationByHandleEx(h.as_raw_handle(), class, out.0.as_mut_ptr().cast(), N as u32) } != 0, ())
 }
 
-/// The folder and name of every link of a file.
-pub fn hard_links<const N: usize>(h: &File, out: &mut Block<N>) -> bool {
+/// The folder and name of every link of a file. What is behind them in `out` is from another answer.
+pub fn hard_links<'a, const N: usize>(h: &File, out: &'a mut Block<N>) -> Option<&'a [u8]> {
     // SAFETY: a status block may be all zeros.
-    let mut io = unsafe { zeroed() };
+    let mut io: IO_STATUS_BLOCK = unsafe { zeroed() };
     // SAFETY: as in `info`.
-    unsafe { NtQueryInformationFile(h.as_raw_handle(), &mut io, out.0.as_mut_ptr().cast(), N as u32, FileHardLinkInformation) == 0 }
+    let ok =
+        unsafe { NtQueryInformationFile(h.as_raw_handle(), &mut io, out.0.as_mut_ptr().cast(), N as u32, FileHardLinkInformation) == 0 };
+    if ok { out.0.get(..io.Information) } else { None }
 }
 
 /// The attributes, size and times of a file.
@@ -343,10 +345,11 @@ pub fn with_mapped<T>(path: &str, f: impl FnOnce(&[u8]) -> T) -> Result<T> {
         OwnedHandle::from_raw_handle(h)
     };
     // SAFETY: the handle is one of a mapping.
-    let view = View(unsafe { MapViewOfFile(map.as_raw_handle(), FILE_MAP_READ, 0, 0, len) });
-    if view.0.Value.is_null() {
+    let at = unsafe { MapViewOfFile(map.as_raw_handle(), FILE_MAP_READ, 0, 0, len) };
+    if at.Value.is_null() {
         return Err(Error::last_os_error());
     }
+    let view = View(at);
     // SAFETY: that many bytes are mapped until `view` is dropped. The file is open without sharing it for writing, so they stay.
     Ok(f(unsafe { std::slice::from_raw_parts(view.0.Value.cast(), len) }))
 }

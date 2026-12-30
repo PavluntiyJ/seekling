@@ -8,8 +8,8 @@ labels: bug
 For security vulnerabilities, use **Security -> Report a vulnerability** instead of a public issue.
 
 - Version (gear menu, About):
-- Windows build (`winver`):
-- File systems (`sf volumes`; drive letters and file system types only):
+- Windows build (`winver`), or Linux distribution, desktop, and X11 or Wayland:
+- File systems (`sf volumes` on Windows, `findmnt -o FSTYPE` on Linux; drive letters and file system types only):
 
 ### What I did
 

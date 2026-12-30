@@ -133,7 +133,8 @@ fn key(l: &Look, m: &Msg) -> bool {
     let w = m.w();
     if m.kind() == WM_CHAR {
         // Typing in the list goes on in the search box.
-        if in_list && w > 32 && !held(VK_CONTROL) {
+        // AltGr counts as Ctrl and Alt.
+        if in_list && w > 32 && (!held(VK_CONTROL) || held(VK_MENU)) {
             focus(l.edit);
             cursor_to_end(l.edit);
             post(l.edit, WM_CHAR, w, m.l());
@@ -150,10 +151,10 @@ fn key(l: &Look, m: &Msg) -> bool {
     let letter = u8::try_from(w).unwrap_or(0);
     match w as u16 {
         VK_F3 if !alt => search_box(l),
-        VK_RETURN if alt => properties(l),
-        VK_RETURN if ctrl => reveal_selected(l),
+        VK_RETURN if alt => properties(l, !in_list),
+        VK_RETURN if ctrl => reveal_selected(l, !in_list),
         VK_RETURN if in_edit => open_when_ready(l),
-        VK_RETURN if in_list => open_selected(l),
+        VK_RETURN if in_list => open_selected(l, false),
         VK_RETURN if on_button => press(m.window()),
         VK_ESCAPE if in_edit => set_text(l.edit, ""),
         VK_ESCAPE => focus(l.edit),
@@ -165,16 +166,17 @@ fn key(l: &Look, m: &Msg) -> bool {
         }
         VK_UP if in_list && !shift && list_next(l.list, None, FOCUSED).unwrap_or(0) == 0 => focus(l.edit),
         VK_DELETE if in_list && !ctrl && !alt => delete_selected(l, shift),
+        VK_F1 | VK_F2 | VK_F5 if ctrl || shift || alt => return false,
         VK_F2 if in_list => start_rename(l),
         VK_F5 => request(l, false),
         VK_F1 => help(),
         _ if !ctrl => return false,
         _ => match letter {
             b'F' | b'L' if !alt => search_box(l),
-            b'C' if in_list && shift => copy_text(l, false),
-            b'C' if in_list => copy_files(l, false),
-            b'X' if in_list => copy_files(l, true),
-            b'A' if in_list => list_set_state(l.list, None, SELECTED, SELECTED),
+            b'C' if in_list && !alt && shift => copy_text(l, false),
+            b'C' if in_list && !alt => copy_files(l, false),
+            b'X' if in_list && !alt => copy_files(l, true),
+            b'A' if in_list && !alt => list_set_state(l.list, None, SELECTED, SELECTED),
             b'1'..=b'8' if !alt => set_filter(usize::from(letter - b'1')),
             b'H' if !alt => saved_menu(l),
             b'S' if !alt && !shift => save_list(l),
@@ -196,7 +198,8 @@ fn pump(main: Hwnd) {
         let Some(l) = &look() else { return };
         let ours = m.window() == main;
         match m.kind() {
-            M_MENU if ours && m.w() == 1 => open_selected(l),
+            // 2 is for Enter in the search box.
+            M_MENU if ours && m.w() > 0 => open_selected(l, m.w() == 2),
             M_MENU if ours => result_menu(l, m.l()),
             M_GEAR | M_TRAY_MENU if ours => {
                 if gear_menu(l, m.kind() == M_TRAY_MENU) {

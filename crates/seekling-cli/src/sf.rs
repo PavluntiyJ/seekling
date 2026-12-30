@@ -158,7 +158,8 @@ fn search(file: &str, query: &[&str], network: bool, out: &mut dyn Write, err: &
     let took = ms(t);
     let mut text = String::new();
     for &r in rows.iter().take(50) {
-        text += &ix.path(r as usize);
+        // In a file list a name can hold anything, also what a terminal takes for an order.
+        text.extend(ix.path(r as usize).chars().map(|c| if c.is_control() { '\u{FFFD}' } else { c }));
         text.push('\n');
     }
     writeln!(out, "{text}{} matches in {took}", rows.len())?;

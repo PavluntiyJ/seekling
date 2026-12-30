@@ -1,8 +1,8 @@
 //! What is asked of files.
 
 use super::*;
-use crate::probe::{BLOCK, needle, pdf_holds_within};
-use seekling_engine::{ALIKE_FILES, ALIKE_SEARCHES, Encoding, alike_names, count_bits, find_bits, pick};
+use crate::probe::BLOCK;
+use seekling_engine::{ALIKE_FILES, ALIKE_SEARCHES, PDF_MAX_FILE, alike_names, count_bits, find_bits, pick};
 use std::os::windows::fs::OpenOptionsExt;
 
 fn probed(query: &str, path: &str) -> bool {
@@ -134,10 +134,10 @@ fn a_pdf_file_over_the_limit_is_not_read() {
     let tmp = TempDir::new();
     let path = format!(r"{}\a.pdf", tmp.path());
     fs::write(&path, PDF).unwrap();
-    let n = needle(b"seekling", Encoding::Auto);
-    let len = PDF.len() as u64;
-    assert_eq!(pdf_holds_within(path.as_bytes(), len, &n), Some(true));
-    assert_eq!(pdf_holds_within(path.as_bytes(), len - 1, &n), None);
+    assert!(probed("content:seekling", &path));
+    // Nothing is written there, so this is quick.
+    fs::File::options().write(true).open(&path).unwrap().set_len(PDF_MAX_FILE as u64 + 1).unwrap();
+    assert!(unknown("seekling", &path));
 }
 
 #[test]

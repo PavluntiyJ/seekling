@@ -38,7 +38,18 @@ pub fn get(agent: &str, host: &str, path: &str, quit: impl Fn() -> bool) -> Opti
         // This checks the certificate and follows no way back to plain HTTP.
         let secure = WINHTTP_FLAG_SECURE;
         let r = Handle::new(WinHttpOpenRequest(c.0, verb.as_ptr(), path.as_ptr(), null(), null(), null(), secure))?;
+        // Nothing that a server could know the program by the next time.
+        let off = WINHTTP_DISABLE_COOKIES;
+        if WinHttpSetOption(r.0, WINHTTP_OPTION_DISABLE_FEATURE, (&raw const off).cast(), size_of::<u32>() as u32) == 0 {
+            return None;
+        }
         if WinHttpSendRequest(r.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(r.0, std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        // The page of an error says nothing about versions.
+        let (mut status, mut len) = (0u32, size_of::<u32>() as u32);
+        let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
+        if WinHttpQueryHeaders(r.0, what, null(), (&raw mut status).cast(), &mut len, std::ptr::null_mut()) == 0 || status != 200 {
             return None;
         }
         let mut out = Vec::new();

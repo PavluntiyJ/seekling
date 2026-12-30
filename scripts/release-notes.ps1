@@ -51,4 +51,19 @@ gh attestation verify .\$zip --repo $Repository
 ~~~
 
 </details>
+
+<details>
+<summary>Verify and unpack on Linux</summary>
+
+With the archive and [SHA256SUMS.txt]($assets/SHA256SUMS.txt) in the same folder:
+
+~~~sh
+sha256sum -c --ignore-missing SHA256SUMS.txt
+gh attestation verify $tar --repo $Repository
+tar -xzf $tar
+~~~
+
+The second command needs the [GitHub CLI](https://cli.github.com), signed in, and can be left out.
+
+</details>
 "@

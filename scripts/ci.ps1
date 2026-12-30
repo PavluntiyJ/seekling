@@ -12,7 +12,7 @@ $stages = @(
     @{ Name = 'format'; Run = { & "$PSScriptRoot\format.ps1" } }
     @{ Name = 'lint'; Run = { & "$PSScriptRoot\lint.ps1" } }
     @{ Name = 'privacy'; Run = {
-            $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^target/|^\.toolchain/|(^|/)settings\.ini$|(^|/)portable\.txt$' })
+            $bad = @(& git -C $Root ls-files | Where-Object { $_ -match '\.sfidx|^build/|^dist/|^reports/|^target/|^\.toolchain/|(^|/)settings\.ini$|(^|/)runs\.txt$|(^|/)portable\.txt$' })
             if ($LASTEXITCODE -ne 0) { throw 'Could not check tracked files.' }
             if ($bad) { throw "Found $($bad.Count) tracked index, settings or output file(s). Check git ls-files locally." }
             # On a push to main, origin/main already points to HEAD. Check all available history.

@@ -228,7 +228,7 @@ fn a_change_refreshes_the_results_it_can_affect_and_no_others() {
     let hit = |ix: &Index, text: &str, rows: &[u32]| any_match(ix, &parse(text, T0).unwrap(), rows);
     let main = [at(&ix, 41) as u32];
     // Its size and date may have been anything before the change.
-    for text in ["main", "ext:blood main", "!zip", "path:x", "", "size:>1gb", "!size:<1gb", "dm:2026 main"] {
+    for text in ["main", "ext:blood main", "!zip", "path:x", "", "size:>1gb", "!size:<1gb", "dm:2026 main", "zip filelistfilename:x"] {
         assert!(hit(&ix, text, &main), "{text}");
     }
     for text in ["zip", "!main", "folder:", "zip size:>1gb"] {

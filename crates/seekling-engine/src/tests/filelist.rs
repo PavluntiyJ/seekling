@@ -110,8 +110,17 @@ fn a_list_with_more_than_64_columns_is_refused() {
 fn a_list_over_the_size_limit_is_refused() {
     let data = b"Filename\nC:\\a\n";
     assert_eq!(EFU_MAX_FILE, 536_870_912);
-    assert!(read_capped(data, "", data.len()).is_some());
-    assert!(read_capped(data, "", data.len() - 1).is_none());
+    assert!(read_capped(data, "", data.len(), 9).is_some());
+    assert!(read_capped(data, "", data.len() - 1, 9).is_none());
+}
+
+#[test]
+fn a_list_with_too_many_rows_is_refused_whatever_they_say() {
+    let rows = |text: &str, most| read_capped(format!("Filename\n{text}").as_bytes(), "C:", 1000, most).is_some();
+    // Lines count, also those that make no row, and so do folders that are only on the way. A drive is a row too.
+    assert!(rows("a\nb\n", 2) && !rows("a\nb\nc\n", 2));
+    assert!(rows("\n\n\n", 3) && !rows("\n\n\n\n", 3));
+    assert!(rows(r"C:\a\b\c\d", 4) && !rows(r"C:\a\b\c\d", 3));
 }
 
 /// Whole lists, for `write_questions`.

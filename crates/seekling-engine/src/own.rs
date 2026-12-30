@@ -26,6 +26,18 @@ pub fn set_own(own: &mut Vec<(String, String)>, name: &str, query: &str) {
     }
 }
 
+/// Whether a search is one term, which needs no group around it. Some can't be in one after a `!`.
+fn is_single(search: &str) -> bool {
+    let mut quoted = false;
+    search.bytes().all(|c| {
+        quoted ^= c == b'"';
+        quoted || !matches!(c, b' ' | b'\t' | b'|' | b'<' | b'>' | b'!')
+    })
+}
+
+/// The words after which `|` and `!` belong to the term.
+const WHOLE: [&str; 2] = ["regex:", "filelist:"];
+
 /// Puts the searches in the place of the filter words. Words inside a filter's search stay as they are, so nothing goes in
 /// circles.
 pub fn expand(text: &str, own: &[(String, String)]) -> String {
@@ -33,6 +45,8 @@ pub fn expand(text: &str, own: &[(String, String)]) -> String {
     let mut quoted = false;
     // Whether a term can start here.
     let mut fresh = true;
+    // Whether this is inside such a term, and how many groups are open.
+    let (mut whole, mut groups) = (false, 0usize);
     let (mut i, mut from) = (0, 0);
     let b = text.as_bytes();
     while i < b.len() {
@@ -43,14 +57,23 @@ pub fn expand(text: &str, own: &[(String, String)]) -> String {
                 && let Some(f) = own.iter().find(|f| f.0.eq_ignore_ascii_case(&text[i..n]))
             {
                 out.push_str(&text[from..i]);
-                out.push_str(&format!("<{}> ", f.1));
+                out.push_str(&if is_single(&f.1) { format!("{} ", f.1) } else { format!("<{}> ", f.1) });
                 from = n + 1;
                 i = from;
                 continue;
             }
+            whole = WHOLE.iter().any(|w| b[i..].get(..w.len()).is_some_and(|s| s.eq_ignore_ascii_case(w.as_bytes())));
+            groups += usize::from(b[i] == b'<');
         }
         quoted ^= b[i] == b'"';
-        fresh = matches!(b[i], b' ' | b'\t' | b'!' | b'<' | b'|');
+        if !quoted {
+            if b[i] == b'>' && groups > 0 {
+                groups -= 1;
+                whole = false;
+            }
+            whole &= !matches!(b[i], b' ' | b'\t');
+        }
+        fresh = !whole && matches!(b[i], b' ' | b'\t' | b'!' | b'<' | b'|');
         i += 1;
     }
     out.push_str(&text[from..]);

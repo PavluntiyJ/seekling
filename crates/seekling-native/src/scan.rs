@@ -127,9 +127,13 @@ impl Found {
 
 /// Whether a path such as `C:\ProgramData` is where Windows keeps the layers of its containers, such as those of Windows Sandbox:
 /// copies of its own files. Each folder opened below it was measured to leave a handle open in Windows itself until it
-/// restarts, so it is listed but not entered: see ARCHITECTURE.md.
+/// restarts, so it is listed but not entered: see ARCHITECTURE.md. What is below it counts too.
 pub(crate) fn is_layers(path: &[u8]) -> bool {
-    matches!(path, [_, b':', b'\\', rest @ ..] if rest.eq_ignore_ascii_case(br"programdata\microsoft\windows\containers\layers"))
+    const LAYERS: &[u8] = br"programdata\microsoft\windows\containers\layers";
+    let path = path.strip_prefix(br"\\?\").unwrap_or(path);
+    let [_, b':', b'\\' | b'/', rest @ ..] = path else { return false };
+    let same = |(&a, &b): (&u8, &u8)| a.eq_ignore_ascii_case(&b) || (a == b'/' && b == b'\\');
+    rest.len() >= LAYERS.len() && rest.iter().zip(LAYERS).all(same) && matches!(rest.get(LAYERS.len()), None | Some(b'\\' | b'/'))
 }
 
 /// What a scan has gathered so far.
@@ -199,6 +203,10 @@ pub(crate) const SLICE: usize = 4096;
 /// it has.
 pub fn scan(root: &str, label: &str, real: bool, stop: &AtomicBool) -> (Builder, u64) {
     let mut w = Walk::new(label);
+    // Somebody may have added it, or something changed in there.
+    if is_layers(root.as_bytes()) {
+        return (w.all, 1);
+    }
     // The root may be a junction or a `subst` drive, so it is followed.
     let mut level = vec![Dir { path: root.into(), rec: ROOT_REC, follow: true }];
     // How deep the folders in `level` are, counted as `depths` in the engine does: the root is 1. What is in a folder at the

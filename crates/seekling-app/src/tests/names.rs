@@ -1,5 +1,5 @@
 use super::{Temp, strings};
-use crate::files::rename;
+use crate::files::{rename, unseen};
 use crate::names::*;
 use crate::settings::*;
 use std::fs;
@@ -185,6 +185,7 @@ fn files_on_the_clipboard_and_folders_before_what_is_in_them() {
     assert_eq!((&b[26..32], &b[38..]), (&[0xE9, 0, 0, 0, b'D', 0][..], &[0; 4][..]));
     let all = strings(&[r"C:\a\x", r"C:\a b", r"C:\a", r"C:\a\y\z", r"C:\ab", r"C:\a"]);
     assert_eq!(outermost(&all), [r"C:\a", r"C:\a b", r"C:\ab"]);
+    assert_eq!(outermost(&strings(&[r"C:\Foo\X", r"C:\foo"])), [r"C:\foo"]);
 }
 
 #[test]
@@ -221,4 +222,29 @@ fn a_data_folder_is_the_same_however_it_is_named() {
     assert_eq!(key(&format!("{here}/data")), key("data"));
     assert_eq!((folder_key(r"C:\A\Data\"), folder_key(r"C:\")), (r"c:\a\data".into(), "c:".into()));
     assert_ne!(folder_key(r"C:\data"), folder_key(r"C:\data2"));
+}
+
+#[test]
+fn wildcards_are_no_names_and_odd_characters_are_shown_as_boxes() {
+    for bad in [r"C:\a*", r"C:\?\b", "C:\\a\"b", r"C:\<a", r"C:\a>", r"C:\a|b"] {
+        assert_eq!(open(bad), None, "{bad}");
+    }
+    // Such a name can be a real one, so it is opened.
+    let turned = "C:\\a\u{202E}fdp.exe";
+    assert_eq!(open(turned).as_deref(), Some(turned));
+    assert_eq!(shown("a\u{202E}fdp.exe"), "a\u{FFFD}fdp.exe");
+    assert_eq!(shown("a\tb\u{2028}c\u{2066}d\u{85}"), "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\u{FFFD}");
+    assert_eq!(shown("Größe 日本 😀 שלום.txt"), "Größe 日本 😀 שלום.txt");
+}
+
+#[test]
+fn changes_are_told_for_folders_that_nobody_watches() {
+    let slow = strings(&["F:", r"D:\Work", r"\\nas\pub"]);
+    for path in [r"F:\a", r"D:\Work\x\y", r"\\nas\pub\x"] {
+        assert!(unseen(path, &slow, &[]), "{path}");
+        assert!(!unseen(path, &slow, &slow), "{path}");
+    }
+    for path in [r"D:\Workshop\a", r"D:\a", r"C:\a", r"D:\Work"] {
+        assert!(!unseen(path, &slow, &[]), "{path}");
+    }
 }

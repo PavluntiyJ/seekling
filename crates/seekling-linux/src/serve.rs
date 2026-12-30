@@ -191,7 +191,8 @@ impl<W: Write + Send> Server<W> {
         Some(out)
     }
 
-    /// Has a search made again that a new scan overtook. The window doesn't ask again by itself for one that asks the disk.
+    /// Has a search made again that a change of the index overtook. The window doesn't ask again by itself for one that it takes for one
+    /// that asks the disk.
     fn again(&self, w: &Wish) {
         let mut d = self.desk();
         if d.wish.is_none() && self.wanted(w.id) {
@@ -245,11 +246,10 @@ impl<W: Write + Send> Server<W> {
             if !self.wanted(id) {
                 return None;
             }
-            if late && d.scans != scans {
+            // A new scan gave the records other numbers, or the index moved on and with it the rows.
+            let overtaken = if late { d.scans != scans } else { d.version != version };
+            if overtaken {
                 None
-            } else if !late && d.version != version {
-                // The index moved on. The window hears of that and asks again.
-                return None;
             } else {
                 if late {
                     rows = rows_now(&d.ix, &rows);

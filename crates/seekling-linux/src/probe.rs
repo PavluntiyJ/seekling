@@ -7,54 +7,10 @@ use seekling_engine::*;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 /// The most files whose contents one search reads.
 pub const MAX_READ: usize = 100_000;
-
-/// How many bytes the documents that are unpacked at the same time may need together. Otherwise a few made for it, one on each
-/// core, could take all the memory there is.
-pub(crate) const ROOM: usize = 1 << 30;
-
-/// The most that unpacking makes of a byte, and the most that one PDF file keeps besides itself: what was unpacked, and text.
-const SWELL: usize = 1032;
-pub(crate) const PDF_KEEPS: usize = 83_886_080;
-
-/// What a PDF file of this size may need. Nearly all are far below.
-pub(crate) fn pdf_needs(size: usize) -> usize {
-    size + size.saturating_mul(SWELL).min(PDF_KEEPS)
-}
-
-/// Memory that is lent out. Whoever asks for more than is left waits until some is given back.
-#[derive(Debug)]
-pub(crate) struct Room {
-    left: Mutex<usize>,
-    more: Condvar,
-}
-
-/// Gives the memory back when it goes, however that comes about.
-pub(crate) struct Lent<'a>(&'a Room, usize);
-
-impl Room {
-    pub fn new(all: usize) -> Room {
-        Room { left: Mutex::new(all), more: Condvar::new() }
-    }
-
-    /// `need` must not be more than there is at all.
-    pub fn lend(&self, need: usize) -> Lent<'_> {
-        let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        *self.more.wait_while(left, |left| *left < need).unwrap_or_else(PoisonError::into_inner) -= need;
-        Lent(self, need)
-    }
-}
-
-impl Drop for Lent<'_> {
-    fn drop(&mut self) {
-        *self.0.left.lock().unwrap_or_else(PoisonError::into_inner) += self.1;
-        self.0.more.notify_all();
-    }
-}
 
 /// A query's late terms, ready for many files.
 #[derive(Debug)]
@@ -88,13 +44,25 @@ fn in_1251(c: char) -> Option<Vec<u8>> {
     }])
 }
 
+/// A character in Latin-1, or nothing if it isn't there. Old Western text files are in it.
+fn in_latin(c: char) -> Option<Vec<u8>> {
+    u8::try_from(c).ok().filter(|b| !(0x80..0xA0).contains(b)).map(|b| vec![b])
+}
+
 fn needle(text: &[u8], enc: Encoding) -> Needle {
     let mut n = Needle::for_encoding(text, enc);
     if !matches!(enc, Encoding::Auto | Encoding::Ansi) || (enc == Encoding::Auto && text.is_ascii()) {
         return n;
     }
-    if let Some(chars) = both_cases(text).into_iter().map(|(low, up)| Some((in_1251(low)?, in_1251(up)?))).collect() {
-        n.also(chars);
+    for page in [in_1251, in_latin] {
+        // Of some letters only one case is there, such as `ß`.
+        let both = |(low, up)| {
+            let (low, up) = (page(low), page(up));
+            Some((low.clone().or_else(|| up.clone())?, up.or(low)?))
+        };
+        if let Some(chars) = both_cases(text).into_iter().map(both).collect() {
+            n.also(chars);
+        }
     }
     n
 }

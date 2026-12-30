@@ -59,6 +59,23 @@ pub fn find_rows(rows: &[u32], picked: &[u32], focus: Option<u32>) -> (Vec<usize
     (keep, at)
 }
 
+/// The most rows that are selected one by one again after a refresh.
+pub const MOST_KEPT: usize = 10_000;
+
+/// The places in `rows` of those that were not in the list before, for when all of that was selected: nobody has chosen the new ones.
+/// Nothing if there are more than `most`.
+pub fn new_rows(rows: &[u32], before: impl Iterator<Item = u32>, most: usize) -> Option<Vec<usize>> {
+    let mut had = vec![0u64; rows.iter().max().map_or(0, |&id| id as usize / 64 + 1)];
+    for id in before {
+        if let Some(word) = had.get_mut(id as usize / 64) {
+            *word |= 1 << (id & 63);
+        }
+    }
+    let is_new = |id: u32| had[id as usize / 64] >> (id & 63) & 1 == 0;
+    let new: Vec<usize> = rows.iter().enumerate().filter(|&(_, &id)| is_new(id)).map(|(i, _)| i).take(most.saturating_add(1)).collect();
+    (new.len() <= most).then_some(new)
+}
+
 /// Formats a unix UTC timestamp as local `YYYY-MM-DD hh:mm`.
 pub fn time_text(unix: u32) -> String {
     if unix == 0 { None } else { local_time(utc_fields(unix)) }.map(crate::text::date_text).unwrap_or_default()

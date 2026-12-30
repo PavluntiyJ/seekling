@@ -11,6 +11,14 @@
 - Results of `attrib:` searches refresh when a file's attributes change. A file that was no longer hidden used to stay in the results of `attrib:h`.
 - When a file is renamed over one that you had opened from results, the count of the replaced file no longer comes back after a restart.
 - An unusual path reported for a drive without a change journal can no longer make the saved index unreadable, which meant building it again.
+- When the results change while you have rows selected, exactly the rows that were selected stay selected, also after **Ctrl+A**, and new results are not added to them.
+- Commands from the menu, and those for the list, act only on what is selected. Only Enter in the search box opens the first result by itself.
+- `!` before a word finds the right files again when the word is in the name of an indexed folder itself. Searches in a folder index of `/` on Linux find what they should with `infolder:` and `parent:`.
+- `name:` searches the name only. `*` and `?` that are written out as `&#42:` and `&#63:` mean themselves. Your own filters work before `regex:` and `filelist:`.
+- A PDF or Office document of which a part could not be read no longer counts as one without the text. Damaged or malicious documents and file lists take less time and memory.
+- On keyboards with AltGr, typing a character in the list no longer triggers a shortcut.
+- Files that you move, rename or delete in indexed folders and on servers without a change report update in the results at once.
+- Names with characters that turn the order of letters around show a box in their place, on Windows as on Linux.
 - **Seekling is now written in Rust** instead of Blood. Saved indexes, settings and counts from earlier versions still load.
 
 ## 0.2.1

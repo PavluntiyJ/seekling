@@ -5,7 +5,7 @@ use crate::kernel::{NAMES, Notify, Report};
 use crate::scan::{Dir, Found, PAGE, Rules, Walk, is_layers, join, list, name_in, names_in, path_of, real_path, scan};
 use rayon::prelude::*;
 use seekling_engine::{Builder, Change, F_DIR, F_REPARSE, Index, MAX_DEPTH, NONE, Row};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -246,9 +246,14 @@ impl Eye {
     pub fn fill(&mut self, n: &mut News, rules: &Rules, stop: &AtomicBool) {
         // Counted anew each time, since watches also end by themselves. A folder that moved needs room to be found again.
         rules.room.store(rules.most - (self.wds.len() - n.leaving) as i64, Relaxed);
-        // As deep as the deepest of them, so that none is followed further down than a scan would go.
-        let top = n.below.iter().map(|d| names_in(&d.path).count() + 1).max().unwrap_or(1);
-        n.walk.descend(std::mem::take(&mut n.below), top, rules, stop);
+        // Those of one depth together, so that each is followed as far down as a scan would go.
+        let mut below: BTreeMap<usize, Vec<Dir>> = BTreeMap::new();
+        for d in std::mem::take(&mut n.below) {
+            below.entry(names_in(&d.path).count() + 1).or_default().push(d);
+        }
+        for (top, dirs) in below {
+            n.walk.descend(dirs, top, rules, stop);
+        }
         let all = &n.walk.all;
         n.changes.extend((0..all.len()).map(|i| Change::Set(vec![row_of(all, i, all.rec[i], all.parent[i])])));
         // A folder that moved keeps its watch, which now belongs to its new record.

@@ -339,7 +339,8 @@ fn u64_range(op: &str, text: &str) -> Result<(u64, u64), Malformed> {
     }
     let v = dec_u64(text)?;
     match op {
-        ">" => Ok((v.saturating_add(1), u64::MAX)),
+        // Nothing is more than the most, and there is nothing in 1 to 0.
+        ">" => Ok(v.checked_add(1).map_or((1, 0), |lo| (lo, u64::MAX))),
         ">=" => Ok((v, u64::MAX)),
         "<" => Ok(below(v)),
         "<=" => Ok((0, v)),
@@ -367,13 +368,17 @@ fn attributes(text: &str) -> Result<(u8, u8), Malformed> {
             b'l' => F_REPARSE,
             _ => return Err(Malformed),
         };
+        // Both set and not set.
+        if mask & bit != 0 && neg == (want & bit != 0) {
+            return Err(Malformed);
+        }
         mask |= bit;
         if !neg {
             want |= bit;
         }
         neg = false;
     }
-    if mask == 0 { Err(Malformed) } else { Ok((want, mask)) }
+    if mask == 0 || neg { Err(Malformed) } else { Ok((want, mask)) }
 }
 
 fn content_enc(key: &str) -> Option<Encoding> {
@@ -515,7 +520,7 @@ impl Parser {
     }
 
     /// Reads a word up to a space, to '|' if `bar`, and to '>' if `close`. Quotes keep all three. The second result tells if any
-    /// were used.
+    /// were used, or a `*` or `?` was written out: then those are ordinary characters.
     fn word(&mut self, bar: bool, close: bool) -> Result<(Vec<u8>, bool), BadQuery> {
         let mut out = Vec::new();
         let mut quoted = false;
@@ -533,6 +538,7 @@ impl Parser {
             }
             if let Some((ch, len)) = spelled(&self.src, self.at) {
                 push_char(&mut out, ch);
+                quoted |= matches!(ch, '*' | '?');
                 self.at += len;
                 continue;
             }
@@ -630,12 +636,13 @@ impl Parser {
                     return bad(at, "attrib: supports D (directory), H (hidden), S (system), L (reparse link), with optional '!'");
                 }
             },
-            "startwith:" | "endwith:" | "wholeword:" | "ww:" | "case:" | "path:" if w.is_empty() => {
+            "startwith:" | "endwith:" | "wholeword:" | "ww:" | "case:" | "path:" | "name:" if w.is_empty() => {
                 return bad(at, format!("{key} needs some text"));
             }
             "infolder:" | "parent:" if w.is_empty() => return bad(at, format!("{key} needs a folder path")),
             "filelistfilename:" if w.is_empty() => return bad(at, "filelistfilename: needs a list name"),
             "exact:" | "wfn:" | "wholefilename:" if w.is_empty() => return bad(at, format!("{key} needs a name")),
+            "name:" => name_leaf(fold_owned(w), quoted),
             "startwith:" => Leaf::StartWith(fold_owned(w)),
             "endwith:" => Leaf::EndWith(fold_owned(w)),
             "wholeword:" | "ww:" => Leaf::WholeWord { text: fold_owned(w), exact_case: false },
@@ -718,12 +725,14 @@ fn slashes(mut t: Vec<u8>) -> Vec<u8> {
     t
 }
 
-/// A name ending in `*` and ASCII text after it becomes the cheaper `Ends` scan.
+/// A term without a word before it: with a separator it is about the path.
 fn text_leaf(w: Vec<u8>, quoted: bool) -> Leaf {
     let t = fold_owned(w);
-    if t.contains(&b'\\') {
-        return Leaf::Path(t);
-    }
+    if t.contains(&b'\\') { Leaf::Path(t) } else { name_leaf(t, quoted) }
+}
+
+/// Folded text in the name. A `*` and ASCII text after it becomes the cheaper `Ends` scan.
+fn name_leaf(t: Vec<u8>, quoted: bool) -> Leaf {
     if !quoted && t.iter().any(|&c| c == b'*' || c == b'?') {
         let plain = |c: &u8| c.is_ascii() && !matches!(c, 0 | b'*' | b'?');
         return match t.split_first() {

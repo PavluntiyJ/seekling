@@ -102,11 +102,23 @@ fn other_computers_are_asked_about_a_path_only_when_told_to() {
     for p in [r"C:\a", r"c:\a", "C:"] {
         assert!(may_ask(p.as_bytes(), far, false));
     }
-    for p in [r"\\srv\s\a", r"Z:\a", r"z:\a", r"\\?\UNC\srv\s"] {
+    for p in [r"\\srv\s\a", r"Z:\a", r"z:\a"] {
         assert!(!may_ask(p.as_bytes(), far, false) && may_ask(p.as_bytes(), far, true));
     }
     // Behind the `\\?\` that Windows is given, some of these would reach a server or a device too.
-    for p in ["", r"UNC\srv\s\a", r"GLOBALROOT\Device\Mup\x", "C:x", r"1:\x", r"\x", "//srv/s"] {
+    for p in [
+        "",
+        r"UNC\srv\s\a",
+        r"GLOBALROOT\Device\Mup\x",
+        "C:x",
+        r"1:\x",
+        r"\x",
+        "//srv/s",
+        r"\\?\UNC\srv\s",
+        r"\\.\pipe\x",
+        r"C:\a.txt:b",
+        r"\\srv\s\a:b",
+    ] {
         assert!(!may_ask(p.as_bytes(), far, false) && !may_ask(p.as_bytes(), far, true));
     }
 }
