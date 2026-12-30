@@ -183,6 +183,7 @@ because that gives it the look, the dialogs and the accessibility of the desktop
 - The window asks for the rows on screen only, 256 at a time. After a change of the index row numbers mean nothing any more, so it searches again and selects the same paths.
   Before anything is done with files, every selected row has to be there; otherwise nothing is done at all.
 - Names are bytes. One that isn't UTF-8 is found and shown, but not opened, moved or renamed, because Qt would turn it into another name.
+- `src/engine/alike.blood` lists files and what searches find among them. The tests make those files on Windows and on Linux, and both have to find just that.
 - `sf serve` keeps the counts of opened files in `runs.txt` beside the index; the window says what was opened or renamed. Capitals matter there, and a
   path that isn't UTF-8 or has a line break or a backslash in it is not counted. Saved searches and own filters are in the window's `settings.ini`, and it tells `sf serve` the filters.
 

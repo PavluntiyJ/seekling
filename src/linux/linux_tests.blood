@@ -329,3 +329,32 @@ test "only paths that can be told apart are counted" {
     assert countable(none) is .None
     for bad in [b"home".to_vec(), b"/a\\b".to_vec(), b"/a\nb".to_vec(), b"/\xFF".to_vec()] { assert countable(bad) is .None }
 }
+
+/// What differs from the list that holds for every system.
+priv fn alike(top: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } fails { std.sys.IoError, engine.BadQuery } {
+    for f in engine.ALIKE_FILES {
+        if f.0.ends_with("/") { std.sys.Fs.create_dir("$top/${f.0[0..f.0.len() - 1]}")? } else { std.sys.Fs.write("$top/${f.0}", std.bytes.of_str(f.1))? }
+    }
+    let ix = index(top, [])
+    let under = std.text.from_utf8_lossy(turned(std.bytes.of_str("$top/")))
+    let out: Vec<str> = []
+    for s in engine.ALIKE_SEARCHES {
+        let got = engine.alike_names(ix, find(ix, parse(s.0)?).0, under)
+        if got != s.1 { out.push("${s.0} finds $got") }
+    }
+    out
+}
+
+@target(os: "linux")
+test "searches find what they find on Windows" {
+    provide { std.sys.Host, std.os.Libc, std.os.FdAtSys, Sys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("seekling-test")?
+        let got: Option<Vec<str>> = try alike(tmp.path().clone())
+        tmp.close()?
+        assert got is .Some(_)
+        if got is .Some(v) {
+            for x in v { std.sys.Stdio.eprintln(x) }
+            assert v.len() == 0
+        }
+    }
+}

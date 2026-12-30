@@ -15,3 +15,17 @@ test "the answer about new versions is kept" {
     let bad = Settings.parse("updates=yes\nchecked=-4\ntold=0123456789012345678901234567890")
     assert bad.updates is .None && bad.checked == 0 && bad.told.len() == 0
 }
+
+/// Tests connect to nothing, so this one does its work only where SEEKLING_ONLINE is set, as in CI.
+test "GitHub tells an old version of a newer one" {
+    provide { std.sys.Host, Http } {
+        if std.sys.Env.var("SEEKLING_ONLINE") is .None { return }
+        let mail = std.sync.Shared.new_mutex(Mail {})
+        let answer = get(engine.RELEASE_HOST, engine.RELEASE_PATH, mail) ?? []
+        let text = std.text.from_utf8_lossy(answer)
+        std.sync.Shared.release_mutex(move mail)
+        // Whoever shares an address with many others may be told to come back later. That is an answer too.
+        assert text.contains("\"tag_name\"") || text.contains("rate limit")
+        if text.contains("\"tag_name\"") { assert engine.newer_release(answer, "0.2.0") is .Some(_) && engine.newer_release(answer, "99999.0.0") is .None }
+    }
+}

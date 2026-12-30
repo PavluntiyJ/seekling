@@ -42,6 +42,9 @@ jobs:
 
       - name: Run quick CI (format, lint, privacy, engine/native/app tests, install scripts)
         shell: pwsh
+        env:
+          # Also asks GitHub for the newest release, as the program does after a yes.
+          SEEKLING_ONLINE: '1'
         run: ./scripts/ci.ps1 -Quick
 
       - name: Build release binaries and verify resources
