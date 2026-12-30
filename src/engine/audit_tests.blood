@@ -121,7 +121,7 @@ test "an index file with a good checksum but bad contents is refused" { provide 
 test "no contents behind a good checksum can crash the loader or a search" (seed: u64, mut t: std.Tape) { provide { std.tasks.Tasks.Deterministic } {
     let bytes = save(sample())
     for _ in 0..1 + t.pick(3) { bytes[24 + t.pick(bytes.len() - 24)] = t.pick(256).to_u8() }
-    bytes.put_u64_le(56, std.hash.wyhash(bytes.view_of()[64..], std.hash.wyhash(bytes.view_of()[0..56], 0)))
+    bytes.put_u64_le(56, digest(bytes.view_of()[64..], digest(bytes.view_of()[0..56], 0)))
     let ix: Option<Index> = try load(bytes)
     // Whatever happens to it, a file cut short is refused.
     assert refused_bytes(bytes.view_of()[0..bytes.len() - 1])
@@ -405,7 +405,7 @@ priv fn why_not(d: [u8]) -> str needs { std.tasks.Tasks } {
 }
 
 /// Puts the right checksum on a changed file, as anyone can.
-priv fn resum(mut d: Vec<u8>) { d.put_u64_le(56, std.hash.wyhash(d.view_of()[64..], std.hash.wyhash(d.view_of()[0..56], 0))) }
+priv fn resum(mut d: Vec<u8>) { d.put_u64_le(56, digest(d.view_of()[64..], digest(d.view_of()[0..56], 0))) }
 
 test "an index file with more after its columns is refused" { provide { std.tasks.Tasks.Deterministic } {
     let d = save(sample())

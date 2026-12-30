@@ -4,8 +4,19 @@ namespace linux
 /// The most files whose contents one search reads.
 pub const MAX_READ: u64 = 100_000
 
+/// How many bytes the documents that are unpacked at the same time may need together. Otherwise a few made for it, one on
+/// each core, could take all the memory there is.
+priv const ROOM: u64 = 1_073_741_824
+
+/// The most that unpacking makes of a byte, and the most that one PDF file keeps besides itself: what was unpacked, and text.
+priv const SWELL: u64 = 1032
+priv const PDF_KEEPS: u64 = 83_886_080
+
+/// What a PDF file of this size may need. Nearly all are far below.
+priv fn pdf_needs(size: u64) -> u64 { size + std.num.min(size * SWELL, PDF_KEEPS) }
+
 /// A query's late terms, ready for many files.
-pub struct Probe { asks: Vec<(engine.Late, Option<engine.Needle>)>, pub reads: bool }
+pub struct Probe { asks: Vec<(engine.Late, Option<engine.Needle>)>, pub reads: bool, room: std.sync.Semaphore }
 
 /// A character in Windows-1251, or nothing if it isn't there. Old Cyrillic text files are in it.
 priv fn in_1251(s: str) -> Option<Vec<u8>> {
@@ -40,7 +51,7 @@ priv fn needle(text: [u8], enc: engine.Encoding) -> engine.Needle {
 }
 
 pub fn Probe.new(q: engine.Query) -> Probe {
-    let p = Probe { asks: [], reads: false }
+    let p = Probe { asks: [], reads: false, room: std.sync.Semaphore.new(ROOM) }
     for l in q.late {
         let n: Option<engine.Needle> = if l.ask is .Content { text, enc } { p.reads = true; .Some(needle(text, enc)) } else { .None }
         p.asks.push((l.clone(), n))
@@ -84,8 +95,8 @@ priv fn ask(p: Probe, path: [u8], stamp: std.sync.Atomic<u64>, mine: u64) -> boo
         if a.1 is .Some(n) {
             // An encoding is asked for to look at the bytes as they are.
             let plain = a.0.ask is .Content { enc: .Auto, .. }
-            let found = if plain && engine.is_document(path) { document_holds(f, size, n, stamp, mine)? }
-                else if plain && engine.is_pdf(path) { pdf_holds(f, size, n, stamp, mine)? }
+            let found = if plain && engine.is_document(path) { document_holds(p, f, size, n, stamp, mine)? }
+                else if plain && engine.is_pdf(path) { if size == 0 || size > engine.PDF_MAX_FILE { return false }; p.room.with_permit(pdf_needs(size)) { => pdf_holds(f, size, n, stamp, mine)? } }
                 else { holds(f, n, stamp, mine)? }
             let .Some(hit) = found else { return false }
             if hit == a.0.not { return false }
@@ -108,7 +119,7 @@ priv fn read_at(f: std.os.Fd, at: u64, mut b: [u8]) -> bool needs { std.os.Libc 
 }
 
 /// The same as `holds`, for a document that is packed.
-priv fn document_holds(f: std.os.Fd, size: u64, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
+priv fn document_holds(probe: Probe, f: std.os.Fd, size: u64, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
     let tail: Vec<u8> = Vec.filled(std.num.min(size, engine.ZIP_TAIL), 0u8)
     if !read_at(f, size - tail.len(), mut tail.view_of_mut())? { return .None }
     let .Some((at, len)) = engine.directory(tail, size) else { return .None }
@@ -120,18 +131,25 @@ priv fn document_holds(f: std.os.Fd, size: u64, n: engine.Needle, stamp: std.syn
         let head: [u8; 30] = [0; 30]
         if !read_at(f, p.at, mut head)? { return .None }
         let .Some(from) = engine.part_data(p, head, size) else { return .None }
-        let data: Vec<u8> = Vec.filled(p.packed, 0u8)
-        if !read_at(f, from, mut data.view_of_mut())? { return .None }
-        let .Some(text) = engine.part_text(p, move data) else { return .None }
-        if n.found(text) { return .Some(true) }
+        // Both are within the engine's limits, so there is always room for one.
+        let .Some(hit) = probe.room.with_permit(p.packed + p.size) { => part_holds(f, p, from, n)? } else { return .None }
+        if hit { return .Some(true) }
     }
     .Some(false)
+}
+
+priv fn part_holds(f: std.os.Fd, p: engine.Part, from: u64, n: engine.Needle) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
+    let data: Vec<u8> = Vec.filled(p.packed, 0u8)
+    if !read_at(f, from, mut data.view_of_mut())? { return .None }
+    let .Some(text) = engine.part_text(p, move data) else { return .None }
+    .Some(n.found(text))
 }
 
 /// The same as `holds`, for a PDF file. One where some of the text can't be read is no better than one that can't be opened,
 /// unless the text was found in the rest.
 priv fn pdf_holds(f: std.os.Fd, size: u64, n: engine.Needle, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<bool> needs { std.os.Libc } fails { std.os.Errno } {
-    if size == 0 || size > engine.PDF_MAX_FILE { return .None }
+    // It may have waited for room.
+    if stamp.load(.Relaxed) != mine { return .None }
     let data: Vec<u8> = Vec.filled(size, 0u8)
     if !read_at(f, 0, mut data.view_of_mut())? { return .None }
     let .Some(got) = engine.pdf_text(data) { stamp.load(.Relaxed) != mine } else { return .None }
@@ -174,10 +192,9 @@ pub fn candidates(ix: engine.Index, rows: Vec<u32>, q: engine.Query) -> (Vec<u32
     (out, false)
 }
 
-/// Those of `rows` that pass the query's late terms, asked on all cores. `paths` are where they are.
-pub fn passing(rows: Vec<u32>, paths: Vec<Vec<u8>>, q: engine.Query, stamp: std.sync.Atomic<u64>, mine: u64) -> Vec<u32> needs { std.os.Libc, Sys, std.tasks.Tasks } {
-    let p = Probe.new(q)
-    let hits = std.tasks.par_map_dynamic(paths.view_of(), 16) { x => p.passes(x, stamp, mine) }
+/// Those of `rows` that pass, asked on all cores. `paths` are where they are.
+pub fn Probe.passing(p: Probe, rows: Vec<u32>, paths: Vec<Vec<u8>>, stamp: std.sync.Atomic<u64>, mine: u64) -> Vec<u32> needs { std.os.Libc, Sys, std.tasks.Tasks } {
+    let hits = std.tasks.par_map_dynamic(paths.view_of(), 4) { x => p.passes(x, stamp, mine) }
     let out: Vec<u32> = []
     for i in 0..rows.len() { if hits[i] { out.push(rows[i]) } }
     out

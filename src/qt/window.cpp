@@ -62,8 +62,17 @@ static QString brief(const QString &text) {
     return s.replace(u'&', QStringLiteral("&&"));
 }
 
+// Makes the settings readable for the user only. Qt would let everybody read a new file, but keeps the rights of one that is there.
+static QString own_only(const QString &path) {
+    QFile f(path);
+    const auto rights = QFile::ReadOwner | QFile::WriteOwner;
+    if (!f.exists() && f.open(QIODevice::WriteOnly | QIODevice::NewOnly, rights)) f.close();
+    f.setPermissions(rights);
+    return path;
+}
+
 Window::Window(const QString &program, const QString &data, QWidget *parent)
-    : QMainWindow(parent), settings_(data + QStringLiteral("/settings.ini"), QSettings::IniFormat), server_(program, data + QStringLiteral("/index.sfidx")) {
+    : QMainWindow(parent), settings_(own_only(data + QStringLiteral("/settings.ini")), QSettings::IniFormat), server_(program, data + QStringLiteral("/index.sfidx")) {
     setWindowTitle(QStringLiteral("Seekling"));
     resize(1000, 640);
     model_ = new Model(&server_, this);
@@ -214,6 +223,7 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
 
     restoreGeometry(settings_.value(QStringLiteral("window/geometry")).toByteArray());
     list_->header()->restoreState(settings_.value(QStringLiteral("window/columns")).toByteArray());
+    sorted_ = list_->header()->sortIndicatorSection();
     list_->setColumnHidden(Model::Opened, !settings_.value(QStringLiteral("view/opened"), false).toBool());
     box_->setFocus();
 }
@@ -246,12 +256,7 @@ void Window::buildList() {
     h->resizeSection(Model::Size, 90);
     h->resizeSection(Model::Time, 150);
     h->resizeSection(Model::Opened, 80);
-    connect(h, &QHeaderView::sectionClicked, this, [this, h, was = 0](int n) mutable {
-        // The largest and the newest are what people look for first.
-        if (n != was && n >= Model::Size) h->setSortIndicator(n, Qt::DescendingOrder);
-        was = n;
-        search();
-    });
+    connect(h, &QHeaderView::sectionClicked, this, &Window::click);
     // In the place of the results while there is nothing to search.
     choose_ = new QPushButton(QIcon::fromTheme(QStringLiteral("folder-sync")), tr("Choose folders…"));
     connect(choose_, &QPushButton::clicked, this, &Window::chooseFolders);
@@ -259,6 +264,13 @@ void Window::buildList() {
     (new QVBoxLayout(list_->viewport()))->addWidget(choose_, 0, Qt::AlignCenter);
     connect(list_, &QTreeView::activated, this, &Window::open);
     connect(list_, &QTreeView::customContextMenuRequested, this, &Window::menuAt);
+}
+
+void Window::click(int column) {
+    // The largest and the newest are what people look for first.
+    if (column != sorted_ && column >= Model::Size) list_->header()->setSortIndicator(column, Qt::DescendingOrder);
+    sorted_ = column;
+    search();
 }
 
 void Window::buildMenu() {
@@ -304,6 +316,7 @@ void Window::buildMenu() {
         // Sorted by something that can't be seen would be a riddle.
         if (on || list_->header()->sortIndicatorSection() != Model::Opened) return;
         list_->header()->setSortIndicator(Model::Name, Qt::AscendingOrder);
+        sorted_ = Model::Name;
         search();
     });
     counting_ = menu_->addAction(tr("Count what I open"));
@@ -487,7 +500,13 @@ void Window::status() {
     note_->setToolTip(unwatched_ ? tr("Linux limits how many folders a program may watch (fs.inotify.max_user_watches).") : QString());
 }
 
-void Window::complain(const QString &why) { QMessageBox::warning(this, QStringLiteral("Seekling"), why); }
+void Window::complain(const QString &why) {
+    // There can be names of files in it, which are no markup.
+    QMessageBox m(QMessageBox::Warning, QStringLiteral("Seekling"), {}, QMessageBox::Ok, this);
+    m.setTextFormat(Qt::PlainText);
+    m.setText(why);
+    m.exec();
+}
 
 QList<QByteArray> Window::selected() {
     const auto rows = list_->selectionModel()->selectedRows();
@@ -577,6 +596,7 @@ void Window::copyPaths() {
 
 void Window::trash() {
     act([this](const QList<QByteArray> &paths) {
+        if (paths.contains("/")) { complain(tr("The whole computer can't be moved to the trash.")); return; }
         const QString what = paths.size() == 1 ? shown(paths[0]) : tr("%1 files and folders").arg(paths.size());
         QMessageBox ask(QMessageBox::Question, tr("Move to trash"), tr("Move this to the trash?"), QMessageBox::Cancel, this);
         ask.setTextFormat(Qt::PlainText);
@@ -750,7 +770,13 @@ void Window::banner(const QString &version) {
 void Window::setTray(bool on) {
     settings_.setValue(QStringLiteral("window/tray"), on);
     if (on == hasTray()) return;
-    if (!on) { delete tray_; tray_ = nullptr; return; }
+    if (!on) {
+        // The icon doesn't own its menu.
+        delete tray_->contextMenu();
+        delete tray_;
+        tray_ = nullptr;
+        return;
+    }
     tray_ = new QSystemTrayIcon(qApp->windowIcon(), this);
     tray_->setToolTip(QStringLiteral("Seekling"));
     auto *m = new QMenu(this);

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Checks or fixes whitespace. Blood 0.0.25 has no formatter ("formatting is not implemented yet"),
+Checks or fixes whitespace. Blood 0.0.28 has no formatter ("formatting is not implemented yet"),
 so this covers only line endings, tabs, trailing spaces and the final newline.
 #>
 param([switch]$Fix)

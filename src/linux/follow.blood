@@ -53,11 +53,14 @@ pub struct Eye {
     /// Changes were missed, so everything has to be scanned again.
     pub lost: bool
     next_rec: u32
-    /// How many folders could not be watched.
-    pub unwatched: u64
+    /// The records of the folders that could not be watched.
+    bare: Set<u32>
 }
 
-pub fn Eye.none() -> Eye { Eye { fd: -1, wds: Map.new(), guards: [], dirty: Set.new(), came: Set.new(), lost: false, next_rec: 16, unwatched: 0 } }
+pub fn Eye.none() -> Eye { Eye { fd: -1, wds: Map.new(), guards: [], dirty: Set.new(), came: Set.new(), lost: false, next_rec: 16, bare: Set.new() } }
+
+/// How many folders could not be watched.
+pub fn Eye.unwatched(e: Eye) -> u64 { e.bare.len() }
 
 pub fn Eye.close(mut e: Eye) needs { Sys } {
     if e.fd >= 0 { let _ = Sys.close(e.fd) }
@@ -74,7 +77,7 @@ pub fn Eye.start(mut e: Eye, roots: Vec<Vec<u8>>, rules: Rules, stop: std.sync.A
     let w = scan(roots, rules, stop)
     for x in w.wds { e.wds.insert(x.0, x.1) }
     e.next_rec = w.next_rec
-    e.unwatched = w.unwatched
+    for rec in w.bare { let _ = e.bare.insert(rec) }
     let Walk { all, denied, .. } = move w
     (all.finish(), denied)
 }
@@ -220,11 +223,14 @@ priv fn Eye.leaving(e: Eye, ix: engine.Index, changes: Vec<engine.Change>) -> u6
 pub fn Eye.fill(mut e: Eye, mut n: News, rules: Rules, stop: std.sync.Atomic<u64>) needs { std.os.Libc, std.os.FdAtSys, Sys, std.tasks.Tasks } {
     // Counted anew each time, since watches also end by themselves. A folder that moved needs room to be found again.
     rules.room.store(rules.most - (e.wds.len() - n.leaving).to_i64(), .Relaxed)
-    descend(mut n.walk, std.mem.take(mut n.below), 1, rules, stop)
+    // As deep as the deepest of them, so that none is followed further down than a scan would go.
+    let top: u64 = 1
+    for d in n.below { top = std.num.max(top, names_in(d.path).len() + 1) }
+    descend(mut n.walk, std.mem.take(mut n.below), top, rules, stop)
     for i in 0..n.walk.all.len() { n.changes.push(.Set([row_of(n.walk.all, i, n.walk.all.rec[i], n.walk.all.parent[i])])) }
     // A folder that moved keeps its watch, which now belongs to its new record.
     for x in n.walk.wds { e.wds.insert(x.0, x.1) }
-    e.unwatched += n.walk.unwatched
+    for rec in n.walk.bare { let _ = e.bare.insert(rec) }
     e.next_rec = n.walk.next_rec
 }
 
@@ -236,6 +242,9 @@ pub fn Eye.tidy(mut e: Eye, ix: engine.Index) needs { Sys } {
         let _ = Sys.notify_drop(e.fd, wd)
         let _ = e.wds.remove(wd)
     }
+    let left: Vec<u32> = []
+    for rec in e.bare.items_view() { if ix.find(rec) is .None { left.push(rec) } }
+    for rec in left { let _ = e.bare.remove(rec) }
 }
 
 /// Whether so much has come and gone that the index should be made anew. Rows are only marked as dead until then.

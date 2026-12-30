@@ -2,7 +2,7 @@
 .SYNOPSIS
 Replaces a built program's manifest when given, and has Windows load its DLLs from System32 only.
 .DESCRIPTION
-Blood 0.0.25 embeds the icon, version info and a default manifest from `windows:` in package.blood.
+Blood 0.0.28 embeds the icon, version info and a default manifest from `windows:` in package.blood.
 The window needs Common-Controls 6 in its manifest for themed controls, and neither that nor
 DependentLoadFlags has a Blood setting, so this finishes both after the link.
 #>

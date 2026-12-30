@@ -12,8 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The version that scripts/toolchain.json pins for Windows, with the hash of its archive for Linux.
-version=0.0.25
-sha256=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+version=0.0.28
+sha256=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
 grep -q "\"version\": \"$version\"" scripts/toolchain.json || { echo "scripts/toolchain.json pins another Blood than $version: update scripts/linux.sh" >&2; exit 1; }
 dir=.toolchain/blood-$version-linux
 export PATH="$PWD/$dir:$PATH" BLOOD_CC="${BLOOD_CC:-clang}" BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-120000}"
@@ -63,6 +63,7 @@ package() {
         -e "s#\(PERFORMANCE\|ARCHITECTURE\|ROADMAP\|CONTRIBUTING\|SECURITY\)\.md#https://github.com/PavluntiyJ/seekling/blob/v$ver/&#g" README.md > "$stage/$name/README.md"
     # The same bytes for the same files, whoever packs them.
     tar --sort=name --owner=0 --group=0 --numeric-owner --mode=go-w --mtime="@$(git log -1 --format=%ct)" -C "$stage" -cf - "$name" | gzip -n9 > "dist/$name.tar.gz"
+    rm -rf "${stage:?}"
     ls -l "dist/$name.tar.gz"
 }
 

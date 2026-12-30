@@ -4,6 +4,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDir>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QStandardPaths>
 
@@ -52,7 +53,10 @@ int main(int argc, char **argv) {
         return bus.call(m, QDBus::Block, 5000).type() == QDBusMessage::ReplyMessage ? 0 : 1;
     }
     const QString data = own ? QDir(args.value(where)).absolutePath() : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/seekling");
-    if (!QDir().mkpath(data) || (!own && !QFile::setPermissions(data, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))) {
+    // Only for the user from the start. A folder that was there already and was asked for by name keeps its rights.
+    const auto only = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+    const bool made = QDir(data).exists() || (QDir().mkpath(QFileInfo(data).path()) && (QDir().mkdir(data, only) || QDir(data).exists()));
+    if (!made || (!own && !QFile::setPermissions(data, only))) {
         QMessageBox::critical(nullptr, QStringLiteral("Seekling"), QStringLiteral("Seekling can't use its data folder:\n%1").arg(data));
         return 1;
     }

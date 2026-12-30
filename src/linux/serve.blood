@@ -28,6 +28,8 @@ priv struct Desk {
     ix: engine.Index
     /// Goes up with every change of the index, after which rows have other numbers.
     gen: u64 = 0
+    /// Goes up with every new scan, after which records have other numbers too.
+    scans: u64 = 0
     wish: Option<Wish> = .None
     /// The results shown now, of which search, and of which state of the index.
     rows: Vec<u32> = []
@@ -43,7 +45,9 @@ priv struct Desk {
 /// The most rows that one request gives.
 priv const MAX_ROWS: u64 = 10_000
 /// The longest line that is taken in.
-priv const MAX_LINE: u64 = 1_048_576
+priv const MAX_LINE: u64 = 16_777_216
+/// How many paths are made at once for questions to the disk. The index is locked meanwhile.
+pub const AT_ONCE: u64 = 2048
 
 pub fn escape(field: [u8], mut out: Vec<u8>) {
     for c in field {
@@ -83,7 +87,49 @@ priv fn tell(out: std.sync.Shared<std.sync.Mutex<u64>>, lines: [u8]) needs { std
     }
 }
 
-/// Answers one search. Nothing if a newer one has started.
+/// The rows that these records have now, without those that are gone.
+priv fn rows_now(ix: engine.Index, recs: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for rec in recs { if ix.find(rec) is .Some(r) { out.push(r) } }
+    out
+}
+
+/// Those of `recs` that pass. The disk is slow, so it is asked without the lock. Nothing if a newer search has started, or
+/// a new scan gave the records other numbers.
+priv fn ask_disk(desk: std.sync.Shared<std.sync.Mutex<Desk>>, recs: Vec<u32>, scans: u64, p: Probe, stamp: std.sync.Atomic<u64>, mine: u64) -> Option<Vec<u32>> needs { std.os.Libc, Sys, std.tasks.Tasks } {
+    let out: Vec<u32> = []
+    let from: u64 = 0
+    while from < recs.len() {
+        let upto = std.num.min(from + AT_ONCE, recs.len())
+        let part: Vec<u32> = []
+        let paths: Vec<Vec<u8>> = []
+        let same = desk.with_mutex { mut d =>
+            if d.scans == scans && stamp.load(.Relaxed) == mine {
+                for i in from..upto {
+                    if d.ix.find(recs[i]) is .Some(r) {
+                        let path: Vec<u8> = []
+                        path_of(d.ix, r.to_u64(), mut path)
+                        part.push(recs[i])
+                        paths.push(path)
+                    }
+                }
+                true
+            } else { false }
+        }
+        if !same { return .None }
+        out.append_move(p.passing(part, paths, stamp, mine))
+        from = upto
+    }
+    .Some(out)
+}
+
+/// Has a search made again that a new scan overtook. The window doesn't ask again by itself for one that asks the disk.
+priv fn again(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.sync.Atomic<u64>) -> Option<str> {
+    desk.with_mutex { mut d => if d.wish is .None && stamp.load(.Relaxed) == w.id { d.wish = .Some(w.clone()) } }
+    .None
+}
+
+/// Answers one search. Nothing if a newer one has started, or if it has to be made again.
 priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.sync.Atomic<u64>) -> Option<str> needs { std.sys.Clock, std.os.Libc, Sys, std.tasks.Tasks } {
     let t = std.perf.now_ns()
     let why = ""
@@ -102,30 +148,33 @@ priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.
     let .Some(query) = q else { return .Some("bad\t${w.id}\t$why\n") }
     let more = false
     let rows: Vec<u32> = []
-    let paths: Vec<Vec<u8>> = []
     let late = query.late.len() > 0
     let gen: u64 = 0
+    let scans: u64 = 0
     desk.with_mutex { mut d =>
         gen = d.gen
+        scans = d.scans
         if w.by_runs || engine.asks_runs(query) { query.counted = d.runs.rows(d.ix) }
         let bits = engine.find_bits(d.ix, query, stamp, w.id)
         rows = engine.pick(bits, d.ix, engine.count_bits(bits), stamp, w.id)
         if late {
             let (few, left) = candidates(d.ix, rows, query)
-            rows = few
             more = left
-            for r in rows {
-                let p: Vec<u8> = []
-                path_of(d.ix, r.to_u64(), mut p)
-                paths.push(p)
-            }
+            // Files change while the disk is asked. Records stay the same then, and rows don't.
+            rows = few.map({ r => d.ix.rec[r.to_u64()] })
         }
     }
-    // The disk is slow, so it is asked without the lock.
-    if late { rows = passing(rows, paths, query, stamp, w.id) }
+    if late {
+        let .Some(kept) = ask_disk(desk, rows, scans, Probe.new(query), stamp, w.id) else { return again(desk, w, stamp) }
+        rows = kept
+    }
     let found_count: u64 = 0
     let same = desk.with_mutex { mut d =>
-        if d.gen == gen && stamp.load(.Relaxed) == w.id {
+        if (if late { d.scans == scans } else { d.gen == gen }) && stamp.load(.Relaxed) == w.id {
+            if late {
+                rows = rows_now(d.ix, rows)
+                if d.gen != gen && w.by_runs { query.counted = d.runs.rows(d.ix) }
+            }
             if query.dupe != 0 { rows = pairs(d.ix, rows, query.dupe) }
             if w.by_runs { rows = engine.by_runs(std.mem.take(mut rows), query.counted, w.desc) }
             else {
@@ -135,14 +184,14 @@ priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, w: Wish, stamp: std.
             if query.limit > 0 { rows.truncate(std.num.min(rows.len(), query.limit)) }
             found_count = rows.len()
             d.shown = w.id
-            d.shown_gen = gen
+            d.shown_gen = d.gen
             d.rows = move rows
             true
         } else { false }
     }
     if stamp.load(.Relaxed) != w.id { return .None }
     // The index moved on while the disk was asked. The window hears of that and asks again.
-    if !same { return .None }
+    if !same { return if late { again(desk, w, stamp) } else { .None } }
     .Some("found\t${w.id}\t$found_count\t${(std.perf.now_ns() - t) / 1000}\t${if more { "1" } else { "0" }}\n")
 }
 
@@ -205,8 +254,8 @@ priv fn indexing(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shar
             if stop.load(.Relaxed) != 0 { continue }
             let file: Vec<u8> = if cache.len() > 0 { engine.save(ix) } else { [] }
             let files = ix.live()
-            desk.with_mutex { mut d => d.ix = move ix; d.gen += 1 }
-            tell(out, std.bytes.of_str("state\tready\t$files\t$refused\t${eye.unwatched}\nchanged\n"))
+            desk.with_mutex { mut d => d.ix = move ix; d.gen += 1; d.scans += 1 }
+            tell(out, std.bytes.of_str("state\tready\t$files\t$refused\t${eye.unwatched()}\nchanged\n"))
             // Without it the next start only takes longer.
             if cache.len() > 0 { try { std.os.save_atomic(cache, file)? } catch { std.os.Errno { code } => std.sys.Stdio.eprintln("the index was not saved: ${std.os.Errno { code }.message()}") } }
             continue
@@ -235,7 +284,7 @@ priv fn indexing(desk: std.sync.Shared<std.sync.Mutex<Desk>>, out: std.sync.Shar
             let fresh = ix.compact()
             desk.with_mutex { mut d => d.ix = move fresh; d.gen += 1 }
         }
-        tell(out, std.bytes.of_str("state\tready\t$files\t$refused\t${eye.unwatched}\nchanged\n"))
+        tell(out, std.bytes.of_str("state\tready\t$files\t$refused\t${eye.unwatched()}\nchanged\n"))
     }
 }
 

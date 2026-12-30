@@ -86,7 +86,7 @@ void Server::setOwn(const QStringList &own) {
     send(f);
 }
 void Server::opened(const QList<QByteArray> &paths) {
-    // `sf serve` ends at a line of more than 1 MiB, so many paths take several.
+    // `sf serve` ends at a line of more than 16 MiB, so many paths take several.
     QList<QByteArray> f{"opened"};
     qsizetype size = f[0].size();
     for (const QByteArray &p : paths) {

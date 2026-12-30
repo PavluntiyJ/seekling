@@ -59,7 +59,11 @@ priv fn list(dir: Dir, fresh: bool, rules: Rules, stop: std.sync.Atomic<u64>) ->
     let f = Found.none()
     if stop.load(.Relaxed) != 0 { return f }
     // Before it is read, so that no change falls in between.
-    if fresh && rules.notify >= 0 && rules.room.fetch_sub(1, .Relaxed) > 0 { f.wd = watch(rules.notify, dir.path) }
+    if fresh && rules.notify >= 0 && rules.room.fetch_sub(1, .Relaxed) > 0 {
+        f.wd = watch(rules.notify, dir.path)
+        // A folder that can't be watched leaves the room to another one.
+        if f.wd < 0 { let _ = rules.room.fetch_add(1, .Relaxed) }
+    }
     try {
         // Not through a link, in case the folder was replaced by one since it was listed.
         let h = std.os.DirFd.open_dir_nofollow_bytes(dir.path)?
@@ -124,18 +128,19 @@ pub struct Walk {
     pub next_rec: u32
     /// Bind mounts show one folder in two places, maybe one inside itself, so none is entered twice.
     seen: Set<(u64, u64)>
-    /// The watches, each with the record of its folder, and how many folders have none.
+    /// The watches, each with the record of its folder, and the records of the folders that have none.
     pub wds: Vec<(i32, u32)>
-    pub unwatched: u64
+    pub bare: Vec<u32>
 }
 
-fn Walk.new(next_rec: u32) -> Walk { Walk { all: engine.Builder.new(), denied: 0, next_rec, seen: Set.new(), wds: [], unwatched: 0 } }
+fn Walk.new(next_rec: u32) -> Walk { Walk { all: engine.Builder.new(), denied: 0, next_rec, seen: Set.new(), wds: [], bare: [] } }
 
 /// Adds the listing of `dir` and puts its folders into `below`. Returns false when the index is full.
 priv fn gather(mut w: Walk, dir: Dir, mut found: Found, mut below: Vec<Dir>) -> bool {
     if found.denied { w.denied += 1 }
     if found.id is .Some(id) { if !w.seen.insert(id) { return true } }
-    if found.wd >= 0 { w.wds.push((found.wd, dir.rec)) } else { w.unwatched += 1 }
+    // One that can't be read has nothing to follow, and is counted as refused already.
+    if found.wd >= 0 { w.wds.push((found.wd, dir.rec)) } else if !found.denied { w.bare.push(dir.rec) }
     let rows = found.rows.len()
     if w.next_rec.to_u64() + rows >= 0xFFFF_FFF0 || w.all.len() + rows >= 0xFFFF_FFF0 || w.all.names.len() + found.rows.names.len() >= 0xFFFF_FFFF { return false }
     for k in 0..rows { found.rows.rec[k] = w.next_rec; w.next_rec += 1 }

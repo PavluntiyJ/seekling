@@ -259,7 +259,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         let exe = exe_path()
         let dir = full_path(data_dir(args, exe))
         // One window per data folder: a second start shows the first.
-        let cls = "$NAME-${std.text.fmt_hex_u64(std.hash.wyhash(folder_key(dir), 0), 16)}"
+        let cls = "$NAME-${std.text.fmt_hex_u64(engine.digest(folder_key(dir), 0), 16)}"
         if claim(cls, args.contains("--hidden")) is .Some(code) { return code }
         let made = try std.sys.Fs.make_dir_all(dir)
         if made is .Err(_) {
