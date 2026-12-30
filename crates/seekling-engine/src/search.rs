@@ -8,6 +8,8 @@ use crate::search_fast::*;
 use crate::simd;
 use crate::text::{fold, fold_into, fold_text, has_wide};
 use rayon::prelude::*;
+use regex::bytes::Regex;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 64-bit words per chunk: 16,384 rows.
@@ -230,7 +232,7 @@ pub(crate) fn trim_slashes(text: &[u8]) -> &[u8] {
 }
 
 /// Whether one row passes one leaf. Name leaves over many rows use `scan` instead.
-fn test_row(ix: &Index, q: &Query, l: &Leaf, i: usize, ups: &[u8], source: &[u8], buf: &mut Vec<u8>) -> bool {
+fn test_row(ix: &Index, regexes: &[Regex], l: &Leaf, i: usize, ups: &[u8], source: &[u8], buf: &mut Vec<u8>) -> bool {
     let f = ix.flags[i];
     let dir = f & F_DIR != 0;
     let up = ix.parent[i];
@@ -246,7 +248,7 @@ fn test_row(ix: &Index, q: &Query, l: &Leaf, i: usize, ups: &[u8], source: &[u8]
         Leaf::Exact(text) => fold_eq(if_wide(raw, wide, buf), text),
         Leaf::Ends(text) => ends(if_wide(raw, wide, buf), &text[..text.len() - 1]),
         Leaf::Wild(text) => wild(if_wide(raw, wide, buf), text),
-        Leaf::Regex(k) => q.regexes[*k].is_match(raw),
+        Leaf::Regex(k) => regexes[*k].is_match(raw),
         Leaf::Case(text) => has_plain(raw, text),
         Leaf::StartWith(text) => starts(if_wide(raw, wide, buf), text),
         Leaf::EndWith(text) => ends(if_wide(raw, wide, buf), text),
@@ -330,7 +332,11 @@ pub(crate) fn tricky(needle: &[u8]) -> bool {
 
 /// Whether a name has one of those two letters.
 pub(crate) fn has_tricky(name: &[u8]) -> bool {
-    name.windows(2).any(|w| w == [0xC4, 0xB0]) || name.windows(3).any(|w| w == [0xE2, 0x84, 0xAA])
+    name.iter().enumerate().any(|(k, c)| match c {
+        0xC4 => name[k..].starts_with("\u{130}".as_bytes()),
+        0xE2 => name[k..].starts_with("\u{212A}".as_bytes()),
+        _ => false,
+    })
 }
 
 /// The rows of a chunk that `scan` has to be helped with.
@@ -424,10 +430,12 @@ fn eval_ext(ix: &Index, list: &[Vec<u8>], from: usize, to: usize, keep: &mut [u6
 struct Search<'a> {
     ix: &'a Index,
     q: &'a Query,
+    /// Those of the query, but for this thread alone: others would wait for the working memory of a shared `Regex`.
+    regexes: &'a [Regex],
     /// For each leaf, what is known about its folders.
-    ups: Vec<Vec<u8>>,
+    ups: &'a [Vec<u8>],
     /// The folded path of the list that the index came from.
-    source: Vec<u8>,
+    source: &'a [u8],
 }
 
 impl Search<'_> {
@@ -476,7 +484,7 @@ impl Search<'_> {
                 scan(ix, text, from, to, &mut hit);
                 if tricky(text) {
                     for i in tricky_rows(ix, from, to) {
-                        if test_row(ix, self.q, l, i, &[], &self.source, &mut buf) {
+                        if test_row(ix, self.regexes, l, i, &[], self.source, &mut buf) {
                             set_bit(&mut hit, i - from);
                         }
                     }
@@ -486,7 +494,7 @@ impl Search<'_> {
             }
             _ => {}
         }
-        filter(keep, from, |i| test_row(ix, self.q, l, i, ups, &self.source, &mut buf));
+        filter(keep, from, |i| test_row(ix, self.regexes, l, i, ups, self.source, &mut buf));
     }
 }
 
@@ -522,7 +530,8 @@ pub fn find_bits_in(ix: &Index, q: &Query, source: &[u8], stamp: &AtomicU64, min
         }
     }
     let n = ix.len();
-    let s = Search { ix, q, ups, source: fold_text(source) };
+    let source = fold_text(source);
+    let regexes: Vec<OnceLock<Vec<Regex>>> = (0..rayon::current_num_threads()).map(|_| OnceLock::new()).collect();
     let mut out = vec![0u64; n.div_ceil(64)];
     out.par_chunks_mut(CHUNK).enumerate().for_each(|(c, words)| {
         if !wanted.still() {
@@ -533,7 +542,9 @@ pub fn find_bits_in(ix: &Index, q: &Query, source: &[u8], stamp: &AtomicU64, min
         for (word, flags) in words.iter_mut().zip(ix.flags[from..to].chunks(64)) {
             *word = flags.iter().enumerate().fold(0, |w, (k, f)| w | u64::from(f & F_DEAD == 0) << k);
         }
-        s.eval(q.root, from, to, words);
+        let thread = rayon::current_thread_index().unwrap_or(0) % regexes.len();
+        let regexes = regexes[thread].get_or_init(|| q.regexes.clone());
+        Search { ix, q, regexes, ups: &ups, source: &source }.eval(q.root, from, to, words);
     });
     if wanted.still() { out } else { vec![] }
 }
@@ -549,8 +560,8 @@ pub fn pick(bits: &[u64], ix: &Index, count: usize, stamp: &AtomicU64, mine: u64
     if count == 0 || !wanted.still() {
         return vec![];
     }
-    let mut out = Vec::with_capacity(count);
     if count <= 2048 && count * 256 < ix.len() {
+        let mut out = Vec::with_capacity(count);
         for (w, &word) in bits.iter().enumerate() {
             if w & 4095 == 0 && !wanted.still() {
                 return vec![];
@@ -564,13 +575,26 @@ pub fn pick(bits: &[u64], ix: &Index, count: usize, stamp: &AtomicU64, mine: u64
         ix.sort_names(&mut out);
         return out;
     }
-    for part in ix.order.chunks(CHUNK_ROWS) {
-        if !wanted.still() {
-            return vec![];
+    in_name_order(ix, wanted, |r| has_bit(bits, r as usize))
+}
+
+/// The rows that `pass`, in name order, or fewer if the search is no longer wanted.
+fn in_name_order(ix: &Index, wanted: Wanted, pass: impl Fn(u32) -> bool + Sync) -> Vec<u32> {
+    let parts = ix.order.par_chunks(CHUNK_ROWS).map(|part| {
+        // On the stack: new memory for all parts would cost more than the work.
+        let mut out = [0; CHUNK_ROWS];
+        let mut n = 0;
+        if wanted.still() {
+            // Every row is written and the next one takes its place unless it passed: nobody can guess which will.
+            for &r in part {
+                out[n] = r;
+                n += usize::from(pass(r));
+            }
         }
-        out.extend(part.iter().filter(|&&r| has_bit(bits, r as usize)));
-    }
-    out
+        out[..n].to_vec()
+    });
+    let parts: Vec<Vec<u32>> = parts.collect();
+    if wanted.still() { parts.concat() } else { vec![] }
 }
 
 /// What sorting needs from the index, so that the sorting itself can go on after its lock is let go.
@@ -585,12 +609,12 @@ pub struct Sortable {
 /// Sort keys for `rows`, which are in name order.
 pub fn keys(ix: &Index, rows: &[u32], by: SortBy, stamp: &AtomicU64, mine: u64) -> Sortable {
     let wanted = Wanted(stamp, mine);
-    let mut s = Sortable { ks: Vec::with_capacity(rows.len()), dirs: vec![], rows: ix.len() };
-    for part in rows.chunks(CHUNK_ROWS) {
+    let mut ks = vec![Ranked::default(); rows.len()];
+    ks.par_chunks_mut(CHUNK_ROWS).zip(rows.par_chunks(CHUNK_ROWS)).for_each(|(ks, rows)| {
         if !wanted.still() {
-            return Sortable::default();
+            return;
         }
-        s.ks.extend(part.iter().map(|&r| {
+        for (k, &r) in ks.iter_mut().zip(rows) {
             let i = r as usize;
             let key = match by {
                 SortBy::Name => 0,
@@ -599,19 +623,15 @@ pub fn keys(ix: &Index, rows: &[u32], by: SortBy, stamp: &AtomicU64, mine: u64) 
                 SortBy::Date => ix.mtime[i].into(),
                 SortBy::Path => ix.parent[i].into(),
             };
-            Ranked { key, row: r }
-        }));
-    }
-    if by == SortBy::Path {
-        for part in ix.order.chunks(CHUNK_ROWS) {
-            if !wanted.still() {
-                return Sortable::default();
-            }
-            let dirs = part.iter().filter(|&&r| ix.flags[r as usize] & (F_DIR | F_DEAD) == F_DIR);
-            s.dirs.extend(dirs.map(|&r| (r, ix.parent[r as usize])));
+            *k = Ranked { key, row: r };
         }
+    });
+    let mut dirs = vec![];
+    if by == SortBy::Path {
+        dirs = in_name_order(ix, wanted, |r| ix.flags[r as usize] & (F_DIR | F_DEAD) == F_DIR);
     }
-    s
+    let dirs = dirs.iter().map(|&r| (r, ix.parent[r as usize])).collect();
+    if wanted.still() { Sortable { ks, dirs, rows: ix.len() } } else { Sortable::default() }
 }
 
 impl Sortable {
@@ -621,9 +641,9 @@ impl Sortable {
             return;
         }
         let ranks = dir_ranks(&self.dirs, self.rows);
-        for k in &mut self.ks {
+        self.ks.par_iter_mut().with_min_len(CHUNK_ROWS).for_each(|k| {
             k.key = if k.key == NONE.into() { 0 } else { ranks[k.key as usize].into() };
-        }
+        });
     }
 }
 
@@ -650,34 +670,34 @@ pub fn order_by(ix: &Index, rows: &[u32], by: SortBy) -> Vec<u32> {
 /// The place of every folder in a walk of the tree in name order. `dirs` has folders and their parents in name order, out of
 /// `rows` rows.
 fn dir_ranks(dirs: &[(u32, u32)], rows: usize) -> Vec<u32> {
-    // Where the folders in each folder begin in `list`, and where they end.
+    // Where the folders in each folder begin in `list`. They end where those of the next row begin.
     let mut start = vec![0u32; rows + 1];
     for &(_, up) in dirs.iter().filter(|d| d.1 != NONE) {
         start[up as usize] += 1;
     }
     let mut sum = 0;
     for n in &mut start {
-        sum += std::mem::replace(n, sum);
+        sum += *n;
+        *n = sum;
     }
-    let mut end = start.clone();
     let mut list = vec![0u32; dirs.len()];
     let mut stack = Vec::new();
-    for &(row, up) in dirs {
+    // From the last to the first, so that every beginning moves from the end to its place.
+    for &(row, up) in dirs.iter().rev() {
         if up == NONE {
             stack.push(row);
         } else {
-            list[end[up as usize] as usize] = row;
-            end[up as usize] += 1;
+            start[up as usize] -= 1;
+            list[start[up as usize] as usize] = row;
         }
     }
-    stack.reverse();
     let mut rank = vec![0u32; rows];
     let mut next = 1;
     while let Some(d) = stack.pop() {
         let d = d as usize;
         rank[d] = next;
         next += 1;
-        stack.extend(list[start[d] as usize..end[d] as usize].iter().rev());
+        stack.extend(list[start[d] as usize..start[d + 1] as usize].iter().rev());
     }
     rank
 }
@@ -705,7 +725,7 @@ fn may(ix: &Index, q: &Query, at: u32, i: usize, want: bool) -> bool {
         Node::Not(a) => may(ix, q, a, i, !want),
         Node::Leaf(k) => match &q.leaves[k as usize] {
             Leaf::Size { .. } | Leaf::Date { .. } => true,
-            l => test_row(ix, q, l, i, &[], &[], &mut Vec::new()) == want,
+            l => test_row(ix, &q.regexes, l, i, &[], &[], &mut Vec::new()) == want,
         },
     }
 }

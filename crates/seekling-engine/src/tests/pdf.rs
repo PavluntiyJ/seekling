@@ -173,6 +173,12 @@ fn a_page_uses_the_fonts_of_the_node_above_it_and_its_parts_are_one_text() {
 }
 
 #[test]
+fn a_list_of_parts_needs_no_spaces() {
+    let more = [(7, stream_obj("", b"(b) Tj")), (8, stream_obj("", b"(c) Tj"))];
+    assert_eq!(read_pdf(&one_page("/Contents [4 0 R7 0 R8 0 R]", "(a) Tj", &more)), "abc");
+}
+
+#[test]
 fn drawings_that_a_page_uses_are_read_and_one_that_uses_itself_ends() {
     let uses = "/Resources << /XObject << /X 5 0 R >> >> /Contents 4 0 R";
     let form = "/Type /XObject /Subtype /Form /Resources << /XObject << /Y 6 0 R >> >>";
@@ -498,4 +504,48 @@ fn how_a_stream_is_packed_is_read_or_it_counts_as_unreadable() {
     let twice: String = rows.iter().map(|c| format!("{c:02x}")).collect();
     let entry = format!("/Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null {parms}]");
     assert_eq!(read_pdf(&simple(stream_obj(&entry, twice.as_bytes()))), "hi");
+}
+
+/// Files of many kinds, for `write_questions`.
+pub(crate) fn samples() -> Vec<Vec<u8>> {
+    let text = b"BT /F1 12 Tf 1 0 0 1 0 0 Tm (a\\(b\\051\\) Tj <0102> Tj [(c) -200 <03>] TJ (d)' 1 2 (e)\" BI /W 1 ID x EI (\x93q\x94 \xE9) Tj ET /X Do";
+    let map = "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <0041> <02> <041F0440> endbfchar \
+               2 beginbfrange <03> <05> <0043> <06> <07> [<0044> <0045>] endbfrange";
+    let packed = |b: &[u8]| miniz_oxide::deflate::compress_to_vec_zlib(b, 6);
+    let mut out = Vec::new();
+    for entry in ["", "/Filter /FlateDecode", "/Filter [/ASCIIHexDecode /FlateDecode]", "/Filter /ASCII85Decode", "/Filter /LZWDecode"] {
+        let body = match entry {
+            "/Filter /FlateDecode" => packed(text),
+            "/Filter [/ASCIIHexDecode /FlateDecode]" => packed(text).iter().map(|b| format!("{b:02X}")).collect::<String>().into(),
+            "/Filter /ASCII85Decode" => ascii85(text),
+            _ => text.to_vec(),
+        };
+        out.push(make_pdf(&[
+            (1, obj("<< /Type /Catalog /Pages 2 0 R >>")),
+            (2, obj("<< /Type /Pages /Kids [3 0 R 13 0 R] /Count 2 /Resources << /Font << /F1 5 0 R >> /XObject << /X 7 0 R >> >> >>")),
+            (3, obj("<< /Type /Page /Parent 2 0 R /Contents [4 0 R 8 0 R] >>")),
+            (4, stream_obj(entry, &body)),
+            (5, obj("<< /Type /Font /Subtype /TrueType /ToUnicode 6 0 R >>")),
+            (6, stream_obj("/Filter /FlateDecode", &packed(map.as_bytes()))),
+            (7, stream_obj("/Subtype /Form", b"BT (in a form) Tj ET")),
+            (8, stream_obj("", b"BT (more) Tj T* (lines) Tj ET")),
+            (13, obj("<< /Type /Page /Parent 2 0 R /Contents 14 0 R /Resources 9 0 R >>")),
+            (14, stream_obj("", b"BT /F2 9 Tf (second \\320\\041 page) Tj ET")),
+            (9, obj("<< /Font << /F2 10 0 R >> >>")),
+            (10, obj("<< /Type /Font /Subtype /Type1 /Encoding /WinAnsiEncoding >>")),
+        ]));
+    }
+    // Objects in a stream, as newer files have them.
+    let list = [(2, "<< /Type /Pages /Kids [3 0 R] >>"), (3, "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")];
+    let (mut heads, mut bodies) = (String::new(), String::new());
+    for (num, body) in list {
+        heads += &format!("{num} {} ", bodies.len());
+        bodies += &format!("{body} ");
+    }
+    let entry = format!("/Type /ObjStm /N 2 /First {} /Filter /FlateDecode", heads.len());
+    out.push(make_pdf(&[(4, stream_obj("", b"BT (packed) Tj ET")), (7, stream_obj(&entry, &packed((heads + &bodies).as_bytes())))]));
+    let rows: Vec<u8> = (0..60).flat_map(|i| [i % 5, 40, 65 + i, 66, 41]).collect();
+    let parms = "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Columns 4 >>";
+    out.push(simple(stream_obj(parms, &packed(&rows))));
+    out
 }

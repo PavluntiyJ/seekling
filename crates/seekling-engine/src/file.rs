@@ -64,11 +64,9 @@ fn room<T>(n: usize) -> Vec<T> {
     Vec::with_capacity(n + n / 32 + 4096)
 }
 
-/// Takes the next `n` numbers of `N` bytes from `d`, which was measured before.
-fn take<const N: usize, T>(d: &mut &[u8], n: usize, le: fn([u8; N]) -> T) -> Vec<T> {
-    let (column, rest) = d.split_at(n * N);
-    *d = rest;
-    let mut out = room(n);
+/// The numbers of `N` bytes in `column`.
+fn numbers<const N: usize, T>(column: &[u8], le: fn([u8; N]) -> T) -> Vec<T> {
+    let mut out = room(column.len() / N);
     out.extend(column.as_chunks::<N>().0.iter().map(|b| le(*b)));
     out
 }
@@ -86,17 +84,28 @@ pub fn load(d: &[u8]) -> Result<Index, BadFile> {
     // Both are below 2^32, so nothing here can wrap around.
     let (n, text) = (n as usize, text as usize);
     need(d.len() == HEAD + text + n * (ROW + 4) + 4, "the file is cut short")?;
-    need(checksum(d) == word(6), "the checksum is wrong")?;
+    // It was measured above, so every column is there.
     let mut rest = &d[HEAD..];
-    let names = take(&mut rest, text, |[b]| b);
-    let off = take(&mut rest, n + 1, u32::from_le_bytes);
-    let parent = take(&mut rest, n, u32::from_le_bytes);
-    let rec = take(&mut rest, n, u32::from_le_bytes);
-    let seq = take(&mut rest, n, u16::from_le_bytes);
-    let size = take(&mut rest, n, u64::from_le_bytes);
-    let mtime = take(&mut rest, n, u32::from_le_bytes);
-    let flags = take(&mut rest, n, |[b]| b);
-    let order = take(&mut rest, n, u32::from_le_bytes);
+    let mut next = |bytes: usize| rest.split_off(..bytes).unwrap_or_default();
+    let columns = [text, (n + 1) * 4, n * 4, n * 4, n * 2, n * 8, n * 4, n, n * 4].map(&mut next);
+    let mut names = vec![];
+    let [mut off, mut parent, mut rec, mut mtime, mut order] = [const { vec![] }; 5];
+    let (mut seq, mut size, mut flags) = (vec![], vec![], vec![]);
+    let mut sum = 0;
+    // Most of the time goes into touching new memory for the first time, which the cores can do together.
+    rayon::scope(|s| {
+        s.spawn(|_| names = numbers(columns[0], |[b]| b));
+        s.spawn(|_| off = numbers(columns[1], u32::from_le_bytes));
+        s.spawn(|_| parent = numbers(columns[2], u32::from_le_bytes));
+        s.spawn(|_| rec = numbers(columns[3], u32::from_le_bytes));
+        s.spawn(|_| seq = numbers(columns[4], u16::from_le_bytes));
+        s.spawn(|_| size = numbers(columns[5], u64::from_le_bytes));
+        s.spawn(|_| mtime = numbers(columns[6], u32::from_le_bytes));
+        s.spawn(|_| flags = numbers(columns[7], |[b]| b));
+        s.spawn(|_| order = numbers(columns[8], u32::from_le_bytes));
+        sum = checksum(d);
+    });
+    need(sum == word(6), "the checksum is wrong")?;
     need(off[0] == 0 && off[n] as usize == text, "bad name table")?;
     let mut seen = vec![false; n];
     for i in 0..n {

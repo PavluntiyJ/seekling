@@ -1,0 +1,330 @@
+/// Prints what the engine answers to the questions in a file, one line for each. `crates/seekling-engine/examples/answers.rs`
+/// is the same program in Rust, and says what the file looks like. Both must print the same.
+namespace parity
+
+priv const T0: engine.Now = engine.Now { unix: 1_766_750_400, offset: 3600 }
+
+/// Reads a question from its start to its end. The file is our own, so it is not checked.
+priv struct Reader { d: Vec<u8>, at: u64 }
+
+priv fn Reader.more(r: Reader) -> bool { r.at < r.d.len() }
+priv fn Reader.int(mut r: Reader, bytes: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..bytes { v |= r.d[r.at + i].to_u64() << (8 * i).to_u32() }
+    r.at += bytes
+    v
+}
+priv fn Reader.bytes(mut r: Reader) -> Vec<u8> {
+    let n = r.int(4)
+    let from = r.at
+    r.at += n
+    r.d.view_of()[from..r.at].to_vec()
+}
+priv fn Reader.text(mut r: Reader) -> str { std.text.from_utf8_lossy(r.bytes()) }
+
+/// What was answered, as one number.
+priv struct Sum { all: Vec<u8> }
+
+priv fn Sum.new() -> Sum { Sum { all: [] } }
+priv fn Sum.int(mut s: Sum, v: u64) { s.all.push_u64_le(v) }
+priv fn Sum.bytes(mut s: Sum, b: [u8]) {
+    s.int(b.len())
+    s.all.push_bytes(b)
+}
+priv fn Sum.done(s: Sum) -> str { std.text.fmt_hex_u64(engine.digest(s.all, 0), 16) }
+
+priv fn sum_rows(rows: Vec<u32>) -> str {
+    let s = Sum.new()
+    for r in rows { s.int(r.to_u64()) }
+    s.done()
+}
+
+/// All that can be seen of an index.
+priv fn whole(ix: engine.Index) -> str {
+    let s = Sum.new()
+    for i in 0..ix.len() {
+        s.bytes(std.bytes.of_str(ix.path(i)))
+        for v in [ix.rec[i].to_u64(), ix.seq[i].to_u64(), ix.flags[i].to_u64(), ix.size[i], ix.mtime[i].to_u64()] { s.int(v) }
+    }
+    for r in ix.order { s.int(r.to_u64()) }
+    "${ix.len()} rows, ${ix.live()} live, ${s.done()}, saved ${std.text.fmt_hex_u64(engine.digest(engine.save(ix), 0), 16)}"
+}
+
+priv fn load(d: [u8]) -> (engine.Index, str) needs { std.tasks.Tasks } {
+    match try engine.load(d) {
+        .Ok(ix) => {
+            let say = whole(ix)
+            (ix, say)
+        }
+        .Err(e) => (engine.Index.new(), "refused: ${e.why}")
+    }
+}
+
+priv fn changes(mut r: Reader) -> Vec<engine.Change> {
+    let out: Vec<engine.Change> = []
+    while r.more() {
+        let kind = r.int(1)
+        let rec = r.int(4).to_u32()
+        if kind == 0 { out.push(.Gone(rec)) }
+        else if kind == 1 {
+            let seq = r.int(2).to_u16()
+            out.push(.Taken { rec, seq })
+        } else {
+            let rows: Vec<engine.Row> = []
+            for _ in 0..r.int(1) {
+                let seq = r.int(2).to_u16()
+                let parent = r.int(4).to_u32()
+                let flags = r.int(1).to_u8()
+                let size = r.int(8)
+                let mtime = r.int(4).to_u32()
+                rows.push(engine.Row { rec, seq, parent, flags, size, mtime, name: r.bytes() })
+            }
+            out.push(.Set(rows))
+        }
+    }
+    out
+}
+
+priv fn query(ix: engine.Index, text: str) -> str needs { std.tasks.Tasks } {
+    let q = match move try engine.parse(text, T0) {
+        .Ok(q) => q,
+        .Err(e) => return "wrong at ${e.at}: ${e.why}",
+    }
+    let stamp = std.sync.Atomic.new(1u64)
+    if engine.asks_runs(q) { for i in 0..ix.len() { if i % 7 == 3 && !ix.is_dead(i) { q.counted.push((i.to_u32(), (i % 5).to_u32() + 1)) } } }
+    let bits = engine.find_bits_in(ix, q, std.bytes.of_str("c:\\lists\\work.efu"), stamp, 1)
+    let n = engine.count_bits(bits)
+    let rows = engine.pick(bits, ix, n, stamp, 1)
+    let out = "$n hits ${sum_rows(rows)}"
+    for by in [engine.SortBy.Name, .Path, .Size, .Date] { out.push(" ${sum_rows(engine.order_by(ix, rows, by))}") }
+    if q.dupe != 0 { out.push(" dupes ${sum_rows(ix.dupes(rows, q.dupe))}") }
+    let terms = engine.highlight_terms(q)
+    let s = Sum.new()
+    for i in 0..std.num.min(rows.len(), 200) {
+        for b in engine.highlight_spans(ix.name(rows[i].to_u64()), terms) { s.int(b.0); s.int(b.1) }
+        s.int(99)
+    }
+    out.push(" bold ${s.done()} limit ${q.limit}")
+    for l in q.late {
+        out.push(if l.not { " not" } else { " late" })
+        match l.ask {
+            .Content { text, enc } => {
+                let n = engine.Needle.for_encoding(text, enc)
+                out.push(" content ${std.text.fmt_hex_u64(engine.digest(text, 0), 16)} ${n.longest}")
+            }
+            .Created { lo, hi } => out.push(" created $lo $hi")
+            .Accessed { lo, hi } => out.push(" accessed $lo $hi")
+        }
+    }
+    let some: Vec<u32> = []
+    for i in 0..std.num.min(ix.len(), 3) { some.push((i * 7 % ix.len()).to_u32()) }
+    out.push(" touched ${engine.any_match(ix, q, some)}")
+    out
+}
+
+priv fn document(b: [u8]) -> str {
+    let n = b.len()
+    let from = n - std.num.min(n, engine.ZIP_TAIL)
+    let .Some((at, len)) = engine.directory(b[from..n], n) else { return "no directory" }
+    let .Some(parts) = engine.text_parts(b[at..at + len], n) else { return "bad parts" }
+    let out = "${parts.len()} parts"
+    for p in parts {
+        if p.at + 30 > n { out.push(" outside"); continue }
+        let .Some(d) = engine.part_data(p, b[p.at..p.at + 30], n) else { out.push(" bad header"); continue }
+        let .Some(t) = engine.part_text(p, b[d..d + p.packed].to_vec()) else { out.push(" bad data"); continue }
+        out.push(" ${t.len()} ${std.text.fmt_hex_u64(engine.digest(t, 0), 16)}")
+    }
+    out
+}
+
+priv fn journal(b: [u8]) -> str {
+    let (recs, bad) = engine.ntfs.usn_records(b)
+    let s = Sum.new()
+    for r in recs { for v in [r.rec.to_u64(), r.seq.to_u64(), r.parent.to_u64(), r.reason.to_u64()] { s.int(v) } }
+    for t in engine.ntfs.touched(recs) { for v in [t.rec.to_u64(), t.seq.to_u64(), t.parent.to_u64(), if t.gone { 1u64 } else { 0 }] { s.int(v) } }
+    "${recs.len()} records, $bad bad, ${s.done()}"
+}
+
+priv fn runs(got: Option<Vec<(u64, u64)>>) -> str {
+    let .Some(all) = got else { return "no runs" }
+    let s = Sum.new()
+    for r in all { s.int(r.0); s.int(r.1) }
+    "${all.len()} runs ${s.done()}"
+}
+
+/// File records, each with its number.
+priv fn records(mut r: Reader) -> str {
+    let m = engine.ntfs.Mft.new()
+    let out = ""
+    while r.more() {
+        let rec = r.int(4).to_u32()
+        let b = r.bytes()
+        let copy = b.clone()
+        out.push("${runs(engine.ntfs.mft_runs(mut copy.view_of_mut()))}, ")
+        m.add(rec, mut b.view_of_mut(), "C:")
+    }
+    out.push("${m.bad} bad, ")
+    out.push(whole(m.finish().finish()))
+    out
+}
+
+priv fn above(path: str) -> str {
+    let cut = path.rfind("\\") ?? 0
+    path[0..cut].clone()
+}
+
+/// Events, then the paths that are there afterwards. A new folder is filled in as a scan would.
+priv fn follow(mut ix: engine.Index, mut r: Reader) -> str {
+    let events: Vec<engine.Event> = []
+    for _ in 0..r.int(4) {
+        let kind = r.int(4).to_u32()
+        events.push(engine.Event { kind, path: r.text() })
+    }
+    let paths: Vec<str> = []
+    let there: Map<str, bool> = Map.new()
+    while r.more() {
+        let dir = r.int(1) == 1
+        let p = r.text()
+        paths.push(p.clone())
+        there.insert(p, dir)
+    }
+    let t = engine.trace(events)
+    let s = Sum.new()
+    for m in t.moves { s.bytes(std.bytes.of_str(m.0)); s.bytes(std.bytes.of_str(m.1)) }
+    for p in t.touched { s.bytes(std.bytes.of_str(p)) }
+    let _ = ix.move_folders(t.moves)
+    let facts: Vec<engine.Fact> = []
+    for p in t.touched {
+        facts.push(if there.lookup(p) is .Some(dir) { .Here { flags: if dir { engine.F_DIR } else { 0 }, size: p.len(), mtime: 7, link: false } } else { .Gone })
+    }
+    let (_, fresh) = ix.settle_paths(t.touched, facts)
+    fresh.sort()
+    for top in fresh {
+        let b = engine.Builder.new()
+        let _ = b.add(engine.ROOT_REC, 0, engine.ROOT_REC, engine.F_DIR, 0, 0, b"X:")
+        let recs: Map<str, u32> = Map.new()
+        recs.insert(top.clone(), engine.ROOT_REC)
+        for i in 0..paths.len() {
+            let p = paths[i].clone()
+            if !p.starts_with("$top\\") { continue }
+            let rec = 17 + i.to_u32()
+            let dir = there.lookup(p) ?? false
+            let cut = above(p).len() + 1
+            let _ = b.add(rec, 0, recs.lookup(above(p)) ?? engine.NONE, if dir { engine.F_DIR } else { 0 }, p.len(), 7, std.bytes.of_str(p[cut..]))
+            recs.insert(p, rec)
+        }
+        let _ = ix.graft(top, b)
+    }
+    let live: Vec<str> = []
+    for i in 0..ix.len() { if !ix.is_dead(i) { live.push("${ix.path(i)} ${ix.flags[i]} ${ix.size[i]}") } }
+    live.sort()
+    "${s.done()} ${live.len()} live ${std.text.fmt_hex_u64(engine.digest(std.bytes.of_str(std.text.join(live, "\n")), 0), 16)}"
+}
+
+/// Lines with one verb each, for the counts of opened files and one's own filters.
+priv fn lists(ix: engine.Index, text: str) -> str {
+    let lines = text.split("\u{1}")
+    let r = engine.Runs.parse(lines[0], lines[1] == "exact")
+    let own: Vec<(str, str)> = []
+    let s = Sum.new()
+    for l in lines {
+        r.add(l)
+        s.int(r.of(l).to_u64())
+        r.moved(l, "$l.moved")
+        if l.len() > 4 { r.moved(above(l), "C:\\else") }
+        s.bytes(std.bytes.of_str(r.text()))
+        if engine.definition(l) is .Some((name, query)) {
+            engine.set_own(mut own, name, query)
+            s.bytes(std.bytes.of_str(name))
+        }
+        s.bytes(std.bytes.of_str(engine.expand(l, own)))
+        s.bytes(std.bytes.of_str(engine.newer_release(std.bytes.of_str(l), "0.2.1") ?? "-"))
+        s.int(if engine.is_word(l) { 1 } else { 0 })
+        for row in ix.rows_at(std.bytes.of_str(l)) { s.int(row.to_u64()) }
+    }
+    for c in r.rows(ix) { s.int(c.0.to_u64()); s.int(c.1.to_u64()) }
+    "${r.len()} counts, ${own.len()} filters, ${s.done()}"
+}
+
+priv fn hidden(ix: engine.Index, text: str) -> str {
+    let s = Sum.new()
+    let bits = ix.hidden(engine.Hide.new(text.split("\u{1}")))
+    let n: u64 = 0
+    for i in 0..ix.len() { if !ix.is_dead(i) && engine.is_hidden(bits, i) { s.int(i); n += 1 } }
+    "$n hidden ${s.done()}"
+}
+
+priv fn run(path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let all = Reader { d: std.sys.Fs.read(path)?, at: 0 }
+    let ix = engine.Index.new()
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0
+    while all.more() {
+        let kind = all.int(1).to_u8()
+        let b = all.bytes()
+        let say = match kind {
+            'F' => std.text.fmt_hex_u64(engine.digest(engine.fold_text(b), 0), 16),
+            'I' => {
+                let (now, text) = load(b)
+                ix = move now
+                text
+            }
+            'S' => {
+                ix = engine.synthetic(std.bytes.load_u64_le(b, 0))
+                whole(ix)
+            }
+            'C' => {
+                let r = Reader { d: b, at: 0 }
+                let hits = ix.apply(changes(mut r))
+                "${sum_rows(hits)} ${whole(ix)}"
+            }
+            'Q' => query(ix, std.text.from_utf8_lossy(b)),
+            'P' => match (engine.pdf_text(b) { false }) {
+                .Some(t) => "${t.text.len()} ${t.whole} ${std.text.fmt_hex_u64(engine.digest(t.text, 0), 16)}",
+                .None => "nothing",
+            },
+            'Z' => document(b),
+            'X' => std.text.fmt_hex_u64(engine.digest(engine.plain_text(move b), 0), 16),
+            'E' => match engine.read_efu(b, "D:\\lists") {
+                .Some(list) => {
+                    let text = "${list.len()} lists"
+                    for (label, one) in list { text.push(" $label ${whole(one)}") }
+                    text
+                }
+                .None => "refused",
+            },
+            'J' => journal(b),
+            'M' => {
+                let r = Reader { d: b, at: 0 }
+                records(mut r)
+            }
+            'R' => runs(engine.ntfs.runs(b)),
+            'V' => {
+                let s = Sum.new()
+                for e in engine.reported(b) { s.int(e.kind.to_u64()); s.bytes(std.bytes.of_str(e.path)) }
+                s.done()
+            }
+            'D' => {
+                let r = Reader { d: b, at: 0 }
+                follow(mut ix, mut r)
+            }
+            'L' => lists(ix, std.text.from_utf8_lossy(b)),
+            'H' => hidden(ix, std.text.from_utf8_lossy(b)),
+            _ => "unknown",
+        }
+        out.push_str("$n ${std.text.from_utf8_lossy([kind])} $say\n")
+        n += 1
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    provide { std.tasks.PoolTasks } {
+        try {
+            run(std.os.args()[0])?
+            0
+        } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: $kind"); 1 }
+        }
+    }
+}

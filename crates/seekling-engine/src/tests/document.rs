@@ -166,3 +166,19 @@ fn the_files_that_only_describe_an_archive_are_not_its_text() {
     let b = zipped(&[("META-INF/container.xml", "<x>container</x>"), ("a.xml", "<p>body</p>")]);
     assert_eq!(read_document(&b), "\nbody\n");
 }
+
+/// Whole archives, for `write_questions`.
+pub(super) fn samples() -> Vec<Vec<u8>> {
+    let long = "<w:p><w:r><w:t>Some text &amp; more</w:t></w:r></w:p>".repeat(200);
+    vec![
+        zipped(&[]),
+        zipped(&[("[Content_Types].xml", "<x>types</x>"), ("word/document.xml", "<w:t>body</w:t>"), ("docProps/core.xml", "<t>me</t>")]),
+        zipped(&[("word/document.xml", &long), ("word/media/a.png", "png"), ("a.xml", "")]),
+        zipped(&[
+            ("content.xml", "<text:p>odt</text:p>"),
+            ("OEBPS/a.xhtml", "<p>x</p>"),
+            ("b.html", "<p>y</p>"),
+            ("META-INF/container.xml", "<x/>"),
+        ]),
+    ]
+}

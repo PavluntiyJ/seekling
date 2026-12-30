@@ -91,11 +91,17 @@ fn waits(flags: u8) -> u8 {
 /// Gives every folder that is still `PENDING` its answer, which `pass` makes of that of the folder above and its own marks.
 fn hand_down(ix: &Index, out: &mut [u8], wanted: Wanted, pass: impl Fn(u8, u8) -> u8) {
     let mut chain = [0u32; MAX_DEPTH];
-    for i in 0..out.len() {
+    for i in 0..ix.parent.len().min(out.len()) {
         if i & 16_383 == 0 && !wanted.still() {
             return;
         }
         if out[i] & PENDING == 0 {
+            continue;
+        }
+        // Most folders come after the one they are in.
+        let up = if ix.parent[i] == NONE { 0 } else { out[ix.parent[i] as usize] };
+        if up & PENDING == 0 {
+            out[i] = pass(up, out[i]);
             continue;
         }
         let mut at = i as u32;

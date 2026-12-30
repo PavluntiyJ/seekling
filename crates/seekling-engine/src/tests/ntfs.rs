@@ -302,3 +302,28 @@ fn names_holding_a_zero_are_refused_including_after_non_ascii() {
     assert_eq!(whole(&wide("é\0a")), None);
     assert_eq!(whole(&wide("éa")), Some("éa".into()));
 }
+
+/// A piece of a journal, for `write_questions`.
+pub(super) fn journal_sample() -> Vec<u8> {
+    buffer(&[
+        usn(2, 30, 5, 0x100, 0x10, "dir"),
+        usn(3, 41, 40, R_DELETE, 0x10, "Übung 日本"),
+        usn(2, 30, 40, 0x2000, 0x10, "dir"),
+        usn(2, 60, 11, 0x100, 0x20, "system"),
+        usn(2, 41, 30, 0x8000_0100, 0x20, "f"),
+    ])
+}
+
+/// File records with their numbers, for `write_questions`.
+pub(super) fn record_samples() -> Vec<(u32, Vec<u8>)> {
+    vec![
+        (0, record(1, 0, &[std_attr(6), name_attr(5, 3, "$MFT"), big_data(1)])),
+        (5, root()),
+        (20, record(3, 0, &[std_attr(0), name_attr(5, 1, "Docs"), name_attr(5, 2, "DOCS~1")])),
+        (21, record(1, 0, &[std_attr(2), name_attr(20, 3, "Größe.iso"), big_data(5_000_000_000)])),
+        (23, record(1, 0, &[std_attr(0), name_attr(20, 3, "one")])),
+        (24, record(1, 23, &[name_attr(5, 3, "two"), big_data(1234)])),
+        (50, record(1, 0, &[std_attr(2)])),
+        (51, record(1, 50, &[name_attr(5, 3, "ext only.txt"), attr(0x80, b"small")])),
+    ]
+}

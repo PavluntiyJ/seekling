@@ -250,15 +250,15 @@ pub(crate) fn by_digits(ks: Vec<Ranked>) -> Vec<Ranked> {
     let differ = ks.iter().fold(0, |d, k| d | (k.key ^ first.key));
     let mut to = vec![Ranked::default(); ks.len()];
     let mut from = ks;
-    let mut at = vec![0u32; 2048];
-    for shift in (0..64).step_by(11) {
-        if (differ >> shift) & 2047 == 0 {
-            continue;
+    let mut rounds: Vec<_> =
+        (0..64).step_by(11).filter(|shift| (differ >> shift) & 2047 != 0).map(|shift| (shift, vec![0u32; 2048])).collect();
+    // How many keys have each digit is the same in every round, so they are read once.
+    for k in &from {
+        for (shift, at) in &mut rounds {
+            at[((k.key >> *shift) & 2047) as usize] += 1;
         }
-        at.fill(0);
-        for k in &from {
-            at[((k.key >> shift) & 2047) as usize] += 1;
-        }
+    }
+    for (shift, mut at) in rounds {
         let mut sum = 0;
         for n in &mut at {
             sum += std::mem::replace(n, sum);

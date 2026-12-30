@@ -88,9 +88,9 @@ fn join(up: &str, name: &str) -> String {
 
 /// A made-up disk: paths and whether each is a folder.
 #[derive(Default)]
-struct Disk {
-    at: HashMap<String, bool>,
-    events: Vec<Event>,
+pub(super) struct Disk {
+    pub at: HashMap<String, bool>,
+    pub events: Vec<Event>,
 }
 
 impl Disk {
@@ -98,7 +98,7 @@ impl Disk {
         self.events.push(Event { kind, path: path.into() });
     }
 
-    fn add(&mut self, path: &str, dir: bool) {
+    pub fn add(&mut self, path: &str, dir: bool) {
         if !self.at.contains_key(path) {
             self.at.insert(path.into(), dir);
             self.say(ADDED, path);
@@ -113,7 +113,7 @@ impl Disk {
         out
     }
 
-    fn delete(&mut self, path: &str) {
+    pub fn delete(&mut self, path: &str) {
         for p in self.tree(path) {
             self.at.remove(&p);
             self.say(REMOVED, &p);
@@ -122,7 +122,7 @@ impl Disk {
 
     /// As Windows tells it: a new name in the same folder is a rename, and another folder is a removal and an addition.
     /// Without `to` it goes to the recycle bin, where it has another name.
-    fn shift(&mut self, from: &str, to: &str) {
+    pub fn shift(&mut self, from: &str, to: &str) {
         if self.at.contains_key(to) || to == from || to.starts_with(&format!(r"{from}\")) {
             return;
         }
@@ -155,10 +155,38 @@ impl Disk {
     }
 
     /// Every path, sorted.
-    fn paths(&self) -> Vec<String> {
+    pub fn paths(&self) -> Vec<String> {
         let mut all: Vec<String> = self.at.keys().cloned().collect();
         all.sort();
         all
+    }
+
+    /// Something happens on the disk.
+    pub fn step(&mut self, t: &mut Tape) {
+        // Few names, so that they come back, also in other capitals and in other folders.
+        let all = self.paths();
+        let mut dirs = vec![String::new()];
+        dirs.extend(all.iter().filter(|p| self.at[*p]).cloned());
+        let up = &dirs[t.pick(dirs.len())];
+        let path = join(up, ["a", "A", "b", "src", "é", "index.js"][t.pick(6)]);
+        if path.len() > 60 {
+            return;
+        }
+        let any = if all.is_empty() { "" } else { &all[t.pick(all.len())] };
+        match t.pick(9) {
+            0..=2 => self.add(&path, true),
+            3 | 4 => self.add(&path, false),
+            _ if all.is_empty() => {}
+            5 => self.delete(any),
+            6 => self.shift(any, &path),
+            // The same name in another folder.
+            7 => self.shift(any, &join(up, split(any).1)),
+            _ => {
+                if all.len() > 6 && t.flip(16) {
+                    self.shift(any, "");
+                }
+            }
+        }
     }
 }
 
@@ -195,30 +223,7 @@ fn what_windows_reports_about_paths_keeps_an_index_right() {
     many(|_, t| {
         let (mut ix, mut d) = empty_disk();
         for _ in 0..400 {
-            // Few names, so that they come back, also in other capitals and in other folders.
-            let all = d.paths();
-            let mut dirs = vec![String::new()];
-            dirs.extend(all.iter().filter(|p| d.at[*p]).cloned());
-            let up = &dirs[t.pick(dirs.len())];
-            let path = join(up, ["a", "A", "b", "src", "é", "index.js"][t.pick(6)]);
-            if path.len() > 60 {
-                continue;
-            }
-            let any = if all.is_empty() { "" } else { &all[t.pick(all.len())] };
-            match t.pick(9) {
-                0..=2 => d.add(&path, true),
-                3 | 4 => d.add(&path, false),
-                _ if all.is_empty() => {}
-                5 => d.delete(any),
-                6 => d.shift(any, &path),
-                // The same name in another folder.
-                7 => d.shift(any, &join(up, split(any).1)),
-                _ => {
-                    if all.len() > 6 && t.flip(16) {
-                        d.shift(any, "");
-                    }
-                }
-            }
+            d.step(t);
             // Batches of all lengths, some with enough paths for the table of children.
             if t.flip(6) {
                 follow(&mut ix, &mut d);
@@ -308,9 +313,14 @@ fn entry(next: u32, kind: u32, name: &str) -> Vec<u8> {
     [&next.to_le_bytes()[..], &kind.to_le_bytes(), &(name.len() as u32).to_le_bytes(), &name].concat()
 }
 
+/// Two reports about a folder.
+pub(super) fn report_sample() -> Vec<u8> {
+    [entry(20, 1, r"a\é"), vec![0, 0], entry(0, 5, "b")].concat()
+}
+
 #[test]
 fn reports_are_read_and_what_is_wrong_with_them_ends_them() {
-    let mut d = [entry(20, 1, r"a\é"), vec![0, 0], entry(0, 5, "b")].concat();
+    let mut d = report_sample();
     let event = |kind, path: &str| Event { kind, path: path.into() };
     assert_eq!(reported(&d), [event(ADDED, r"a\é"), event(NEW_NAME, "b")]);
     // Cut short in the second one, and lengths and steps beyond the end.

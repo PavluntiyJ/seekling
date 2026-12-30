@@ -113,3 +113,19 @@ fn a_list_over_the_size_limit_is_refused() {
     assert!(read_capped(data, "", data.len()).is_some());
     assert!(read_capped(data, "", data.len() - 1).is_none());
 }
+
+/// Whole lists, for `write_questions`.
+pub(super) fn samples() -> Vec<Vec<u8>> {
+    let saved = [
+        EFU_HEADER,
+        &efu_line("C:\\Docs\\Отчёт, \"b\".txt", false, 1234, 1_766_750_400, 0x20),
+        &efu_line(r"C:\Docs", true, 0, 1_766_750_401, 0x12),
+        "\\\\s\\t\\u,1,2025-01-01T00:00:00,,0x20\n",
+    ];
+    vec![
+        saved.concat().into(),
+        "Attributes,Filename,Date Created,Date Modified,Size\n16,D:\\Folder,,,\n0x20,D:\\a.txt,,2025-03-04T05:06:07,7\n".into(),
+        "\u{FEFF}Filename\nC:\\a\\\nc:/a/b.txt\nsub\\x.txt\n..\\up.txt\n..\\..\\..\\top.txt\n\\\\server\nhttps://example.com/z\n1:\\no\n".into(),
+        "Filename,Size,Date Modified,Attributes\nC:\\a,99999999999999999999,2025-02-31,99999999999\nC:\\A,133000000000000000,133000000000000000,1\n".into(),
+    ]
+}

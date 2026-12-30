@@ -293,15 +293,20 @@ fn read_ref(b: &[u8]) -> Option<(u32, usize)> {
     p = skip_ws(b, p);
     read_u64(b, &mut p)?;
     p = skip_ws(b, p);
-    let fits = (1..=MAX_NUMBER).contains(&num) && b.get(p) == Some(&b'R') && is_edge(b.get(p + 1));
+    let fits = (1..=MAX_NUMBER).contains(&num) && b.get(p) == Some(&b'R');
     fits.then_some((num as u32, p + 1))
 }
 
-fn as_ref(b: &[u8]) -> Option<u32> {
-    read_ref(b).map(|r| r.0)
+/// `read_ref`, if the `R` is a word of its own.
+fn whole_ref(b: &[u8]) -> Option<(u32, usize)> {
+    read_ref(b).filter(|r| is_edge(b.get(r.1)))
 }
 
-/// The numbers of the objects that a value refers to: one, or a list of them.
+fn as_ref(b: &[u8]) -> Option<u32> {
+    whole_ref(b).map(|r| r.0)
+}
+
+/// The numbers of the objects that a value refers to: one, or a list of them, which some programs write without spaces.
 fn collect_refs(b: &[u8]) -> Vec<u32> {
     let mut p = skip_ws(b, 0);
     if b.get(p) != Some(&b'[') {
@@ -1077,7 +1082,7 @@ impl<'a> PdfDoc<'a> {
             p = skip_ws(b, p);
             let Some(name) = read_name(b, &mut p) else { break };
             let at = skip_ws(b, p);
-            let next = match read_ref(&b[at..]) {
+            let next = match whole_ref(&b[at..]) {
                 Some((num, len)) => {
                     out.insert(lossy(&name), num);
                     at + len
@@ -1336,4 +1341,4 @@ pub fn pdf_text(data: &[u8], stop: impl Fn() -> bool) -> Option<PdfText> {
 
 #[cfg(test)]
 #[path = "tests/pdf.rs"]
-mod tests;
+pub(crate) mod tests;

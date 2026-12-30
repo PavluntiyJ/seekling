@@ -2,6 +2,7 @@
 
 mod audit;
 mod content;
+mod corpus;
 mod document;
 mod engine;
 mod filelist;
@@ -11,6 +12,7 @@ mod ntfs;
 mod opened;
 mod own;
 mod query_ext;
+mod questions;
 mod release;
 mod runs;
 mod search_fast;
