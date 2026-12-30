@@ -580,9 +580,10 @@ pub fn pick(bits: &[u64], ix: &Index, count: usize, stamp: &AtomicU64, mine: u64
 
 /// The rows that `pass`, in name order, or fewer if the search is no longer wanted.
 fn in_name_order(ix: &Index, wanted: Wanted, pass: impl Fn(u32) -> bool + Sync) -> Vec<u32> {
-    let parts = ix.order.par_chunks(CHUNK_ROWS).map(|part| {
-        // On the stack: new memory for all parts would cost more than the work.
-        let mut out = [0; CHUNK_ROWS];
+    // Each part goes where it would be if every row passed, and then they are moved together. Memory of its own for each part
+    // would stay with the program.
+    let mut out = vec![0; ix.order.len()];
+    let parts = out.par_chunks_mut(CHUNK_ROWS).zip(ix.order.par_chunks(CHUNK_ROWS)).map(|(out, part)| {
         let mut n = 0;
         if wanted.still() {
             // Every row is written and the next one takes its place unless it passed: nobody can guess which will.
@@ -591,10 +592,23 @@ fn in_name_order(ix: &Index, wanted: Wanted, pass: impl Fn(u32) -> bool + Sync) 
                 n += usize::from(pass(r));
             }
         }
-        out[..n].to_vec()
+        n
     });
-    let parts: Vec<Vec<u32>> = parts.collect();
-    if wanted.still() { parts.concat() } else { vec![] }
+    let parts: Vec<usize> = parts.collect();
+    if !wanted.still() {
+        return vec![];
+    }
+    let mut end = 0;
+    for (c, n) in parts.into_iter().enumerate() {
+        let from = c * CHUNK_ROWS;
+        out.copy_within(from..from + n, end);
+        end += n;
+    }
+    out.truncate(end);
+    if end < out.capacity() / 2 {
+        out.shrink_to_fit();
+    }
+    out
 }
 
 /// What sorting needs from the index, so that the sorting itself can go on after its lock is let go.
