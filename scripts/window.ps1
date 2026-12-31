@@ -166,7 +166,7 @@ function Wait-Rows($App, [scriptblock]$Test, [int]$Seconds = 10) {
     $c = [Diagnostics.Stopwatch]::StartNew()
     while (-not (& $Test (Get-Rows $App))) {
         if ($App.Process.HasExited) { throw 'the app exited' }
-        if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw "timed out with $(Get-Rows $App) rows" }
+        if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw "timed out with $(Get-Rows $App) rows at line $($MyInvocation.ScriptLineNumber) of $(Split-Path -Leaf $MyInvocation.ScriptName), and the status says '$(Get-Status $App 4)' and '$(Get-Status $App 5)'" }
         Start-Sleep -Milliseconds 1
     }
     $c.Elapsed.TotalMilliseconds
