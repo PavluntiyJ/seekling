@@ -52,6 +52,48 @@ fn folder_marks_agree_with_complete_paths_after_moving_a_parent() {
 }
 
 #[test]
+fn a_path_term_finds_what_is_in_the_name_of_a_root() {
+    for root in [r"D:\Projects\App", r"\\Server\Share", "C:", r"D:\ДАННЫЕ\app", "\\"] {
+        let ix = build(&[
+            row(5, 5, root, true, 0),
+            row(10, 5, "Src", true, 0),
+            row(11, 10, "app", true, 0),
+            row(12, 11, "share.txt", false, 0),
+            row(13, 5, "Server", false, 0),
+        ]);
+        for term in [
+            "app",
+            "a",
+            "\\",
+            r"projects\app",
+            r"projects\app\",
+            r"projects\app\s",
+            r"d:\projects\app\src",
+            r"cts\a",
+            r"app\src",
+            r"\\server\share",
+            r"server\share",
+            r"server\share\",
+            r"server\share\src\app",
+            r"er\sh",
+            "c:\\",
+            r"c:\src",
+            r"\src",
+            r"app\share",
+            r"данные\app",
+            r"ные\a",
+            "данные",
+            r"\src\app\s",
+        ] {
+            let found = bits(&ix, &parse(&format!("path:{term}"), T0).unwrap());
+            for i in 0..ix.len() {
+                assert_eq!(has(&found, i), lower(&ix.path(i)).contains(term), "{term}, {}", ix.path(i));
+            }
+        }
+    }
+}
+
+#[test]
 fn reusing_a_lowercase_buffer_preserves_irregular_unicode_and_malformed_names() {
     let mut buf = Vec::new();
     let mut check = |bytes: &[u8]| {

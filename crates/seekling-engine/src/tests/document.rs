@@ -101,15 +101,53 @@ fn part_list(n: usize, size: u32, packed: u32) -> Vec<u8> {
     d[10] = 8;
     d[28] = 5;
     d.extend(b"a.xml");
-    d.repeat(n)
+    // One after the other in the file.
+    let mut all = d.repeat(n);
+    for k in 0..n {
+        all[k * 51 + 42..k * 51 + 46].copy_from_slice(&(k as u32 * (30 + packed)).to_le_bytes());
+    }
+    all
 }
 
 #[test]
 fn a_small_file_cant_claim_to_hold_endless_text() {
-    // Four parts of 128 MB are the most, and no two can be the same bytes of the file.
+    // Four parts of 128 MB are the most.
     assert_eq!(text_parts(&part_list(4, 134_217_728, 100), 9000).unwrap().len(), 4);
     assert!(text_parts(&part_list(5, 134_217_728, 100), 9000).is_none());
     assert!(text_parts(&part_list(2, 10, 970), 2000).is_some() && text_parts(&part_list(3, 10, 970), 2000).is_none());
+}
+
+#[test]
+fn no_two_parts_can_be_the_same_bytes_of_the_file() {
+    let places = |at: &[u32]| {
+        let mut d = part_list(at.len(), 10, 970);
+        for (k, at) in at.iter().enumerate() {
+            d[k * 51 + 42..k * 51 + 46].copy_from_slice(&at.to_le_bytes());
+        }
+        text_parts(&d, 1_000_000).is_some()
+    };
+    assert!(places(&[]) && places(&[0, 1000, 2000]) && places(&[5000, 0, 1000]));
+    assert!(!places(&[0, 0]) && !places(&[0, 999]) && !places(&[5000, 0, 5999]));
+}
+
+#[test]
+fn a_part_of_very_many_empty_blocks_is_refused() {
+    let part = |blocks: usize| {
+        let mut data = [0, 0, 0, 0xFF, 0xFF].repeat(blocks - 1);
+        data.extend([1, 0, 0, 0xFF, 0xFF]);
+        let p = text_parts(&part_list(1, 0, data.len() as u32), 9_000_000).unwrap()[0];
+        part_text(p, data).is_some()
+    };
+    assert!(part(200_000) && !part(200_001));
+}
+
+#[test]
+fn a_part_that_is_not_packed_is_read_too() {
+    let mut list = part_list(1, 8, 8);
+    list[10] = 0;
+    list[16..20].copy_from_slice(&crc32(b"<p>hi</p").to_le_bytes());
+    let p = text_parts(&list, 9000).unwrap()[0];
+    assert_eq!(part_text(p, b"<p>hi</p".to_vec()), Some(b"\nhi\n".to_vec()));
 }
 
 #[test]
@@ -181,4 +219,23 @@ pub(super) fn samples() -> Vec<Vec<u8>> {
             ("META-INF/container.xml", "<x/>"),
         ]),
     ]
+}
+
+#[test]
+fn parts_that_are_not_packed_are_read_as_they_are() {
+    let text = "<w:t>as it is</w:t>";
+    let mut b = zipped(&[("a.xml", text)]);
+    let packed = compress_to_vec(text.as_bytes(), 6).len();
+    // The archive again, with the text itself and the method for that, in both lists.
+    let dir = b.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    let start = dir - packed;
+    b.splice(start..dir, text.bytes());
+    let dir = start + text.len();
+    let len = (text.len() as u32).to_le_bytes();
+    (b[8], b[dir + 10]) = (0, 0);
+    b[18..22].copy_from_slice(&len);
+    b[dir + 20..dir + 24].copy_from_slice(&len);
+    let end = b.len() - 22;
+    b[end + 16..end + 20].copy_from_slice(&(dir as u32).to_le_bytes());
+    assert_eq!(read_document(&b), "as it is");
 }

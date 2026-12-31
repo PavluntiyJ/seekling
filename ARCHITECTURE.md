@@ -137,7 +137,7 @@ takes the results 2,048 at a time: paths under the lock, disk without it. Every 
 all hold, which is why `|` and a negated group are refused with them and not answered wrongly.
 
 Documents that are ZIP archives of XML are read part by part: the end of the file, the list of parts, then one part with text at a time. So pictures and videos in a presentation are never read,
-and memory is bounded by the largest part allowed. Windows has filters for this (`IFilter`), but they would run the code of other programs on untrusted files inside this one.
+and memory is bounded by the largest part allowed. Documents and PDF files that are read at the same time share 1 GiB for it (`room.rs` in the engine), counted by the most that each could need. Windows has filters for this (`IFilter`), but they would run the code of other programs on untrusted files inside this one.
 
 Such results are not refreshed when files change: a search that reads thousands of files would run over and over while anything at all happens on the drive.
 
@@ -184,7 +184,6 @@ because that gives it the look, the dialogs and the accessibility of the desktop
   counted in the `state` line, so that the window can say that changes there are not seen.
 - The disk is read without the lock on the index, so a slow disk doesn't hold up a search. `serve.rs` describes the lines on the pipe.
 - A search that asks the disk keeps the records of its results and not their rows, because files go on changing meanwhile. Only a new scan gives records other numbers, and then the search is made again.
-  Documents share 1 GiB for unpacking, counted by the most that each could need, so a few made for it can't take all the memory on a computer with many cores.
 - The window asks for the rows on screen only, 256 at a time. After a change of the index row numbers mean nothing any more, so it searches again and selects the same paths.
   Before anything is done with files, every selected row has to be there; otherwise nothing is done at all.
 - Names are bytes. One that isn't UTF-8 is found and shown, but not opened, moved or renamed, because Qt would turn it into another name.

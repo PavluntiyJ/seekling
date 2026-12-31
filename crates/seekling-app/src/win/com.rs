@@ -116,6 +116,19 @@ pub fn reveal(path: &str) {
     }
 }
 
+/// The highest number an entry of Explorer's menu may have.
+const LAST_ENTRY: usize = 0x7FFF;
+
+/// The command an entry stands for: they count from 0 and entries from 1.
+fn verb_of(entry: usize) -> Option<usize> {
+    if entry > LAST_ENTRY { None } else { entry.checked_sub(1) }
+}
+
+#[test]
+fn only_entries_with_a_number_they_were_given_are_run() {
+    assert_eq!([0, 1, LAST_ENTRY, LAST_ENTRY + 1, usize::MAX].map(verb_of), [None, Some(0), Some(LAST_ENTRY - 1), None, None]);
+}
+
 /// Explorer's own menu for some files.
 pub struct FileMenu(Object);
 
@@ -125,10 +138,14 @@ impl FileMenu {
         type GetUIObjectOf =
             unsafe extern "system" fn(This, *mut c_void, u32, *const *const ITEMIDLIST, *const GUID, *mut u32, *mut This) -> i32;
         let ids = ids(files);
+        // Not for some of them only: the menu can delete.
+        if ids.len() != files.len() {
+            return None;
+        }
         if let Some(menu) = offered(&ids, &BHID_SFUIObject, &CONTEXT_MENU) {
             return Some(FileMenu(menu));
         }
-        if files.len() < 2 || ids.len() != files.len() {
+        if files.len() < 2 {
             return None;
         }
         // SAFETY: gives an object away.
@@ -145,17 +162,19 @@ impl FileMenu {
     pub fn fill(&self, m: &Menu) -> bool {
         type QueryContextMenu = unsafe extern "system" fn(This, *mut c_void, u32, u32, u32, u32) -> i32;
         // SAFETY: IContextMenu::QueryContextMenu.
-        unsafe { self.0.method::<QueryContextMenu>(3)(self.0.0.as_ptr(), m.raw(), 0, 1, 0x7FFF, CMF_NORMAL) >= 0 }
+        unsafe { self.0.method::<QueryContextMenu>(3)(self.0.0.as_ptr(), m.raw(), 0, 1, LAST_ENTRY as u32, CMF_NORMAL) >= 0 }
     }
 
-    /// Does what the entry of that number stands for.
+    /// Does what the entry of that number stands for. An extension of Explorer can put in entries with any number, and what is not one of
+    /// the numbers it was given would be taken for the address of a text.
     pub fn invoke(&self, h: Hwnd, entry: usize) {
+        let Some(verb) = verb_of(entry) else { return };
         type InvokeCommand = unsafe extern "system" fn(This, *const CMINVOKECOMMANDINFO) -> i32;
         let about = CMINVOKECOMMANDINFO {
             cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
             hwnd: h.raw(),
             // The entry's number in place of a text.
-            lpVerb: std::ptr::without_provenance(entry - 1),
+            lpVerb: std::ptr::without_provenance(verb),
             nShow: SW_SHOWNORMAL,
             ..Default::default()
         };
@@ -199,9 +218,13 @@ pub fn delete_files(h: Hwnd, files: &[String], forever: bool) -> Deleted {
     Deleted { missing, tried: true }
 }
 
-/// Lets the user drag files to another program: to copy, move or link, as the target and the keys say.
+/// Lets the user drag files to another program: to copy, move or link, as the target and the keys say. All of them or none.
 pub fn drag_files(h: Hwnd, files: &[String]) {
-    let Some(data) = offered(&ids(files), &BHID_DataObject, &DATA_OBJECT) else { return };
+    let ids = ids(files);
+    if ids.len() != files.len() {
+        return;
+    }
+    let Some(data) = offered(&ids, &BHID_DataObject, &DATA_OBJECT) else { return };
     let mut did = 0;
     let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     // SAFETY: the object is what is dragged, and the shell brings the other half itself.

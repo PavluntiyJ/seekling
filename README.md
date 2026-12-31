@@ -1,4 +1,4 @@
-# ![Seekling — Offline file search for Windows 11](docs/seekling.svg)
+# ![Seekling — Offline file search for Windows 11 and Linux](docs/seekling.svg)
 
 <p align="center">
   <strong><a href="https://github.com/PavluntiyJ/seekling/releases/latest">Download for Windows or Linux x64</a></strong>

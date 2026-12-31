@@ -1,7 +1,7 @@
 //! Reads the MFT of a volume, which is faster than a scan and needs an elevated process.
 
 use crate::journal::position;
-use crate::volume::Volume;
+use crate::volume::{Volume, is_drive};
 use crate::win32::*;
 use crate::{u32_at, u64_at};
 use seekling_engine::ntfs::{MAX_CLUSTERS, Mft, mft_runs};
@@ -22,6 +22,10 @@ pub enum MftError {
 
 /// Reads the whole MFT. Needs an elevated process.
 pub fn build_from_mft(v: &Volume) -> Result<Index, MftError> {
+    // Behind `\\.\` another name could be anything.
+    if !is_drive(&v.label) {
+        return Err(MftError::NotNtfs);
+    }
     let start = position(&v.label);
     let h = open_drive(&v.label, GENERIC_READ, 0).map_err(|_| MftError::Denied)?;
     let mut ix = read_mft(&h, &v.label)?.finish();
@@ -33,9 +37,14 @@ pub fn build_from_mft(v: &Volume) -> Result<Index, MftError> {
     Ok(ix)
 }
 
-/// Fills `b` from this place, or fails.
-pub(crate) fn read_at(h: &File, at: u64, b: &mut [u8]) -> Option<()> {
-    (h.seek_read(b, at).ok()? == b.len()).then_some(())
+/// Fills `b` from this place, or fails. A server may bring less at a time than it was asked for.
+pub(crate) fn read_at(h: &File, mut at: u64, mut b: &mut [u8]) -> Option<()> {
+    while !b.is_empty() {
+        let got = h.seek_read(b, at).ok().filter(|&n| n > 0)?;
+        at += got as u64;
+        b = &mut b[got..];
+    }
+    Some(())
 }
 
 fn read_mft(h: &File, label: &str) -> Result<Builder, MftError> {

@@ -13,6 +13,9 @@ use std::collections::HashMap;
 
 pub const EFU_HEADER: &str = "Filename,Size,Date Modified,Date Created,Attributes\r\n";
 pub const EFU_MAX_FILE: usize = 536_870_912;
+/// The most rows of a list, and of the indexes made of it, which also have the folders that the list only names on the way. The shortest
+/// row is two bytes long and takes many times that in an index.
+const MAX_ROWS: usize = 16_777_216;
 /// Windows has no longer paths.
 const MAX_FIELD: usize = 32_768 * 3;
 const FILETIME_EPOCH_DIFF: u64 = 11_644_473_600;
@@ -237,14 +240,14 @@ impl Tree {
     }
 }
 
-/// An index for every drive and share in a list. `base` is the folder the list is in. Nothing if it is too large, has no
+/// An index for every drive and share in a list. `base` is the folder the list is in. Nothing if it is too large or long, has no
 /// column with names, or ends in the middle of a field.
 pub fn read_efu(data: &[u8], base: &str) -> Option<Vec<(String, Index)>> {
-    read_capped(data, base, EFU_MAX_FILE)
+    read_capped(data, base, EFU_MAX_FILE, MAX_ROWS)
 }
 
-/// `read_efu` with the largest size given, so that a test needs no list of that size.
-pub(crate) fn read_capped(data: &[u8], base: &str, max: usize) -> Option<Vec<(String, Index)>> {
+/// `read_efu` with the largest size and the most rows given, so that a test needs no list of that size.
+pub(crate) fn read_capped(data: &[u8], base: &str, max: usize, most: usize) -> Option<Vec<(String, Index)>> {
     guarded(|| {
         if data.len() > max {
             return None;
@@ -258,7 +261,12 @@ pub(crate) fn read_capped(data: &[u8], base: &str, max: usize) -> Option<Vec<(St
         let (size, mtime, attrs) = (column("size"), column("date modified"), column("attributes"));
         let mut trees: Vec<Tree> = Vec::new();
         let mut at_root: HashMap<String, usize> = HashMap::new();
+        let (mut lines, mut rows) = (0, 0);
         while at < data.len() {
+            lines += 1;
+            if lines > most || rows > most {
+                return None;
+            }
             let row = csv_row(data, &mut at)?;
             let field = |k: Option<usize>| k.and_then(|k| row.get(k)).map_or("", |f| &f[..]);
             let e = Entry {
@@ -282,10 +290,15 @@ pub(crate) fn read_capped(data: &[u8], base: &str, max: usize) -> Option<Vec<(St
                     trees.len() - 1
                 }
             };
+            let before = trees[k].b.len();
             trees[k].put(&names, &e, e.attrs & 0x10 != 0 || e.path.ends_with(['\\', '/']));
             if trees[k].full {
                 return None;
             }
+            rows += trees[k].b.len() - before;
+        }
+        if rows > most {
+            return None;
         }
         Some(trees.into_iter().map(|t| (t.root, t.b.finish())).collect())
     })

@@ -397,6 +397,60 @@ fn a_map_of_codes_is_paid_for_by_what_it_expands_to() {
 }
 
 #[test]
+fn fonts_that_name_one_map_share_it_and_all_maps_together_have_a_limit() {
+    let wide = |n: usize| stream_obj("", "1 beginbfrange <0000> <0FFF> <0041> endbfrange ".repeat(n).as_bytes());
+    let font = |map: u32| obj(&format!("<< /Type /Font /ToUnicode {map} 0 R >>"));
+    let mut all: Vec<_> = (0..64).map(|i| (i + 1, font(100))).collect();
+    all.push((100, wide(16)));
+    let pdf = make_pdf(&all);
+    let mut doc = PdfDoc::new(&pdf);
+    (1..=64).for_each(|n| _ = doc.font(n));
+    assert!(doc.whole && doc.maps.len() == 1 && doc.fonts.iter().all(|f| f.cmap.is_some()));
+    assert!(MAX_WORK - doc.left < 2 * 65_536 * 64);
+    // The same with a map for each: what doesn't fit is left out, and the text counts as doubtful.
+    let mut all: Vec<_> = (0..20).map(|i| (i + 1, font(i + 100))).collect();
+    all.extend((0..20).map(|i| (i + 100, wide(16))));
+    let pdf = make_pdf(&all);
+    let mut doc = PdfDoc::new(&pdf);
+    (1..=20).for_each(|n| _ = doc.font(n));
+    let kept: usize = doc.maps.values().flatten().map(|m| m.cost).sum();
+    assert!(!doc.whole && kept + doc.maps_left == MAX_MAPS && (2..20).contains(&doc.maps.values().flatten().count()));
+}
+
+#[test]
+fn a_map_with_too_many_codes_makes_the_text_doubtful() {
+    for (more, whole) in [("", true), ("1 beginbfchar <0001> <0041> endbfchar", false)] {
+        let map = format!("{}{more}", "1 beginbfrange <0000> <0FFF> <0041> endbfrange ".repeat(16));
+        let pdf = make_pdf(&[(1, obj("<< /Type /Font /ToUnicode 2 0 R >>")), (2, stream_obj("", map.as_bytes()))]);
+        let mut doc = PdfDoc::new(&pdf);
+        assert!(doc.font(1).is_some() && doc.fonts[0].cmap.is_some());
+        assert_eq!(doc.whole, whole);
+    }
+}
+
+#[test]
+fn what_is_named_but_not_there_makes_the_text_doubtful() {
+    assert_eq!(read_pdf(&one_page("/Contents 99 0 R", "", &[])), "part: ");
+    assert_eq!(read_pdf(&one_page("/Contents [4 0 R 99 0 R]", "BT (x) Tj ET", &[])), "part: x");
+    let page = "/Resources << /XObject << /X 99 0 R >> >> /Contents 4 0 R";
+    assert_eq!(read_pdf(&one_page(page, "/X Do BT (x) Tj ET", &[])), "part: x");
+    // Object streams that say nothing of what is in them, or name an object that can't be.
+    for (entry, list) in
+        [("/First 4", "8 0 "), ("/N 1", "8 0 "), ("/N 2 /First 4", "8 0 "), ("/N 1 /First 4", "0 0 "), ("/N 1 /First 4", "8 99")]
+    {
+        let held = stream_obj(&format!("/Type /ObjStm {entry}"), format!("{list}<< >>").as_bytes());
+        assert_eq!(read_pdf(&one_page("/Contents 4 0 R", "BT (x) Tj ET", &[(7, held)])), "part: x", "{entry} {list}");
+    }
+}
+
+#[test]
+fn the_properties_of_marked_content_are_not_shown() {
+    let read = |content: &str| read_pdf(&one_page("/Contents 4 0 R", content, &[]));
+    assert_eq!(read("/P << /MCID 0 /A <41> >> BDC Tj BT (x) Tj ET EMC"), "x");
+    assert_eq!(read("BT (a) /P << /MCID 41 >> BDC Tj [(b) << /X (no) >> <63>] TJ ET"), "abc");
+}
+
+#[test]
 fn a_page_is_left_half_way_when_asked() {
     let pdf = make_pdf(&[(1, stream_obj("", b"BT (x) Tj ET")), (2, stream_obj("/Subtype /Form", b"BT (form) Tj ET"))]);
     let mut doc = PdfDoc::new(&pdf);

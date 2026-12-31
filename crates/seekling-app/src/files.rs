@@ -26,10 +26,11 @@ pub fn picked(l: &Look, most: usize) -> Vec<String> {
     paths_at(l, &list_selected(l.list, most)).into_iter().map(|p| p.0).collect()
 }
 
-/// The same, but with nothing selected, Enter in the search box means the first result.
-fn picked_or_first(l: &Look, most: usize) -> Vec<String> {
+/// The same, but with nothing selected and `first`, the first result. That is what Enter means in the search box. In the list and its menu
+/// it would be a file nobody chose, because a refresh can take the selected one away.
+fn picked_or_first(l: &Look, most: usize, first: bool) -> Vec<String> {
     let mut at = list_selected(l.list, most);
-    if at.is_empty() {
+    if first && at.is_empty() {
         at.push(0);
     }
     paths_at(l, &at).into_iter().map(|p| p.0).collect()
@@ -57,7 +58,7 @@ pub fn refused(n: usize) {
     let what = if n == 1 { "This file or folder was".to_owned() } else { format!("{} files or folders were", grouped(n)) };
     tell(
         &format!(
-            "{what} not opened.\n\nA name in the path ends in a dot or a space, or has a character that Windows doesn't allow. Windows could open a different file instead. Files on a server open only from folders that you added."
+            "{what} left out.\n\nA name in the path ends in a dot or a space, or has a character that Windows doesn't allow. Windows could take a different file instead. Files on a server can be used only from folders that you added."
         ),
         MB_ICONWARNING,
     );
@@ -69,9 +70,21 @@ pub fn used(l: &Look) {
     data(|d| note_recent(&mut d.recent, &text));
 }
 
-pub fn open_selected(l: &Look) {
+/// Whether so many are selected that a command would leave some out. Says so.
+pub fn too_many(l: &Look, most: usize, what: &str) -> bool {
+    let over = list_selected_count(l.list) > most;
+    if over {
+        tell(&format!("Up to {} files can be {what} at once.", grouped(most)), MB_ICONWARNING);
+    }
+    over
+}
+
+pub fn open_selected(l: &Look, first: bool) {
     used(l);
-    let all = picked_or_first(l, 1000);
+    if too_many(l, MANY, "opened") {
+        return;
+    }
+    let all = picked_or_first(l, MANY, first);
     if all.len() > 10 && !agrees(&format!("Open {} files?", all.len()), MB_ICONWARNING) {
         return;
     }
@@ -109,16 +122,19 @@ pub fn show_runs(l: &Look) {
 }
 
 /// Opens each file's folder with the file selected.
-pub fn reveal_selected(l: &Look) {
+pub fn reveal_selected(l: &Look, first: bool) {
     used(l);
-    let all = picked_or_first(l, 10);
+    if too_many(l, 10, "shown in their folders") {
+        return;
+    }
+    let all = picked_or_first(l, 10, first);
     let good: Vec<String> = all.iter().filter_map(|p| may_open(p)).collect();
     good.iter().for_each(|p| reveal(p));
     refused(all.len() - good.len());
 }
 
-pub fn properties(l: &Look) {
-    if let Some(p) = picked_or_first(l, 1).first() {
+pub fn properties(l: &Look, first: bool) {
+    if let Some(p) = picked_or_first(l, 1, first).first() {
         match may_open(p) {
             Some(full) => _ = execute(l.main, Some("properties"), &full, Some(split_path(&full).0), true),
             None => refused(1),
@@ -137,7 +153,7 @@ pub fn copy_text(l: &Look, names: bool) {
     if !copies(l, if names { "names" } else { "paths" }) {
         return;
     }
-    let all = picked_or_first(l, usize::MAX);
+    let all = picked(l, usize::MAX);
     let lines: Vec<&str> = all.iter().map(|p| if names { split_path(p).1 } else { p }).collect();
     if !lines.is_empty() {
         set_clipboard(l.main, &[(TEXT, text_bytes(&lines.join("\r\n")))]);
@@ -162,17 +178,16 @@ pub fn copy_files(l: &Look, cut: bool) {
     refused(all.len() - files.len());
 }
 
-/// The most files that one deletion or drag takes.
+/// The most files that one deletion or drag, or Explorer's menu, takes.
 pub const MANY: usize = 1000;
 
 /// Deletes the selected files through Explorer's own code: into the recycle bin, or for good if `forever`. For good always asks, and so does
 /// a drive without a recycle bin.
 pub fn delete_selected(l: &Look, forever: bool) {
-    let all = picked(l, MANY + 1);
-    if all.len() > MANY {
-        tell(&format!("Up to {} files can be deleted at once.", grouped(MANY)), MB_ICONWARNING);
+    if too_many(l, MANY, "deleted") {
         return;
     }
+    let all = picked(l, MANY);
     let good = movable(&all);
     refused(all.len() - good.len());
     let files = outermost(&good);
@@ -194,14 +209,18 @@ pub fn delete_selected(l: &Look, forever: bool) {
     }
 }
 
-/// Tells the index threads what the program did, for drives whose changes nobody reports.
+/// Whether a path is on one of the `slow` drives, or in one of the folders among them, without being `followed`.
+pub fn unseen(path: &str, slow: &[String], followed: &[String]) -> bool {
+    let within = |label: &&String| path.strip_prefix(label.as_str()).is_some_and(|rest| rest.starts_with('\\'));
+    slow.iter().filter(within).any(|label| !followed.contains(label))
+}
+
+/// Tells the index threads what the program did, for drives and folders whose changes nobody reports.
 fn report(l: &Look, events: Vec<Event>) {
     let slow: Vec<String> = l.s.db().vols.iter().filter(|v| v.slow).map(|v| v.label.clone()).collect();
     let mut m = l.s.mail();
     for e in events {
-        let drive = e.path.get(..2).unwrap_or_default();
-        let has = |list: &[String]| list.iter().any(|x| x == drive);
-        if m.told.len() < 10_000 && has(&slow) && !has(&m.followed) {
+        if m.told.len() < 10_000 && unseen(&e.path, &slow, &m.followed) {
             m.told.push(e);
         }
     }

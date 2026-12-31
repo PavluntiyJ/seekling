@@ -34,6 +34,7 @@ $zip = "$stage.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive "$stage\*" $zip
 $sums = @(Get-ChildItem $stage -File) + (Get-Item $zip) | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
-$sums | Set-Content (Join-Path $dist 'SHA256SUMS.txt')
+# sha256sum on Linux would take a carriage return for a part of the name.
+[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
 $sums
 "`n$zip ($([Math]::Round((Get-Item $zip).Length / 1KB)) KB) from commit $(& git -C $Root rev-parse --short HEAD)"

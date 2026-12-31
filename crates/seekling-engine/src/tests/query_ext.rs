@@ -135,6 +135,9 @@ fn a_limit_and_a_word_that_is_one_letter_too_long() {
         "parents:<",
         "attrib:",
         "attrib:q",
+        "attrib:D!",
+        "attrib:H!H",
+        "attrib:!hh",
         "filelist:",
         "filelist:;",
         "startwith:",
@@ -234,10 +237,120 @@ fn infolder_takes_whole_folder_names_at_any_depth_below_them() {
 }
 
 #[test]
+fn a_path_from_the_top_of_linux_is_only_there() {
+    let ix = drive(
+        "\\",
+        &[
+            (10, 5, "usr", true),
+            (11, 10, "share", true),
+            (12, 11, "a", false),
+            (20, 5, "home", true),
+            (21, 20, "usr", true),
+            (22, 21, "share", true),
+            (23, 22, "b", false),
+            (30, 5, "top", false),
+        ],
+    );
+    counts(
+        &ix,
+        &[
+            ("parent:/", 3),
+            ("parent:/usr", 1),
+            ("parent:usr", 2),
+            ("infolder:/", 8),
+            ("infolder:/usr/share", 1),
+            ("infolder:/usr/", 2),
+            ("infolder:/share", 0),
+            ("infolder:usr/share", 2),
+        ],
+    );
+    counts(&drive("C:", &[(10, 5, "a", false)]), &[("parent:/", 0), (r"parent:C:\", 1)]);
+}
+
+#[test]
+fn wildcards_that_are_written_out_are_ordinary_characters() {
+    let ix = drive("C:", &[(10, 5, "a*b.txt", false), (11, 5, "aXb.txt", false), (12, 5, "what?", false)]);
+    counts(&ix, &[("&#42:", 1), ("a&#42:b", 1), ("a*b.txt", 2), ("&#x3f:", 1), ("a*b&amp:c", 0), ("a&#88:b.t?t", 1), ("*&#46:txt", 2)]);
+}
+
+#[test]
+fn name_is_only_about_the_name() {
+    let ix = drive("C:", &[(10, 5, "sub", true), (11, 10, "leaf.txt", false), (12, 5, "sub.txt", false)]);
+    counts(&ix, &[("name:sub", 2), ("name:*.txt", 2), (r"name:sub\leaf", 0), (r"sub\leaf", 1), ("name:\"b.t\"", 1)]);
+    assert!(parse("name:", T0).is_err());
+}
+
+#[test]
 fn ww_needs_the_word_to_start_as_well_as_to_end() {
     let ix = drive(
         "C:",
         &[(10, 5, "art", false), (11, 5, "start", false), (12, 5, "my art.txt", false), (13, 5, "artist", false), (14, 5, "Zart", false)],
     );
     counts(&ix, &[("ww:art", 2), ("wholeword:ART", 2)]);
+}
+
+#[test]
+fn days_are_those_of_the_local_time() {
+    // Midnight of 2 January 2026, three hours east of Greenwich.
+    let midnight = 1_767_301_200;
+    let now = Now { unix: midnight.into(), offset: 10_800 };
+    let ix = table(&[(5, 5, F_DIR, 0, 0, "C:"), (10, 5, 0, 1, midnight - 1, "before"), (11, 5, 0, 1, midnight, "after")]);
+    for (text, want) in [("dm:2026-01-02", "after"), ("dm:2026-01-01", "before"), ("dm:today", "after"), ("dm:yesterday", "before")] {
+        assert_eq!(picked(&ix, &parse(text, now).unwrap()), [want], "{text}");
+    }
+}
+
+#[test]
+fn nothing_is_more_than_the_largest_number() {
+    let ix = sample();
+    counts(&ix, &[("len:>18446744073709551615", 0), ("len:>=0 file:", 6)]);
+}
+
+#[test]
+fn each_wildcard_is_one_or_an_ordinary_character_by_itself() {
+    let ix = drive(
+        "C:",
+        &[
+            (10, 5, "a*b.txt", false),
+            (11, 5, "a?b.txt", false),
+            (12, 5, "axb.txt", false),
+            (13, 5, "sub", true),
+            (14, 13, "a*b.txt", false),
+        ],
+    );
+    counts(
+        &ix,
+        &[
+            ("name:a&#42:b.txt", 2),
+            ("a&#42:*.txt", 2),
+            ("a&#63:*.t?t", 1),
+            ("a\"*\"?.txt", 2),
+            ("\"a*b\"", 2),
+            ("file:a&#42:*", 2),
+            ("filelist:a&#42:b.txt", 2),
+            ("filelist:a&#63:b.txt", 1),
+            ("filelist:\"a*b.txt\"", 2),
+            ("filelist:a?b.txt", 4),
+            (r"filelist:*\sub\a&#42:b.*", 1),
+            (r"sub\a&#42:b", 1),
+            ("case:a*b", 2),
+        ],
+    );
+    let marked = |name: &str, pat: &[u8]| wild(name.as_bytes(), pat);
+    assert!(
+        marked("a*b*c", b"*\0*c") && marked("**", b"\0**") && !marked("ab", b"a\0*b") && !marked("a", b"a\0*") && marked("a*", b"a\0**")
+    );
+}
+
+#[test]
+fn a_limit_is_not_turned_around() {
+    assert!(parse("!count:5", ZERO).is_err() && parse("!<a count:5>", ZERO).is_err() && parse("!a count:5", ZERO).is_ok());
+    // No name has a slash in it, on any system.
+    assert_eq!(hits(&drive(r"\", &[(10, 5, "sub", true), (11, 10, "leaf", false)]), "name:sub/leaf"), 0);
+}
+
+#[test]
+fn a_query_can_only_be_so_long() {
+    assert!(parse(&"a".repeat(65_536), ZERO).is_ok() && parse(&"a".repeat(65_537), ZERO).is_err());
+    assert!(parse(&"regex:a ".repeat(16), ZERO).is_ok() && parse(&"regex:a ".repeat(17), ZERO).is_err());
 }

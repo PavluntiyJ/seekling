@@ -217,6 +217,18 @@ fn the_layers_of_windows_containers_are_listed_but_not_entered() {
     assert!(!is_layers(br"C:\ProgramData\Microsoft\Windows\Containers"));
     assert!(!is_layers(br"C:\x\ProgramData\Microsoft\Windows\Containers\Layers"));
     assert!(!is_layers(b""));
+    // Also when it is written in another way, and all that is in it.
+    for p in [
+        r"\\?\C:\ProgramData\Microsoft\Windows\Containers\Layers",
+        "C:/ProgramData/Microsoft/Windows/Containers/Layers/",
+        r"C:\ProgramData\Microsoft\Windows\Containers\Layers\a\b",
+    ] {
+        assert!(is_layers(p.as_bytes()), "{p}");
+        // Nothing is opened: only the row for the folder itself is made.
+        let (rows, denied) = scan(p, "x", false, &AtomicBool::new(false));
+        assert!(rows.len() == 1 && denied == 1);
+    }
+    assert!(!is_layers(br"C:\ProgramData\Microsoft\Windows\Containers\Layers2\a"));
     for real in [true, false] {
         let (mut w, mut below) = (Walk::new("C:"), vec![]);
         let mut f = Found { dirs: vec![0, 1], ..Found::default() };

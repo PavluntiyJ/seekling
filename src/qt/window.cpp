@@ -26,6 +26,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -173,7 +174,7 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
         stale_ = true;
         pending_ = Pending::None;
         // Reading files starts only when the typing has stopped for a moment.
-        static const QRegularExpression slow(QStringLiteral("(content|dc|da):"), QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression slow(QStringLiteral("(content|\\bdc|\\bda):"), QRegularExpression::CaseInsensitiveOption);
         late_ = t.contains(slow);
         // Or one of the user's own filters does.
         const QStringList mine = own();
@@ -215,9 +216,10 @@ Window::Window(const QString &program, const QString &data, QWidget *parent)
     connect(model_, &Model::loaded, this, &Window::restoreSelection);
     connect(&news_, &News::answered, this, [this](const QString &v) {
         if (!updates_->isChecked()) return;
-        settings_.setValue(QStringLiteral("updates/checked"), QDate::currentDate().toJulianDay());
         if (!v.isEmpty()) banner(v);
     });
+    // Without a network it is tried again an hour later.
+    connect(&news_, &News::unreached, this, [this] { settings_.remove(QStringLiteral("updates/checked")); });
     hourly_.setInterval(3600 * 1000);
     connect(&hourly_, &QTimer::timeout, this, &Window::lookForNews);
 
@@ -518,6 +520,8 @@ QList<QByteArray> Window::selected() {
     for (const QModelIndex &i : rows) places << i.row();
     std::sort(places.begin(), places.end());
     const quint64 id = id_;
+    // The loop below may end because the window does.
+    const QPointer<Window> self(this);
     auto missing = [&] { return std::any_of(places.begin(), places.end(), [&](int p) { return !model_->row(p); }); };
     if (missing()) {
         QEventLoop loop;
@@ -529,6 +533,7 @@ QList<QByteArray> Window::selected() {
         for (int p : places) model_->want(p);
         end.start(3000);
         loop.exec(QEventLoop::ExcludeUserInputEvents);
+        if (!self) return {};
     }
     // Rows of another search would be other files.
     if (id != id_ || missing()) {
@@ -691,7 +696,7 @@ void Window::help() {
         "<tr><td><code>runcount:&gt;5</code></td><td>files opened from here more than five times</td></tr>"
         "<tr><td><code>work:=infolder:Projects !tmp</code></td><td>makes <code>work:</code> a filter of your own; Ctrl+D saves it</td></tr>"
         "<tr><td><code>regex:^main.*\\.md$</code></td><td>regular expressions</td></tr></table>"
-        "<p><a href=\"https://github.com/PavluntiyJ/seekling/blob/main/docs/QUERY.md\">Everything a search can do</a></p>"));
+        "<p><a href=\"https://github.com/PavluntiyJ/seekling/blob/main/docs/QUERY.md\">The whole search guide</a></p>"));
     m.exec();
 }
 
@@ -752,14 +757,18 @@ void Window::fillSearches() {
 
 void Window::setUpdates(bool on) {
     settings_.setValue(QStringLiteral("updates/on"), on);
-    // Whoever switches it on wants to know now.
-    settings_.remove(QStringLiteral("updates/checked"));
+    // Not asked again if that was done today: once a day holds here too.
     if (!on) news_bar_->hide();
     lookForNews();
 }
 
 void Window::lookForNews() {
-    if (due(settings_.value(QStringLiteral("updates/on"), false).toBool(), settings_.value(QStringLiteral("updates/checked")).toLongLong(), QDate::currentDate().toJulianDay())) news_.look();
+    const qint64 today = QDate::currentDate().toJulianDay();
+    if (!due(settings_.value(QStringLiteral("updates/on"), false).toBool(), settings_.value(QStringLiteral("updates/checked")).toLongLong(), today)) return;
+    // The day counts as done before anybody is asked, whatever comes back.
+    settings_.setValue(QStringLiteral("updates/checked"), today);
+    settings_.sync();
+    news_.look();
 }
 
 void Window::banner(const QString &version) {

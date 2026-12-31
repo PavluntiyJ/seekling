@@ -17,6 +17,9 @@ pub const MAX_PART: usize = 134_217_728;
 /// And all of its parts together, unpacked. A few kilobytes can claim any size.
 pub const MAX_TEXT: usize = 536_870_912;
 
+/// Blocks in one packed part. Empty ones take time and make nothing.
+const MAX_BLOCKS: usize = 200_000;
+
 /// A part of a document that may hold text. `at` is where its header is.
 #[derive(Clone, Copy, Debug)]
 pub struct Part {
@@ -54,11 +57,11 @@ pub fn directory(tail: &[u8], size: usize) -> Option<(usize, usize)> {
 }
 
 /// The parts with text. Nothing if the list is damaged, or a part is encrypted, too large or packed in another way, or if they
-/// are too large together or take more room than the file has, as when many are the same bytes.
+/// are too large together or two of them claim the same bytes.
 pub fn text_parts(dir: &[u8], size: usize) -> Option<Vec<Part>> {
     guarded(|| {
         let mut out = Vec::new();
-        let (mut text, mut stored) = (0, 0);
+        let mut text = 0;
         let mut d = dir;
         while !d.is_empty() {
             if d.len() < 46 || u32_at(d, 0) != 0x0201_4b50 {
@@ -83,15 +86,16 @@ pub fn text_parts(dir: &[u8], size: usize) -> Option<Vec<Part>> {
                     return None;
                 }
                 text += p.size;
-                stored += 30 + p.packed;
-                if text > MAX_TEXT || stored > size {
+                if text > MAX_TEXT {
                     return None;
                 }
                 out.push(p);
             }
             d = &d[next..];
         }
-        Some(out)
+        let mut places: Vec<_> = out.iter().map(|p: &Part| (p.at, p.at + 30 + p.packed)).collect();
+        places.sort_unstable();
+        places.is_sorted_by(|a, b| a.1 <= b.0).then_some(out)
     })
 }
 
@@ -116,7 +120,7 @@ pub fn part_data(p: Part, header: &[u8], size: usize) -> Option<usize> {
 pub fn part_text(p: Part, data: Vec<u8>) -> Option<Vec<u8>> {
     guarded(|| {
         let xml = if p.deflated {
-            let (xml, end) = inflate(&data, p.size, None, false);
+            let (xml, end) = inflate(&data, p.size, Some(MAX_BLOCKS), false);
             if end != End::Done {
                 return None;
             }

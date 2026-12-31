@@ -4,12 +4,10 @@ use crate::follow::{rest, worn};
 use crate::kernel::{Report, reports, zone_offset};
 use crate::mounts::parse_mounts;
 use crate::parse;
-use crate::probe::{PDF_KEEPS, ROOM, Room, pdf_needs};
 use crate::scan::{is_layers, outermost, path_of};
-use crate::serve::{countable, escape, fields, rows_now};
+use crate::serve::{countable, escape, fields, read_counts, rows_now};
 use crate::time::to_utc;
 use seekling_engine::*;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 #[test]
@@ -46,6 +44,24 @@ fn a_folder_in_another_one_is_scanned_once() {
     assert_eq!(all(&["/a/b", "/a", "/ab", "/a"]), "/a /ab");
     assert_eq!(all(&["/a", "/", "/b"]), "/");
     assert_eq!(all(&[]), "");
+}
+
+#[test]
+fn a_name_with_a_slash_is_no_path() {
+    let mut b = Builder::new();
+    assert!(b.add(5, 5, 5, F_DIR, 0, 0, br"\") && b.add(16, 1, 5, F_DIR, 0, 0, b"sub") && b.add(17, 1, 16, 0, 0, 0, b"leaf"));
+    let ix = b.finish();
+    let hits = |text| crate::find(&ix, &parse("", text).unwrap()).0.len();
+    assert_eq!(["sub/leaf", "name:sub/leaf", "name:leaf", "\"sub/leaf\""].map(hits), [1, 0, 1, 1]);
+}
+
+#[test]
+fn counts_are_read_from_a_file_and_nothing_else() {
+    let tmp = super::TempDir::new();
+    tmp.put("runs.txt", "1\t/a\n");
+    std::os::unix::fs::symlink("runs.txt", tmp.at("link")).unwrap();
+    let read = |name: &str| read_counts(tmp.at(name).as_ref()).ok();
+    assert_eq!([read("runs.txt"), read("link"), read("none"), read(".")], [Some("1\t/a\n".into()), None, None, None]);
 }
 
 #[test]
@@ -140,30 +156,4 @@ fn a_day_is_a_local_one_for_every_kind_of_date() {
         assert!(q.leaves.iter().any(|l| matches!(*l, Leaf::Date { lo, hi } if (lo, hi) == want)));
         assert!(matches!(q.late[0].ask, Ask::Created { lo, hi } | Ask::Accessed { lo, hi } if (lo, hi) == want));
     }
-}
-
-#[test]
-fn there_is_always_room_for_one_document_of_any_size() {
-    assert!(pdf_needs(PDF_MAX_FILE) <= ROOM && MAX_PACKED + MAX_PART <= ROOM);
-    assert!(pdf_needs(1000) == 1_033_000 && pdf_needs(1_048_576) == 1_048_576 + PDF_KEEPS);
-}
-
-#[test]
-fn no_more_room_is_lent_than_there_is() {
-    let room = Room::new(10);
-    let out = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for need in [3, 7, 10, 1, 6, 4, 10, 2] {
-            let (room, out) = (&room, &out);
-            s.spawn(move || {
-                for _ in 0..200 {
-                    let _lent = room.lend(need);
-                    assert!(out.fetch_add(need, SeqCst) + need <= 10);
-                    out.fetch_sub(need, SeqCst);
-                }
-            });
-        }
-    });
-    // All of it came back.
-    drop(room.lend(10));
 }

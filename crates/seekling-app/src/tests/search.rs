@@ -207,6 +207,16 @@ fn kinds_of_file_are_remembered_only_so_far() {
     }
 }
 
+#[test]
+fn rows_that_came_after_everything_was_selected_are_told_apart() {
+    let new = |rows: &[u32], before: &[u32], most| new_rows(rows, before.iter().copied(), most);
+    assert_eq!(new(&[4, 900, 2, 7], &[2, 4], 9), Some(vec![1, 3]));
+    assert_eq!(new(&[4, 2], &[2, 4, 70_000], 0), Some(vec![]));
+    assert_eq!(new(&[64, 0], &[1, 63, 65], 2), Some(vec![0, 1]));
+    assert_eq!(new(&[64, 0], &[], 1), None);
+    assert_eq!(new(&[], &[1], 0), Some(vec![]));
+}
+
 /// `find_rows` done the slow and obvious way.
 fn plain_find(rows: &[u32], picked: &[u32], focus: Option<u32>) -> (Vec<usize>, Option<usize>) {
     let keep = (0..rows.len()).filter(|&i| picked.contains(&rows[i])).collect();

@@ -10,7 +10,7 @@ bin=${HOME:?}/.local/bin
 for f in seekling sf uninstall.sh "$id.desktop" "$id.metainfo.xml" "$id.png"; do
     [ -f "$here/$f" ] || { echo "$f is missing. Run this from the unpacked release." >&2; exit 1; }
 done
-if command -v ldd >/dev/null && ldd "$here/seekling" "$here/sf" 2>&1 | grep -E 'not found'; then
+if command -v ldd >/dev/null && ldd "$here/seekling" "$here/sf" 2>&1 | grep -E '=> not found|not found \(required'; then
     echo "Seekling needs these libraries. Install Qt 6.4 or later first:" >&2
     echo "  Fedora: sudo dnf install qt6-qtbase-gui    Debian, Ubuntu: sudo apt install libqt6widgets6 libqt6network6 libqt6dbus6 qt6-wayland" >&2
     echo "  Arch:   sudo pacman -S qt6-base qt6-wayland" >&2

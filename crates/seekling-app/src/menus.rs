@@ -6,6 +6,7 @@ use crate::save::save_list;
 use crate::settings::*;
 use crate::shared::{M_NEWS, Yes};
 use crate::start::KEYS;
+use crate::tasks::save_settings;
 use crate::text::*;
 use crate::ui::*;
 use crate::win::*;
@@ -119,8 +120,8 @@ pub fn result_menu(l: &Look, at: isize) {
     };
     type Do = Box<dyn Fn(&Look)>;
     let (m, mut c) = (Menu::new(), Choices::<Do>(vec![]));
-    c.add(&m, Box::new(open_selected), "Open\tEnter", false);
-    c.add(&m, Box::new(reveal_selected), "Open containing folder\tCtrl+Enter", false);
+    c.add(&m, Box::new(|l| open_selected(l, false)), "Open\tEnter", false);
+    c.add(&m, Box::new(|l| reveal_selected(l, false)), "Open containing folder\tCtrl+Enter", false);
     m.line();
     c.add(&m, Box::new(|l| copy_files(l, false)), "Copy\tCtrl+C", false);
     c.add(&m, Box::new(|l| copy_files(l, true)), "Cut\tCtrl+X", false);
@@ -139,7 +140,7 @@ pub fn result_menu(l: &Look, at: isize) {
         m.sub(sub, "Hide from results");
     }
     m.line();
-    c.add(&m, Box::new(properties), "Properties\tAlt+Enter", false);
+    c.add(&m, Box::new(|l| properties(l, false)), "Properties\tAlt+Enter", false);
     c.add(&m, Box::new(move |l| explorer_menu(l, point)), "More options…", false);
     m.set_default(1);
     if let Some(f) = c.ask(m, point, false) {
@@ -149,6 +150,9 @@ pub fn result_menu(l: &Look, at: isize) {
 
 /// Explorer's own menu for the selected files.
 fn explorer_menu(l: &Look, at: (i32, i32)) {
+    if too_many(l, MANY, "handed to Explorer") {
+        return;
+    }
     let all = picked(l, MANY);
     let files: Vec<String> = all.iter().filter_map(|p| may_open(p)).collect();
     // Not for some of them only: the menu can delete.
@@ -156,7 +160,10 @@ fn explorer_menu(l: &Look, at: (i32, i32)) {
         refused(all.len() - files.len());
         return;
     }
-    let Some(menu) = FileMenu::new(l.main, &files) else { return };
+    let Some(menu) = FileMenu::new(l.main, &files) else {
+        tell("Explorer has no menu for this. A file may be gone, or its path too long.", MB_ICONWARNING);
+        return;
+    };
     let m = Menu::new();
     if menu.fill(&m) {
         let entry = m.choose(l.main, at, false);
@@ -171,8 +178,7 @@ fn set_updates(l: &Look, on: bool) {
     change(|s| s.updates = Some(on));
     let mut m = l.s.mail();
     m.updates = on;
-    // Whoever switches it on wants to know now.
-    m.checked = 0;
+    // Not asked again if that was done today: once a day holds here too.
     if !on {
         m.newer.clear();
     }
@@ -200,14 +206,19 @@ pub fn take_news(l: &Look) {
         let m = l.s.mail();
         (m.checked, m.newer.clone())
     };
+    let mut other = false;
     let news = data(|d| {
-        d.settings.checked = day;
+        other = std::mem::replace(&mut d.settings.checked, day) != day;
         let news = seen && !newer.is_empty() && newer != d.settings.told;
         if news {
             d.settings.told.clone_from(&newer);
         }
         news
     });
+    // Now and not at the end, or it would be asked again today after a crash. If it fails, there is nothing better to do.
+    if other && let Some(text) = data(|d| d.settings.text()) {
+        let _ = save_settings(&l.s.dir, &text);
+    }
     let text = format!("{NAME} {newer} is available. You have {VERSION}.\n\nOpen the download page?");
     if news == Some(true) && agrees(&text, MB_ICONINFORMATION) {
         open_releases(l);

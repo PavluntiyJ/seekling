@@ -107,6 +107,8 @@ pub fn load(d: &[u8]) -> Result<Index, BadFile> {
     });
     need(sum == word(6), "the checksum is wrong")?;
     need(off[0] == 0 && off[n] as usize == text, "bad name table")?;
+    // They are in order, so it would be the last one.
+    need(rec.last() != Some(&NONE), "a record without a number")?;
     let mut seen = vec![false; n];
     for i in 0..n {
         need(off[i] < off[i + 1] && off[i + 1] as usize <= text && names[off[i + 1] as usize - 1] == 0, "bad name table")?;

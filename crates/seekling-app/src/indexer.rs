@@ -8,6 +8,7 @@ use crate::text::NAME;
 use seekling_engine::{self as engine, Event, Index, digest, lower};
 use seekling_native as native;
 use std::fs;
+use std::io::Read;
 use std::os::windows::io::{AsHandle, BorrowedHandle};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -619,11 +620,26 @@ impl Indexer<'_> {
         }
     }
 
+    /// All of a list. It can have grown since its `size` was asked, and a server can be slow, so quitting ends it.
+    fn read_file(self, path: &str, size: usize) -> Option<Vec<u8>> {
+        let mut file = fs::File::open(path).ok()?;
+        let mut raw = Vec::with_capacity(size + 1);
+        while raw.len() <= engine::EFU_MAX_FILE {
+            if self.stopped() {
+                return None;
+            }
+            if (&mut file).take((engine::EFU_MAX_FILE + 1 - raw.len()).min(4_194_304) as u64).read_to_end(&mut raw).ok()? == 0 {
+                return Some(raw);
+            }
+        }
+        None
+    }
+
     fn read_list(self, path: &str, size: u64) -> bool {
         if size > engine::EFU_MAX_FILE as u64 {
             return false;
         }
-        let Ok(raw) = fs::read(path) else { return false };
+        let Some(raw) = self.read_file(path, size as usize) else { return false };
         let Some(parts) = engine::read_efu(&raw, split_path(path).0) else { return false };
         let mut d = self.s.db();
         d.vols.retain(|v| v.source != path);

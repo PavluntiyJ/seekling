@@ -63,7 +63,7 @@ pub(crate) fn ends(name: &[u8], text: &[u8]) -> bool {
     name.len() >= text.len() && fold_eq(&name[name.len() - text.len()..], text)
 }
 
-/// `*` matches any run and `?` one character. Linear in practice: only the last star backtracks.
+/// `*` matches any run and `?` one character, but after a zero byte both only themselves. Linear in practice: only the last star backtracks.
 pub fn wild(name: &[u8], pat: &[u8]) -> bool {
     let (mut i, mut j) = (0, 0);
     let mut star = None;
@@ -75,7 +75,11 @@ pub fn wild(name: &[u8], pat: &[u8]) -> bool {
                 mark = i;
                 j += 1;
             }
-            Some(&c) if c == b'?' || fold(name[i]) == c => {
+            Some(0) if pat.get(j + 1) == Some(&name[i]) => {
+                i += 1;
+                j += 2;
+            }
+            Some(&c) if c == b'?' || (c != 0 && fold(name[i]) == c) => {
                 i += if c == b'?' { char_len(name, i) } else { 1 };
                 j += 1;
             }
@@ -213,7 +217,10 @@ fn exact_folders(ix: &Index, text: &[u8], wanted: Wanted) -> Vec<u8> {
             if ix.flags[i] & (F_DIR | F_DEAD) != F_DIR {
                 continue;
             }
-            let hit = if has_slash {
+            let hit = if trimmed.is_empty() {
+                // Only separators: `/` on Linux, which is a root of that name.
+                ix.name(i) == b"\\"
+            } else if has_slash {
                 buf.clear();
                 ix.path_into(i, &mut buf);
                 fold_eq(if_wide(&buf, has_wide(&buf), &mut folded), trimmed)
@@ -287,7 +294,11 @@ fn test_row(ix: &Index, regexes: &[Regex], l: &Leaf, i: usize, ups: &[u8], sourc
 #[inline]
 fn path_row(ix: &Index, text: &[u8], cut: usize, i: usize, ups: &[u8], buf: &mut Vec<u8>) -> bool {
     let p = ix.parent[i];
-    let up = if p == NONE { 0 } else { ups[p as usize] };
+    if p == NONE {
+        // A root can be a whole path, such as a share.
+        return has(if_wide(ix.name(i), ix.flags[i] & F_WIDE != 0, buf), text);
+    }
+    let up = ups[p as usize];
     if up & UP_HAS != 0 {
         return true;
     }
@@ -719,8 +730,18 @@ fn dir_ranks(dirs: &[(u32, u32)], rows: usize) -> Vec<u32> {
 /// Whether a change to `rows` can affect the shown results of `q`. Says yes when in doubt.
 pub fn any_match(ix: &Index, q: &Query, rows: &[u32]) -> bool {
     // A folder or structural term depends on other rows, so any change might matter.
-    let far =
-        |l: &Leaf| matches!(l, Leaf::Path(_) | Leaf::InFolder(_) | Leaf::Parent(_) | Leaf::Empty | Leaf::FileList(_) | Leaf::Runs { .. });
+    let far = |l: &Leaf| {
+        matches!(
+            l,
+            Leaf::Path(_)
+                | Leaf::InFolder(_)
+                | Leaf::Parent(_)
+                | Leaf::Empty
+                | Leaf::FileList(_)
+                | Leaf::FileListName(_)
+                | Leaf::Runs { .. }
+        )
+    };
     if rows.len() > 4096 || q.leaves.iter().any(far) {
         return true;
     }

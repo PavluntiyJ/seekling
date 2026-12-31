@@ -13,7 +13,7 @@ then opened with your own rights, so files you may not see are never added. File
 with `content:`, only of the files the rest of the search finds, and nothing of them is kept. Documents are unpacked by the program itself, with limits on every size and a check of every
 offset; no filter or other code of another program is loaded for it, for PDFs neither. Files that are only in a cloud are not read, and neither are links: one could lead to any server, and Windows would sign in there as you.
 
-It makes one kind of network connection of its own, and only after you said yes: once a day it asks `api.github.com` over HTTPS for the newest release. The request has the
+It makes one kind of network connection of its own, and only after you said yes: at most once a day, whatever comes back, it asks `api.github.com` over HTTPS for the newest release. Only if the address of that server can't be found, as without a network, it tries again an hour later. It follows a redirect only on the same server. The request has the
 name of the program and nothing about you or your files; GitHub sees your address, as with any web page. Three numbers are taken from the answer, the download page is fixed in the program, and
 nothing is downloaded or run. The gear menu switches it off. A network drive that you switched on is read through Windows, as Explorer does; until then nothing on it is touched. The same goes for
 folders and file lists on a server that you added: they are opened when the program starts, and Windows then signs in to that server as you.
@@ -40,15 +40,15 @@ anyone who can read that folder can read your file names.
   file hangs from the root through folders only. Anything wrong means a rebuild. The checksum finds damage; it does not prove who
   wrote the file, so a program running as you can still plant a well-formed index with false names.
 - Opening a result, showing it in its folder and "More options" hand Windows a full path on a drive letter, or in a folder on a server that you added, and nothing else, whatever
-  the index says: no empty part, none that ends in a dot or a space, no `/`, second colon or control character. Windows drops dots and spaces at the end of a name,
-  so `x.exe.` would open `x.exe`; the program says that it did not open such a file.
+  the index says: no empty part, none that ends in a dot or a space, no `/`, second colon, wildcard or control character. Windows drops dots and spaces at the end of a name,
+  so `x.exe.` would open `x.exe`; the program says that it left such a file out. Characters that turn the order of the letters around, which can make `x.exe` look like a document, show as a box in the list.
 - Journal and MFT records: every length and offset is checked, and bad ones are skipped. Random bytes are part of the tests.
 - Reports of changes on a watched drive: every length and step is checked, the paths are looked up on the disk before anything is believed, and
   random bytes are part of the tests.
-- PDF files: one budget of 256 MB of work covers everything a file asks for, whatever it nests or repeats, and there are limits on objects, text, and drawings within
+- PDF files: one budget of 256 MB of work covers everything a file asks for, whatever it nests or repeats, and there are limits on objects, text, tables of letters, and drawings within
   drawings. What was cut short is never taken for a file without the text.
-- Documents: at most 512 MB of text in one, and parts that claim the same bytes of the file twice make it damaged.
-- `.efu` lists: at most 512 MB, 64 columns and 256 roots; sizes, dates and attributes that are no numbers count as unknown. A damaged list leaves the old one in place. The paths in it
+- Documents: at most 512 MB of text in one, and parts that claim the same bytes of the file twice make it damaged. Documents and PDF files that are read at the same time share 1 GiB of memory; the next one waits for room.
+- `.efu` lists: at most 512 MB, 16 million lines, 64 columns and 256 roots; sizes, dates and attributes that are no numbers count as unknown. A damaged list leaves the old one in place. The paths in it
   are only names until you open one, and then the same check as for an index applies. A list can name files on any server, and Windows would sign in there as you. So the program never opens,
   reads or asks for the dates of a file on a server unless it is in a folder that you added, or in the one the list itself is in. The same goes for a drive letter that stands for a server, unless the list is on that drive.
 - Parent chains stop after 512 steps, so a cycle can't hang it. Folders nested deeper than that are not indexed. The folder scan

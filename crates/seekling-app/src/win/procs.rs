@@ -5,6 +5,7 @@ use super::{Dc, Hwnd, Rect};
 use crate::ui;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::HDC;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::Shell::DefSubclassProc;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -133,7 +134,9 @@ pub struct EndOnPanic;
 impl Drop for EndOnPanic {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            std::process::exit(101);
+            // At once. The usual way out runs code of DLLs, and that can wait for a lock which another thread holds.
+            // SAFETY: takes the handle that stands for this process, and a number.
+            unsafe { TerminateProcess(GetCurrentProcess(), 101) };
         }
     }
 }

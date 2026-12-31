@@ -9,6 +9,7 @@ use crate::guard::guarded;
 use crate::text::{lossy, push_char};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Limits for one file: its size, its objects, one unpacked stream and the text.
 pub const PDF_MAX_FILE: usize = 67_108_864;
@@ -29,6 +30,12 @@ const MAX_FORMS: usize = 8;
 pub(crate) const MAX_WORK: usize = 268_435_456;
 /// Of those, what may stay in memory as unpacked object streams.
 const MAX_KEPT: usize = 67_108_864;
+/// The most memory that the maps of codes of all fonts take, and what one code takes besides its text.
+const MAX_MAPS: usize = 33_554_432;
+const CODE_COST: usize = 160;
+/// The most memory that one file needs besides itself: object streams and text, and those maps.
+pub const PDF_KEEPS: usize = MAX_KEPT + MAX_TEXT;
+pub const PDF_MAPS: usize = MAX_MAPS;
 
 /// What could be read. Without `whole`, some of the text is missing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -634,6 +641,10 @@ struct CMap {
     max_len: usize,
     /// Entries made, which a short map can repeat over and over.
     entries: usize,
+    /// There are more of them than `MAX_CMAP`.
+    cut: bool,
+    /// The memory it takes, about.
+    cost: usize,
 }
 
 /// One to four bytes as a number that also tells how many they are, so that `00` is not `0000`.
@@ -653,14 +664,20 @@ impl CMap {
     }
 
     fn put(&mut self, key: u64, text: &[u8]) {
-        self.codes.insert(key, utf16be(text));
+        if self.entries >= MAX_CMAP {
+            self.cut = true;
+            return;
+        }
+        let text = utf16be(text);
+        self.cost += CODE_COST + text.len();
+        self.codes.insert(key, text);
         self.entries += 1;
     }
 
     fn parse(d: &[u8]) -> CMap {
-        let mut cm = CMap { codes: HashMap::new(), min_len: 4, max_len: 0, entries: 0 };
+        let mut cm = CMap { codes: HashMap::new(), min_len: 4, max_len: 0, entries: 0, cut: false, cost: 0 };
         let mut at = 0;
-        while at < d.len() && cm.entries < MAX_CMAP {
+        while at < d.len() && !cm.cut {
             at = skip_ws(d, at);
             // Only words with `begin` are of interest.
             let kind = [b"begincodespacerange".as_slice(), b"beginbfchar", b"beginbfrange"].into_iter().find(|w| is_at(d, at, w));
@@ -670,7 +687,7 @@ impl CMap {
             };
             at += kind.len();
             let end = [b"end".as_slice(), &kind[5..]].concat();
-            while at < d.len() && cm.entries < MAX_CMAP {
+            while at < d.len() && !cm.cut {
                 at = skip_ws(d, at);
                 if is_at(d, at, &end) {
                     at += end.len();
@@ -728,7 +745,7 @@ impl CMap {
                 }
                 let last = u16::from_be_bytes([text[n - 2], text[n - 1]]);
                 for (key, step) in (from..=to).zip(0..) {
-                    let Some(unit) = last.checked_add(step).filter(|_| self.entries < MAX_CMAP) else { return };
+                    let Some(unit) = last.checked_add(step).filter(|_| !self.cut) else { return };
                     text[n - 2..].copy_from_slice(&unit.to_be_bytes());
                     self.put(key, &text);
                 }
@@ -762,7 +779,7 @@ impl CMap {
 }
 
 struct Font {
-    cmap: Option<CMap>,
+    cmap: Option<Rc<CMap>>,
     /// Its codes are numbers of glyphs, which mean nothing without a `cmap`.
     glyphs: bool,
 }
@@ -807,6 +824,10 @@ pub(crate) struct PdfDoc<'a> {
     streams: Vec<Vec<u8>>,
     fonts: Vec<Font>,
     font_at: HashMap<u32, usize>,
+    /// The maps by the object they are in, since many fonts can name one. Nothing for those that can't be read.
+    maps: HashMap<u32, Option<Rc<CMap>>>,
+    /// The memory that is left for more of them.
+    maps_left: usize,
     named: Vec<Named>,
     /// Where in `named` the entry of an object is: resources, or a node of the page tree that hands its own down.
     named_at: HashMap<u32, usize>,
@@ -823,6 +844,8 @@ impl<'a> PdfDoc<'a> {
             streams: vec![],
             fonts: vec![],
             font_at: HashMap::new(),
+            maps: HashMap::new(),
+            maps_left: MAX_MAPS,
             named: vec![],
             named_at: HashMap::new(),
             left: MAX_WORK,
@@ -949,7 +972,10 @@ impl<'a> PdfDoc<'a> {
         let mut kept = 0;
         for o in packed {
             let number = |key: &[u8]| dict_get(self.body(o), key).and_then(|v| self.resolve_int(v));
-            let (Some(count), Some(first)) = (number(b"N"), number(b"First")) else { continue };
+            let (Some(count), Some(first)) = (number(b"N"), number(b"First")) else {
+                self.whole = false;
+                continue;
+            };
             let Some(buf) = self.stream_bytes(o) else {
                 self.whole = false;
                 continue;
@@ -972,8 +998,12 @@ impl<'a> PdfDoc<'a> {
             };
             let mut pairs = Vec::new();
             for _ in 0..count {
-                let (Some(num), Some(off)) = (next(), next()) else { break };
+                let (Some(num), Some(off)) = (next(), next()) else {
+                    self.whole = false;
+                    break;
+                };
                 if !(1..=MAX_NUMBER).contains(&num) || off > objects.len() as u64 {
+                    self.whole = false;
                     break;
                 }
                 pairs.push((list.len() + off as usize, num as u32));
@@ -1005,15 +1035,7 @@ impl<'a> PdfDoc<'a> {
         // `null` is the same as leaving it out. A name such as /Identity-H is a map this reader doesn't have.
         let map = dict_get(b, b"ToUnicode").filter(|v| v != b"null");
         let mapped = map.is_some();
-        let stream = map.and_then(as_ref).and_then(|m| self.object(m));
-        let mut cmap = None;
-        if let Some(bytes) = stream.and_then(|o| self.stream_bytes(o)) {
-            let cm = CMap::parse(&bytes);
-            // What it expands to is work as well, and memory that stays.
-            if self.spend(cm.entries * 64) && cm.entries > 0 {
-                cmap = Some(cm);
-            }
-        }
+        let cmap = map.and_then(as_ref).and_then(|m| self.map(m));
         // The font says what its codes mean and that can't be read: whatever is made of them may be wrong.
         if mapped && cmap.is_none() {
             self.whole = false;
@@ -1023,6 +1045,25 @@ impl<'a> PdfDoc<'a> {
         Some(self.fonts.len() - 1)
     }
 
+    /// The map of codes in the object with this number.
+    fn map(&mut self, num: u32) -> Option<Rc<CMap>> {
+        if let Some(known) = self.maps.get(&num) {
+            return known.clone();
+        }
+        let mut made = None;
+        if let Some(bytes) = self.object(num).and_then(|o| self.stream_bytes(o)) {
+            let cm = CMap::parse(&bytes);
+            self.whole &= !cm.cut;
+            // What it expands to is work as well, and memory that stays.
+            if self.spend(cm.entries * 64) && cm.entries > 0 && cm.cost <= self.maps_left {
+                self.maps_left -= cm.cost;
+                made = Some(Rc::new(cm));
+            }
+        }
+        self.maps.insert(num, made.clone());
+        made
+    }
+
     /// Decodes the bytes of a string as its font means them.
     fn decode(&mut self, b: &[u8], font: Option<usize>, out: &mut Vec<u8>) {
         if out.len() >= MAX_TEXT {
@@ -1030,7 +1071,7 @@ impl<'a> PdfDoc<'a> {
             return;
         }
         let font = font.map(|at| &self.fonts[at]);
-        if let Some(cm) = font.and_then(|f| f.cmap.as_ref()) {
+        if let Some(cm) = font.and_then(|f| f.cmap.as_deref()) {
             let mut i = 0;
             while i < b.len() && out.len() < MAX_TEXT {
                 let longest = cm.max_len.min(b.len() - i);
@@ -1166,7 +1207,7 @@ impl<'a> PdfDoc<'a> {
             match s.get(at) {
                 None | Some(b']') => return,
                 Some(b'(') => self.decode(&read_lit_string(s, &mut at), font, out),
-                Some(b'<') => self.decode(&read_hex_string(s, &mut at), font, out),
+                Some(b'<') if !is_at(s, at, b"<<") => self.decode(&read_hex_string(s, &mut at), font, out),
                 Some(_) => {
                     if is_gap(s, at) {
                         push_space(out, b' ');
@@ -1203,7 +1244,10 @@ impl<'a> PdfDoc<'a> {
             }
             if matches!(c, b'(' | b'<' | b'[') {
                 at = skip_value(s, at, 0).max(start + 1);
-                shown = &s[start..at];
+                // The properties of marked content are nothing that is shown.
+                if !is_at(s, start, b"<<") {
+                    shown = &s[start..at];
+                }
                 continue;
             }
             at = skip_word(s, at).max(start + 1);
@@ -1242,7 +1286,10 @@ impl<'a> PdfDoc<'a> {
         if stop() {
             return;
         }
-        let Some(o) = self.object(num) else { return };
+        let Some(o) = self.object(num) else {
+            self.whole = false;
+            return;
+        };
         if o.stream.is_some() || !self.spend(64) {
             return;
         }
@@ -1268,7 +1315,10 @@ impl<'a> PdfDoc<'a> {
             if stop() {
                 return None;
             }
-            let Some(o) = self.object(num) else { continue };
+            let Some(o) = self.object(num) else {
+                self.whole = false;
+                continue;
+            };
             let Some(mut more) = self.stream_bytes(o) else {
                 self.whole = false;
                 continue;

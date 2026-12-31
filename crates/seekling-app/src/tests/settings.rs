@@ -165,7 +165,22 @@ fn folders_file_lists_and_the_view_are_kept() {
     let mut s = Settings { highlight: false, show_created: true, show_accessed: true, ..Settings::default() };
     assert!(add_folder(&mut s, r"D:/Work\") && add_folder(&mut s, r"\\server\share") && add_list(&mut s, r"C:\l\a,b.EFU"));
     // Twice, a whole drive, and a server without a share.
-    for no in [r"d:\work", r"D:\", "D:", "", "work", r"\\server\", r"\\.\C:", r"\\?\C:\x", r"\\.\PhysicalDrive0", r"\\", r"\\\a"] {
+    for no in [
+        r"d:\work",
+        r"D:\",
+        "D:",
+        "",
+        "work",
+        r"\\server\",
+        r"\\.\C:",
+        r"\\?\C:\x",
+        r"\\.\PhysicalDrive0",
+        r"\\",
+        r"\\\a",
+        r"1:\x",
+        r"D:\a*",
+        r"D:\a\..\b",
+    ] {
         assert!(!add_folder(&mut s, no), "{no}");
     }
     assert!(!add_list(&mut s, r"c:\L\a,b.efu") && !add_list(&mut s, r"C:\l\a.txt"));

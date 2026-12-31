@@ -8,6 +8,7 @@ use crate::ui::{Look, data, tell};
 use crate::win::{MB_ICONWARNING, ask_save};
 use seekling_engine::{EFU_HEADER, F_DIR, F_HIDDEN, F_REPARSE, F_SYSTEM, efu_line};
 use std::fmt::Write as _;
+use std::fs::{self, File};
 use std::io::{Result, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,7 +21,8 @@ pub enum Kind {
 /// A cell of a table in quotes. A spreadsheet takes one that starts like a formula for one, quotes or not, so a `'` goes in front. A full path
 /// starts with a drive or `\\`, but an index or list that was tampered with can hold any text in its place.
 fn cell(text: &str) -> String {
-    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+    let odd = text.starts_with(['\t', '\r', '\n']) || text.trim_start().starts_with(['=', '+', '-', '@']);
+    let guard = if odd { "'" } else { "" };
     format!("\"{guard}{}\"", text.replace('"', "\"\""))
 }
 
@@ -58,10 +60,22 @@ pub fn lines(s: &Shared, found: &Found, from: usize, n: usize, kind: Kind) -> Op
     Some(out)
 }
 
+/// Has `fill` write a file under another name first, so that an older one stays until the new one is whole. False if `fill` gave up.
+pub fn replace(path: &str, fill: impl FnOnce(&mut File) -> Result<bool>) -> Result<bool> {
+    let part = format!("{path}.{}.tmp", std::process::id());
+    let mut f = File::create_new(&part)?;
+    let done = fill(&mut f).and_then(|whole| if whole { f.sync_all().map(|()| true) } else { Ok(false) });
+    drop(f);
+    let done = done.and_then(|whole| if whole { fs::rename(&part, path).map(|()| true) } else { Ok(false) });
+    if !matches!(done, Ok(true)) {
+        let _ = fs::remove_file(&part);
+    }
+    done
+}
+
 /// Writes every result, a few at a time, so that a long list neither fills the memory nor holds up the index. False if the results changed
 /// meanwhile.
-fn write(l: &Look, path: &str, kind: Kind) -> Result<bool> {
-    let mut f = std::fs::File::create(path)?;
+fn write(l: &Look, f: &mut File, kind: Kind) -> Result<bool> {
     f.write_all(match kind {
         Kind::Efu => EFU_HEADER.as_bytes(),
         // The mark in front makes a spreadsheet read it as UTF-8.
@@ -85,12 +99,12 @@ pub fn save_list(l: &Look) {
         "csv" => Kind::Csv,
         _ => Kind::Txt,
     };
-    let done = write(l, &path, kind);
+    let done = replace(&path, |f| write(l, f, kind));
     used(l);
     match done {
         Err(_) => tell(&format!("The list could not be saved.\n\n{path}"), MB_ICONWARNING),
         Ok(false) => {
-            tell("The results changed while the list was being saved, so it is not complete. Please save it again.", MB_ICONWARNING)
+            tell("The results changed while the list was being saved, so nothing was saved. Please save it again.", MB_ICONWARNING)
         }
         Ok(true) => {}
     }

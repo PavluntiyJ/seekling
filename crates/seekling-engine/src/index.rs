@@ -378,11 +378,11 @@ impl Builder {
         &self.names[self.off[i] as usize..self.off[i + 1] as usize - 1]
     }
 
-    /// Adds a row. Rows that would overflow the 32-bit row numbers or name offsets are refused.
+    /// Adds a row. Rows that would overflow the 32-bit row numbers or name offsets are refused, and so is a record without a number.
     #[allow(clippy::too_many_arguments)]
     #[must_use = "a row that does not fit is left out"]
     pub fn add(&mut self, rec: u32, seq: u16, parent: u32, flags: u8, size: u64, mtime: u32, name: &[u8]) -> bool {
-        if !fits(self.rec.len(), self.names.len(), name.len()) {
+        if rec == NONE || !fits(self.rec.len(), self.names.len(), name.len()) {
             return false;
         }
         self.names.extend_from_slice(name);

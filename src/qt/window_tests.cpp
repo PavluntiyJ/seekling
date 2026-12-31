@@ -8,7 +8,10 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMenu>
+#include <QNetworkReply>
 #include <QPushButton>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTreeView>
 #include <QtTest>
@@ -115,6 +118,33 @@ private slots:
         for (const char *t : {"", "[]", "{\"tag_name\":5}", "{\"tag_name\":\"v9.9.9"}) QCOMPARE(newerRelease(t, QStringLiteral("0.2.1")), QString());
         QVERIFY(!due(false, 0, 5) && due(true, 0, 5) && !due(true, 5, 5) && due(true, 6, 5));
     }
+    void onlyAnAddressThatIsNotFoundIsAskedForAgainToday() {
+        QVERIFY(unasked(QNetworkReply::HostNotFoundError));
+        for (int e : {QNetworkReply::NoError, QNetworkReply::ConnectionRefusedError, QNetworkReply::TimeoutError, QNetworkReply::ServiceUnavailableError}) QVERIFY(!unasked(e));
+        // A server of our own on this computer.
+        QTcpServer here;
+        QVERIFY(here.listen(QHostAddress::LocalHost));
+        int asked = 0;
+        connect(&here, &QTcpServer::newConnection, &here, [&] {
+            QTcpSocket *s = here.nextPendingConnection();
+            ++asked;
+            connect(s, &QTcpSocket::readyRead, s, [s] {
+                s->write("HTTP/1.1 503 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                s->disconnectFromHost();
+            });
+        });
+        News n;
+        n.page = QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(here.serverPort()));
+        QSignalSpy answered(&n, &News::answered), unreached(&n, &News::unreached);
+        n.look();
+        QTRY_COMPARE(asked, 1);
+        QTest::qWait(300);
+        QCOMPARE(answered.count() + unreached.count(), 0);
+        here.close();
+        n.look();
+        QTest::qWait(300);
+        QCOMPARE(answered.count() + unreached.count(), 0);
+    }
     void findsAndSorts() {
         type(QStringLiteral("ext:txt !bold"));
         QCOMPARE(names(), (QStringList{"large.txt", "small.txt"}));
@@ -182,7 +212,8 @@ private slots:
         QCOMPARE(w_->model()->row(0)->path, top_ + "/tab\there.pdf");
         type(QStringLiteral("bold"));
         QCOMPARE(names().size(), 1);
-        QVERIFY(w_->model()->index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("&lt;b&gt;")));
+        const QString tip = w_->model()->index(0, 0).data(Qt::ToolTipRole).toString();
+        QVERIFY(tip.startsWith(QStringLiteral("<p")) && tip.contains(QStringLiteral("&lt;b&gt;")));
         QCOMPARE(usable(top_ + "/bad\xff.bin"), QString());
         QCOMPARE(usable("relative"), QString());
         QCOMPARE(shown("a\u202Etxt.exe"), QStringLiteral("a\uFFFDtxt.exe"));

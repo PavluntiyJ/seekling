@@ -67,7 +67,12 @@ pub(crate) fn mark_folders(ix: &Index, text: &[u8], cut: usize, out: &mut [u8], 
             let wide = f & F_WIDE != 0;
             if !no_slash {
                 if f & F_DIR != 0 {
-                    *mark = local_mark(if_wide(ix.name(i), wide, &mut buf), text, cut);
+                    let name = if_wide(ix.name(i), wide, &mut buf);
+                    *mark = local_mark(name, text, cut);
+                    // A root can be a whole path, such as a share, with the text inside it.
+                    if ix.parent[i] == NONE && has(name, text) {
+                        *mark |= UP_HAS;
+                    }
                 }
             } else if text.is_empty() || (wide && has(if_wide(ix.name(i), true, &mut buf), text)) {
                 // Only names that aren't ASCII can match a text that isn't.
@@ -78,7 +83,7 @@ pub(crate) fn mark_folders(ix: &Index, text: &[u8], cut: usize, out: &mut [u8], 
         }
     });
     let pass = |up: u8, bits: u8| {
-        let hit = up & UP_HAS != 0 || (up & UP_ENDS != 0 && bits & RIGHT != 0);
+        let hit = (up | bits) & UP_HAS != 0 || (up & UP_ENDS != 0 && bits & RIGHT != 0);
         bits & UP_ENDS | if hit { UP_HAS } else { 0 }
     };
     hand_down(ix, out, wanted, pass);
@@ -120,8 +125,9 @@ fn hand_down(ix: &Index, out: &mut [u8], wanted: Wanted, pass: impl Fn(u8, u8) -
 }
 
 /// Marks the folders that `infolder:` names and all below them. The text is whole folder names: it starts where a name does and
-/// ends where one does, so `C:\src` is not `C:\src_backup`, and `src` is not `mysrc`.
+/// ends where one does, so `C:\src` is not `C:\src_backup`, and `src` is not `mysrc`. On Linux `/usr` is only the one at the top.
 pub(crate) fn inside_folders(ix: &Index, text: &[u8], wanted: Wanted) -> Vec<u8> {
+    let from_top = text.first() == Some(&b'\\') && has_top(ix);
     let text = trim_slashes(text);
     let needle = [text, b"\\"].concat();
     let n = needle.len();
@@ -152,7 +158,7 @@ pub(crate) fn inside_folders(ix: &Index, text: &[u8], wanted: Wanted) -> Vec<u8>
             if path.len() >= n {
                 // A root can be a path of its own, such as a share, with the folder inside it.
                 let end = path.len() - n;
-                if (if root { 0 } else { end }..=end).any(|at| name_at(path, at)) {
+                if (if root { 0 } else { end }..=end).any(|at| (at == 0 || !from_top) && name_at(path, at)) {
                     *mark = UP_HAS;
                 }
             }
@@ -160,6 +166,11 @@ pub(crate) fn inside_folders(ix: &Index, text: &[u8], wanted: Wanted) -> Vec<u8>
     });
     hand_down(ix, &mut out, wanted, |up, _| up & UP_HAS);
     out
+}
+
+/// Whether the index begins at `/`, as those of Linux do. It is kept as `\`.
+fn has_top(ix: &Index) -> bool {
+    ix.parent.iter().enumerate().any(|(i, &up)| up == NONE && ix.name(i) == b"\\")
 }
 
 /// The row of the name at `pos`, which is known to be in `from..to`. Skips long gaps between hits in steps that double.

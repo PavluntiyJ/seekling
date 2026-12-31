@@ -162,7 +162,7 @@ fn unfix(r: &mut [u8]) -> bool {
 /// The attributes of a file record, or nothing if its header makes no sense.
 fn attributes(r: &[u8]) -> Option<&[u8]> {
     let (at, used) = (u16_at(r, 20) as usize, u32_at(r, 24) as usize);
-    if at < 42 || used > r.len() { None } else { Some(r.get(at..used).unwrap_or_default()) }
+    if at < 42 || used > r.len() { None } else { r.get(at..used) }
 }
 
 /// Takes the next attribute from the front. Nothing at the end, and an error if its length makes no sense.
@@ -308,7 +308,12 @@ pub fn runs(d: &[u8]) -> Option<Vec<(u64, u64)>> {
     let mut at = 0;
     let mut lcn = 0i64;
     let number = |b: &[u8]| b.iter().rev().fold(0u64, |v, &c| v << 8 | u64::from(c));
-    while let Some(&sizes @ 1..) = d.get(at) {
+    // A zero ends them. Without one some are missing.
+    loop {
+        let sizes = *d.get(at)?;
+        if sizes == 0 {
+            break;
+        }
         let (nl, no) = (usize::from(sizes & 15), usize::from(sizes >> 4));
         at += 1;
         if !(1..=6).contains(&nl) || !(1..=7).contains(&no) {

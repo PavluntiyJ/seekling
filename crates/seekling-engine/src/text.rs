@@ -121,6 +121,23 @@ fn fold_malformed(t: &[u8], out: &mut Vec<u8>) {
     part(&t[from..], out);
 }
 
+/// Text for a terminal, which takes some characters for orders. A name can hold them, but nobody has to obey.
+pub fn tame(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for part in text.utf8_chunks() {
+        part.valid().chars().for_each(|c| push_char(&mut out, if c.is_control() { '\u{FFFD}' } else { c }));
+        out.extend_from_slice(part.invalid());
+    }
+    out
+}
+
+#[test]
+fn a_terminal_gets_no_orders_from_names() {
+    assert_eq!(tame("é\x1b[2J\n\u{9b}x".as_bytes()), "é\u{FFFD}[2J\u{FFFD}\u{FFFD}x".as_bytes());
+    // What is no UTF-8 stays, so that the path can be used.
+    assert_eq!(tame(b"a\xFFb"), b"a\xFFb");
+}
+
 pub(crate) fn u16_at(d: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([d[at], d[at + 1]])
 }

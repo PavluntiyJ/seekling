@@ -57,7 +57,8 @@ QVariant Model::data(const QModelIndex &at, int role) const {
         want(at.row());
         return role == Qt::DisplayRole && at.column() == Name ? QVariant(QStringLiteral("…")) : QVariant();
     }
-    if (role == Qt::ToolTipRole) return shown(r->path).toHtmlEscaped();
+    // In tags of its own, or a name without any would show its escapes.
+    if (role == Qt::ToolTipRole) return QString(QStringLiteral("<p style='white-space:pre'>") + shown(r->path).toHtmlEscaped() + QStringLiteral("</p>"));
     if (role == Qt::DecorationRole) {
         if (at.column() != Name) return {};
         // By the name only: the file itself is not touched.

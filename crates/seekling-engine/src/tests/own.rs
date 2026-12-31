@@ -27,6 +27,29 @@ fn filters_of_ones_own() {
     ] {
         assert_eq!(expand(text, &own), want);
     }
+    set_own(&mut own, "text", "content:\"a | b\"");
+    for (text, want) in [
+        // One term needs no group, and this one can't be in one after a `!`.
+        ("!text: x", "!content:\"a | b\"  x"),
+        // Here `|` and `!` belong to the term, up to a space or the end of the group.
+        ("regex:foo|work:", "regex:foo|work:"),
+        ("filelist:a|!work: work:", "filelist:a|!work: <c|d> "),
+        ("REGEX:\"a |work:\"|work: |work:", "REGEX:\"a |work:\"|work: |<c|d> "),
+        ("<regex:a|work:>|work:", "<regex:a|work:>|<c|d> "),
+        ("size:<5 <regex:a>|work:", "size:<5 <regex:a>|<c|d> "),
+    ] {
+        assert_eq!(expand(text, &own), want);
+    }
+    for one in ["dc:>=2025", "da:<2026", "content:yes!", "regex:(?<word>yes)", "\"a | b\"", "size:>1mb"] {
+        set_own(&mut own, "text", one);
+        assert_eq!(expand("!text:", &own), format!("!{one} "));
+        assert!(parse(&expand("!text:", &own), T0).is_ok(), "{one}");
+    }
+    for more in ["a b", "a|b", "!a", "<a>", "a>", "dc:>=2025 x"] {
+        set_own(&mut own, "text", more);
+        assert_eq!(expand("!text:", &own), format!("!<{more}> "));
+    }
+    set_own(&mut own, "text", "");
     assert_eq!(expand("work:", &[]), "work:");
     set_own(&mut own, "work", "");
     assert_eq!(own.len(), 1);

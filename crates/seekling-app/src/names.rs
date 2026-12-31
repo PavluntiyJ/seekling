@@ -28,13 +28,13 @@ fn device_name(name: &str) -> bool {
 }
 
 /// Whether Windows takes every part after `C:\` as it is written: none empty, none ending in a dot or a space, the last not the
-/// bare name of a device, and none holding `/`, `:` or a control character. Windows would read those as something else: another
+/// bare name of a device, and none holding `/`, `:`, a wildcard or another character that no name on Windows has. Windows would read those as something else: another
 /// folder, a stream of the file, a device, or, for `a.exe.`, the file `a.exe` beside it. To Windows 11 `aux.c` and the folder in
 /// `C:\aux\a.txt` are like any other, so they can be opened.
 pub fn plain_parts(path: &str, top: usize) -> bool {
     let Some(rest) = path.get(top..).filter(|r| !r.is_empty()) else { return path.len() <= top };
     // This covers `.` and `..` too.
-    let plain = |p: &str| !p.is_empty() && !p.ends_with(['.', ' ']) && !p.bytes().any(|c| c < 32 || c == b'/' || c == b':');
+    let plain = |p: &str| !p.is_empty() && !p.ends_with(['.', ' ']) && !p.bytes().any(|c| c < 32 || br#"/:*?"<>|"#.contains(&c));
     let last = split_path(rest).1;
     rest.split('\\').all(plain) && (last.contains('.') || !device_name(last))
 }
@@ -91,6 +91,13 @@ pub fn bad_name(name: &str) -> Option<&'static str> {
     }
 }
 
+/// A name or path as it is shown. Some characters turn around the order of the letters, so that `a\u{202E}fdp.exe` would look like
+/// `aexe.pdf`, and others break the line. They show as a box.
+pub fn shown(text: &str) -> String {
+    let odd = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    text.chars().map(|c| if odd(c) { '\u{FFFD}' } else { c }).collect()
+}
+
 /// Where a renamed file ends up. Nothing for a drive, or a path that isn't a full one on a drive.
 pub fn renamed_path(path: &str, name: &str) -> Option<String> {
     let folder = split_path(path).0;
@@ -128,17 +135,17 @@ pub fn text_bytes(s: &str) -> Vec<u8> {
 
 /// The paths that are in no other one of them: whoever deletes or moves a folder has dealt with what is in it.
 pub fn outermost(paths: &[String]) -> Vec<String> {
-    let mut all = paths.to_vec();
+    let mut all: Vec<(String, &String)> = paths.iter().map(|p| (lower(p), p)).collect();
     // A folder sorts before everything in it.
     all.sort();
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<(String, &String)> = Vec::new();
     for p in all {
-        let inside = |up: &String| p.strip_prefix(up.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'));
+        let inside = |up: &(String, &String)| p.0.strip_prefix(&up.0).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'));
         if !out.iter().any(inside) {
             out.push(p);
         }
     }
-    out
+    out.into_iter().map(|p| p.1.clone()).collect()
 }
 
 /// The command that starts the program with Windows. A copy with a data folder of its own keeps using that.
