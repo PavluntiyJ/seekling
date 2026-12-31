@@ -16,9 +16,10 @@ It tells you about one and never installs it by itself.
 
 ## Get started
 
-1. On **64-bit Windows 11**, [download the latest release](https://github.com/PavluntiyJ/seekling/releases/latest) and extract the ZIP for x64.
-   The processor needs AVX2, which nearly every Windows 11 PC has. ARM PCs are not supported.
-2. Open **`Seekling.exe`**. For a portable copy, create an empty `portable.txt` beside it **before the first launch**.
+1. On **64-bit Windows 11**, [download the latest release](https://github.com/PavluntiyJ/seekling/releases/latest) and run `Seekling-<version>-x64-setup.exe`.
+   It installs for your account without administrator rights. The processor needs AVX2, which nearly every Windows 11 PC has. ARM PCs are not supported.
+2. Open **Seekling** from the Start menu. To use it without installing, extract the ZIP for x64 instead and open **`Seekling.exe`**.
+   For a portable copy, create an empty `portable.txt` beside it **before the first launch**.
 3. Start typing. Press **Enter** to open a result or **Ctrl+Enter** to see it in its folder.
 
 > [!NOTE]
@@ -29,34 +30,38 @@ It tells you about one and never installs it by itself.
 <details>
 <summary><strong>Check that the download is genuine</strong></summary>
 
-In PowerShell, compare the hash of the ZIP with its line in `SHA256SUMS.txt` on the release page.
+In PowerShell, compare the hash of the file with its line in `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash .\Seekling-*-x64.zip -Algorithm SHA256
+Get-FileHash .\Seekling-*-x64* -Algorithm SHA256
 ```
 
-GitHub also signs a record that the ZIP was built from this repository by its release workflow.
-With the [GitHub CLI](https://cli.github.com) installed and signed in, verify it by giving the name of your ZIP:
+GitHub also signs a record that each file was built from this repository by its release workflow.
+With the [GitHub CLI](https://cli.github.com) installed and signed in, verify it by giving the name of your file:
 
 ```powershell
-gh attestation verify .\Seekling-0.3.0-x64.zip --repo PavluntiyJ/seekling
+gh attestation verify .\Seekling-<version>-x64-setup.exe --repo PavluntiyJ/seekling
 ```
 
 </details>
 
 <details>
-<summary><strong>Install for your account, use the terminal or uninstall</strong></summary>
+<summary><strong>Update, use the terminal or uninstall</strong></summary>
 
-For a Start menu shortcut, open the extracted folder, right-click an empty area, choose **Open in Terminal** and run:
+To update, run the installer of the newer version. It asks a running Seekling to quit and keeps your settings and indexes.
+To uninstall, quit Seekling and remove it under **Settings → Apps → Installed apps**. You are asked whether settings and indexes go too.
+
+The app is in `%LOCALAPPDATA%\Programs\Seekling` unless you chose another folder. For command-line searches,
+run `.\sf.exe help` from there. For an installation without questions, start the installer with `/VERYSILENT`.
+
+The ZIP has a script that installs the app too, for those who prefer to read what they run.
+Open the extracted folder, right-click an empty area, choose **Open in Terminal** and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer copies the app to `%LOCALAPPDATA%\Programs\Seekling`. For command-line searches,
-run `.\sf.exe help` from the folder containing the executables.
-
-To uninstall, quit Seekling and run the following command from the copy you want to remove.
+To remove a copy that this script made, quit Seekling and run the following command in its folder.
 Omit `-KeepData` to remove its settings, indexes and counts of opened files as well.
 
 ```powershell

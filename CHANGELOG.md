@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **An installer for Windows**, in English and Russian. It installs for your account without administrator rights, adds Seekling to the Start menu and to the list of installed apps, and updates an earlier copy while keeping settings and indexes. The ZIP is still there.
+
 ## 0.3.0
 
 **Seekling now runs on Linux.** The programs are written in Rust instead of Blood. Indexes, settings and saved searches from 0.2.1 still load.

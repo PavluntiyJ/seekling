@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Runs every check, then packs dist\Seekling-<version>-x64.zip with its checksums. Publishes nothing.
+Runs every check, then makes dist\Seekling-<version>-x64.zip, the installer and their checksums. Publishes nothing.
 .PARAMETER SkipChecks
 Packs what is already built. For trying the script out, not for a release.
 #>
@@ -33,8 +33,9 @@ Copy-Item "$Root\LICENSE" "$stage\LICENSE.txt"
 $zip = "$stage.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive "$stage\*" $zip
-$sums = @(Get-ChildItem $stage -File) + (Get-Item $zip) | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+$setup = & "$PSScriptRoot\setup.ps1" -Stage $stage -To "$stage-setup.exe"
+$sums = @(Get-ChildItem $stage -File) + (Get-Item $zip) + $setup | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
 # sha256sum on Linux would take a carriage return for a part of the name.
 [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
 $sums
-"`n$zip ($([Math]::Round((Get-Item $zip).Length / 1KB)) KB) from commit $(& git -C $Root rev-parse --short HEAD)"
+"`n$zip ($([Math]::Round((Get-Item $zip).Length / 1KB)) KB) and $($setup.Name) ($([Math]::Round($setup.Length / 1KB)) KB) from commit $(& git -C $Root rev-parse --short HEAD)"

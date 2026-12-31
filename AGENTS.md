@@ -42,4 +42,5 @@ Things worth knowing:
 - A window procedure can be entered again while it is running. Never call Windows while the window's `Data` is borrowed unless the call can't send messages.
 - `Vec` doubles when it grows. Index columns are loaded with a little room so that one new file doesn't double them.
 - The programs take their version from `VERSION`, and `res/resources.rs` puts it, the manifest and the icon into them. `build.ps1` checks that they need no DLL that Windows lacks and load all from System32.
+- `packaging/windows/seekling.iss` is the installer. What Seekling writes, or leaves in its folder, has to be known to it and to `uninstall.ps1` alike.
 - After adding or removing a library run `scripts\notices.ps1`. Add one only if there is no reasonable way without it.
