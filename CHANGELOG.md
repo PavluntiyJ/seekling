@@ -24,6 +24,8 @@
 
 - When results change, the rows you selected stay selected and new ones are not added, also after **Ctrl+A**. With more than 10,000 rows selected this holds only if you selected everything; otherwise the selection is cleared.
 - Commands act only on what is selected. Only **Enter** in the search box opens the first result by itself. A command with a limit says so instead of taking only the first files.
+- A name under the mouse is no longer drawn twice, one on top of the other.
+- The window no longer stops responding for minutes when a program that reads the screen or operates it asks for all rows of a long list. It gets the first few thousand.
 - Saving the list keeps an older file of that name until the new one is complete.
 - Files that you move, rename or delete in added folders and on servers without a change report update in the results at once.
 - On keyboards with AltGr, typing a character in the list no longer triggers a shortcut.

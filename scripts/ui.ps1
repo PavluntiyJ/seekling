@@ -19,6 +19,23 @@ public static string Spoken(IntPtr h) {
 }
 [DllImport("user32", EntryPoint = "SendMessageW")] public static extern IntPtr SendRect(IntPtr h, uint m, IntPtr w, ref Rect r);
 '@
+# What programs use that read the screen or operate it. Only the methods that are called have their real names.
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+namespace Sf {
+    [ComImport, Guid("352ffba8-0973-437c-a61f-f64cafd81df9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface ICondition {}
+    [ComImport, Guid("14314595-b4bc-4055-95f2-58f2e42c9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IElements { int Length { get; } }
+    [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IElement {
+        void SetFocus(); IntPtr GetRuntimeId(); IElement FindFirst(int scope, ICondition c); IElements FindAll(int scope, ICondition c); }
+    [ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IAutomation {
+        void M1(); void M2(); void M3(); IElement FromHandle(IntPtr h); void M5(); void M6(); void M7(); void M8(); void M9(); void M10(); void M11(); void M12();
+        void M13(); void M14(); void M15(); void M16(); void M17(); void M18(); ICondition True(); }
+    [ComImport, Guid("ff48dba4-60ef-4201-aa87-54103eef594e")] public class Automation {}
+    public static class Reader {
+        public static int Children(IntPtr h) { var a = (IAutomation)new Automation(); return a.FromHandle(h).FindAll(2, a.True()).Length; }
+    }
+}
+'@
 function Assert([bool]$Ok, [string]$What) { if (-not $Ok) { throw "failed: $What" }; "ok  $What" }
 function Get-Names($App) {
     foreach ($k in 1, 2, 3, 4, 5 + 10..17) { [Sf.Gui]::Spoken([Sf.Ui]::GetDlgItem($App.Window, $k)) }
@@ -69,6 +86,13 @@ try {
         foreach ($i in 1..100) { Set-Dpi $app 144; Set-Dpi $app 96 }
         $now = [Sf.Gui]::GetGuiResources($app.Process.Handle, 0)
         Assert ($now -le $gdi + 3) "200 scale changes leak no drawing objects ($gdi to $now)"
+
+        Set-Query $app ''
+        [void](Wait-Rows $app { $args[0] -gt 100000 } 30)
+        $rows = Get-Rows $app; $c = [Diagnostics.Stopwatch]::StartNew()
+        $given = [Sf.Reader]::Children($app.List); $took = $c.Elapsed.TotalSeconds
+        Assert ($given -gt 100 -and $given -lt $rows -and $took -lt 20) "asking for all $rows rows at once ends early ($given in $([Math]::Round($took, 1)) s)"
+        Assert ((Get-Rows $app) -ge $rows - 1000) 'and after that the list is whole again'
 
         Set-Query $app "$id-b"
         [void](Wait-Rows $app { $args[0] -eq 3 })
