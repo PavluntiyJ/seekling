@@ -1,29 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-- **Seekling runs on Linux**, with a Qt window that fits into KDE, the same search language and an index that follows changes.
-- **Times Opened** tracks how often you open files from results. Enable the **Times Opened column** under **View** (on Linux, right in the menu) and click its heading to put frequently opened files first. Search for `runcount:` or narrow it to `runcount:>5`.
-- Counts stay in `runs.txt` in the data folder, with up to 2,000 paths and no timestamps. Turn off **Count what I open** or clear the counts with **Forget what I opened**, found in the same place. Uninstalling removes the counts with the settings, unless you keep your data.
-- Seekling can look for a new version once a day. It asks first, sends nothing about you, and opens the download page only when you choose to. **Look for new versions** in the gear menu switches it on or off.
-- The path column shrinks to make room when you enable another column.
-- Building an index, `path:` and `ext:` searches, and looking for text in files and Office documents are faster. The numbers are in `PERFORMANCE.md`.
-- Results of `attrib:` searches refresh when a file's attributes change. A file that was no longer hidden used to stay in the results of `attrib:h`.
-- When a file is renamed over one that you had opened from results, the count of the replaced file no longer comes back after a restart.
-- An unusual path reported for a drive without a change journal can no longer make the saved index unreadable, which meant building it again.
-- When the results change while you have rows selected, exactly the rows that were selected stay selected, also after **Ctrl+A**, and new results are not added to them. A selection of more than 10,000 rows is kept as long as it is everything but newer files.
-- The look for a new version happens at most once a day, also when the answer is an error or the switch is turned off and on.
-- `*` and `?` that are in quotes or written out mean themselves one by one, also in `filelist:` and next to real wildcards. `!` works before your own filters with dates. `!count:` is refused.
-- On Windows, `sf` refuses arguments that it does not know instead of guessing.
-- Saving the list keeps an older file of that name until the new one is whole. Commands for a limited number of files say so instead of taking only the first ones.
-- Commands from the menu, and those for the list, act only on what is selected. Only Enter in the search box opens the first result by itself.
-- `!` before a word finds the right files again when the word is in the name of an indexed folder itself. Searches in a folder index of `/` on Linux find what they should with `infolder:` and `parent:`.
-- `name:` searches the name only. `*` and `?` that are written out as `&#42:` and `&#63:` mean themselves. Your own filters work before `regex:` and `filelist:`.
-- A PDF or Office document of which a part could not be read no longer counts as one without the text. Damaged or malicious documents and file lists take less time and memory.
+**Seekling now runs on Linux.** The programs are written in Rust instead of Blood. Indexes, settings and saved searches from 0.2.1 still load.
+
+### New
+
+- **Linux:** a Qt window that fits into KDE, the same search language, and an index that follows changes while Seekling runs.
+- **Times Opened** shows how often you opened files from results. Enable the **Times Opened column** under **View** (on Linux, right in the menu) and click its heading to put frequently opened files first. Search for `runcount:` or narrow it to `runcount:>5`.
+- The counts are on by default and stay in `runs.txt` in the data folder, with up to 2,000 paths and no times. **Count what I open** switches them off, and **Forget what I opened** clears them.
+- Seekling can look on GitHub for a new version, at most once a day. It asks you first, sends nothing about you, and never downloads or installs anything. **Look for new versions** in the gear menu switches it on or off.
+
+### Search
+
+- Building an index, `path:` and `ext:` searches, and looking for text in files and Office documents are faster. The numbers are in [PERFORMANCE.md](https://github.com/PavluntiyJ/seekling/blob/main/PERFORMANCE.md).
+- `*` and `?` in quotes, or written out as `&#42:` and `&#63:`, mean themselves, also in `filelist:` and next to real wildcards.
+- `name:` searches the name only. `!` finds the right files when the word is in the name of an indexed folder itself.
+- Your own filters work after `!`, also with dates, and next to `regex:` and `filelist:`. `!count:` is refused, because it has no clear meaning.
+- A PDF or Office document that could only be read in part no longer counts as one without the text. Damaged or malicious documents and file lists take less time and memory.
+- Results of `attrib:` searches refresh when a file's attributes change.
+
+### Working with results
+
+- When results change, the rows you selected stay selected and new ones are not added, also after **Ctrl+A**. With more than 10,000 rows selected this holds only if you selected everything; otherwise the selection is cleared.
+- Commands act only on what is selected. Only **Enter** in the search box opens the first result by itself. A command with a limit says so instead of taking only the first files.
+- Saving the list keeps an older file of that name until the new one is complete.
+- Files that you move, rename or delete in added folders and on servers without a change report update in the results at once.
 - On keyboards with AltGr, typing a character in the list no longer triggers a shortcut.
-- Files that you move, rename or delete in indexed folders and on servers without a change report update in the results at once.
-- Names with characters that turn the order of letters around show a box in their place, on Windows as on Linux.
-- **Seekling is now written in Rust** instead of Blood. Saved indexes, settings and counts from earlier versions still load.
+- Names with characters that reverse the order of letters show a box in their place.
+- The path column shrinks to make room when you enable another column.
+
+### Reliability and terminal
+
+- An unusual path on a drive without a change journal can no longer make the saved index unreadable.
+- On Windows, `sf` refuses arguments that it does not know instead of guessing.
 
 ## 0.2.1
 
