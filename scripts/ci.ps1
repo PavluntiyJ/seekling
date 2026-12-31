@@ -3,7 +3,7 @@
 Every local check, in order, stopping at the first failure. Exit code 0 means all of them passed;
 otherwise it is the number of the stage that failed. Writes reports\ci.json and one log per stage.
 .PARAMETER Quick
-Stops after the install scripts: no property sweep, release build, window checks or benchmark.
+Stops after the install scripts: no property sweep, release build, installer, window checks or benchmark.
 #>
 param([switch]$Quick)
 . "$PSScriptRoot\common.ps1"
@@ -51,6 +51,7 @@ if (-not $Quick) {
     $stages += @(
         @{ Name = 'property tests'; Run = { & "$PSScriptRoot\test.ps1" -Suite engine -Runs 2000 } }
         @{ Name = 'release build'; Run = { & "$PSScriptRoot\build.ps1" } }
+        @{ Name = 'installer'; Run = { & "$PSScriptRoot\setup-test.ps1" } }
         @{ Name = 'smoke'; Run = { & "$PSScriptRoot\smoke.ps1" } }
         @{ Name = 'window'; Run = { & "$PSScriptRoot\ui.ps1" } }
         @{ Name = 'actions'; Run = { & "$PSScriptRoot\actions.ps1" } }

@@ -26,7 +26,7 @@ you choose a folder on one. The window and `sf serve` talk through a private pip
 
 Files change only when you ask for it. Renaming never replaces a file, and refuses names that Windows would read as something else. Deleting goes through
 Explorer's own code, with its questions, and uses only what is selected: never the first result by default, and never a drive. Paths that
-fail the check described under "Untrusted input" are left alone. If "Start with Windows" is ticked, it writes one value under your own `Run` key and removes it when unticked. The uninstaller removes it too.
+fail the check described under "Untrusted input" are left alone. If "Start with Windows" is ticked, it writes one value under your own `Run` key and removes it when unticked. The uninstaller removes it too. The installer writes only for your account: the program folder, the Start menu entry, a desktop shortcut if you tick it, and the entry in the list of installed apps. It downloads nothing.
 
 ## Your index is private data
 
@@ -66,6 +66,6 @@ it with planted copies. Version 0.1.0 lacked this. It does not help against some
 
 - Any program running as you can read the index or send messages to the window. It could do the same with Explorer.
 - "More options" loads other programs' Explorer extensions into Seekling. The normal menu does not.
-- Programs are not signed, so SmartScreen may warn about them. Check `SHA256SUMS.txt`, or the build provenance of the ZIP with `gh attestation verify`; the [README](README.md#get-started) shows how.
+- Programs are not signed, so SmartScreen may warn about them. Check `SHA256SUMS.txt`, or the build provenance of a file with `gh attestation verify`; the [README](README.md#get-started) shows how.
 - Both programs are written in Rust, with its bounds checks, and with checks for numbers that overflow in release builds too. The few modules that call the system may use `unsafe`, where the compiler can't rule out memory errors; [AGENTS.md](AGENTS.md) names them. The window for Linux is C++.
 - They contain a few libraries of others, which `THIRD-PARTY-NOTICES.md` names. `Cargo.lock` pins them by hash.

@@ -38,6 +38,14 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1
 
+      - name: Get Inno Setup
+        shell: pwsh
+        run: ./scripts/get-inno.ps1
+
+      - name: Install, update and uninstall with the installer
+        shell: pwsh
+        run: ./scripts/setup-test.ps1
+
   linux:
     name: Build and test (Linux)
     runs-on: ubuntu-24.04

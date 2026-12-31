@@ -17,6 +17,12 @@ winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passi
 
 The first `cargo` command in this repository makes rustup install the compiler that `rust-toolchain.toml` names, and fetches the libraries in `Cargo.lock`.
 
+Only the installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 7.1, which `scripts\setup-test.ps1`, `scripts\release.ps1` and a full `scripts\ci.ps1` use:
+
+```powershell
+winget install --id JRSoftware.InnoSetup.7 --exact
+```
+
 The build scripts are for PowerShell 7 (`pwsh`), not Windows PowerShell 5.1. If the execution policy refuses to run them, for example in a copy downloaded as a zip,
 start them like this, which changes no setting:
 
@@ -42,7 +48,8 @@ Documentation, the PowerShell scripts, and trying the app with Narrator or a con
 1. `scripts\ci.ps1 -Quick` must pass: format, lint, privacy, licenses, tests, install scripts.
 2. If you changed tests of the engine or code they cover, run `scripts\mutants.ps1`. It needs [cargo-mutants](https://mutants.rs), puts one bug at a time into a copy of the engine's changed code and lists those that no test notices.
 3. If you changed the window, run `scripts\build.ps1`, `scripts\headless.ps1 ui.ps1` and `scripts\headless.ps1 actions.ps1`. They drive the real window on a hidden desktop.
-4. Note user-visible changes in `CHANGELOG.md`, and in `docs/QUERY.md` if the search syntax changed.
+4. If you changed the installer in `packaging/windows`, run `scripts\build.ps1` and `scripts\setup-test.ps1`. It never touches a Seekling you have installed.
+5. Note user-visible changes in `CHANGELOG.md`, and in `docs/QUERY.md` if the search syntax changed.
 
 GitHub Actions runs `scripts\ci.ps1 -Quick` and a release build on the pull request, and `scripts/linux.sh` on Linux.
 

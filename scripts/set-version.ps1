@@ -19,7 +19,14 @@ elseif ($DryRun) { "would update VERSION -> $Version" }
 else { [IO.File]::WriteAllText($path, "$Version`n"); "updated VERSION -> $Version" }
 
 $clPath = Join-Path $Root 'CHANGELOG.md'
+# What was noted since the last release belongs to this one.
 $cl = [IO.File]::ReadAllText($clPath)
+$now = $cl -replace '(?m)^## Unreleased(?=\r?$)', "## $Version"
+if ($now -cne $cl -and $cl -notmatch "(?m)^## $([regex]::Escape($Version))\s*$") {
+    if (-not $DryRun) { [IO.File]::WriteAllText($clPath, $now) }
+    "$(if ($DryRun) { 'would name' } else { 'named' }) section '## Unreleased' of CHANGELOG.md '## $Version'"
+    return
+}
 if ($cl -notmatch "(?m)^## $([regex]::Escape($Version))\s*$") {
     $now = $cl -replace "(?m)^(# Changelog\r?\n\r?\n)", "`$1## $Version`n`n- TODO: summarize changes.`n`n"
     $now = $now -replace "`r`n", "`n"
