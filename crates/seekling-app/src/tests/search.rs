@@ -217,6 +217,20 @@ fn rows_that_came_after_everything_was_selected_are_told_apart() {
     assert_eq!(new(&[], &[1], 0), Some(vec![]));
 }
 
+#[test]
+fn everything_can_be_selected_again_after_rows_came() {
+    let left = |later: &[usize], count, chosen: &[usize]| left_out(later, count, 9, |i| chosen.contains(&i));
+    assert_eq!(left(&[], 9, &[]), Some(vec![]));
+    assert_eq!(left(&[2, 5], 7, &[]), Some(vec![2, 5]));
+    // Ctrl+A once more, or a click on one of them.
+    assert_eq!(left(&[2, 5], 9, &[2, 5]), Some(vec![]));
+    assert_eq!(left(&[2, 5], 8, &[5]), Some(vec![2]));
+    // One of the others was taken out.
+    assert_eq!(left(&[2, 5], 6, &[]), None);
+    assert_eq!(left(&[], 8, &[]), None);
+    assert_eq!(left_out(&[0], 0, 1, |_| false), None);
+}
+
 /// `find_rows` done the slow and obvious way.
 fn plain_find(rows: &[u32], picked: &[u32], focus: Option<u32>) -> (Vec<usize>, Option<usize>) {
     let keep = (0..rows.len()).filter(|&i| picked.contains(&rows[i])).collect();

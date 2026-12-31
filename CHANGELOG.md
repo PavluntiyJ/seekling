@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With more than 10,000 results selected, pressing **Ctrl+A** again after new files had come in made the next refresh drop the whole selection.
+
 ## 0.3.1
 
 ### New
