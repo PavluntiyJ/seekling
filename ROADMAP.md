@@ -3,7 +3,7 @@
 Done: feasibility, search engine, reliable indexing, native window, optimization, local release (0.1.0),
 fixes from an independent audit (0.1.1), working with files in the list, watched drives, hidden folders, saved searches,
 contents (Office, OpenDocument, EPUB and PDF), duplicates, network drives, single folders, `.efu` file lists, created and
-accessed columns, bold matches and more search words (0.2.0).
+accessed columns, bold matches and more search words (0.2.0), Linux, the move to Rust, and counts of opened files (0.3.0).
 
 Worth doing next, most useful first:
 

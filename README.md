@@ -39,7 +39,7 @@ GitHub also signs a record that the ZIP was built from this repository by its re
 With the [GitHub CLI](https://cli.github.com) installed and signed in, verify it by giving the name of your ZIP:
 
 ```powershell
-gh attestation verify .\Seekling-0.2.1-x64.zip --repo PavluntiyJ/seekling
+gh attestation verify .\Seekling-0.3.0-x64.zip --repo PavluntiyJ/seekling
 ```
 
 </details>
@@ -141,7 +141,7 @@ Indexes contain file names and paths. Keep them private. Recent searches stay in
 | `hide=` | A full folder path or a name such as `node_modules` |
 | `saved=` · `filter=` | Saved searches and custom filters |
 
-**New since 0.2.1.** Development builds count how often you open files from results by default.
+**Since 0.3.0** Seekling counts how often you open files from results by default.
 Under **View**, enable **Times Opened column**, turn off **Count what I open** or choose
 **Forget what I opened**. The local `runs.txt` stores up to 2,000 paths with counts and no timestamps.
 
