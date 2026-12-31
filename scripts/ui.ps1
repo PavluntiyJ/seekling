@@ -124,6 +124,11 @@ try {
         Set-Content "$live\$id-m99999.txt" 'x'
         [void](Wait-Rows $app { $args[0] -eq 10003 }); Start-Sleep -Milliseconds 200
         Assert ((& $chosen) -eq 10001) "10,001 selected files stay selected through two refreshes ($(& $chosen))"
+        # Ctrl+A once more takes the two in as well, and that holds too.
+        Send-Key $app 0x41 0x11
+        Set-Content "$live\$id-m99998.txt" 'x'
+        [void](Wait-Rows $app { $args[0] -eq 10004 }); Start-Sleep -Milliseconds 200
+        Assert ((& $chosen) -eq 10003) "and so do all 10,003 after another Ctrl+A ($(& $chosen))"
         # Delete, which takes no more than 1,000 at once: it says so and does nothing.
         [void][Sf.Ui]::PostMessageW($app.List, 0x100, 0x2E, 0)
         $box = Wait-Box $app; $s = [Text.StringBuilder]::new(512)

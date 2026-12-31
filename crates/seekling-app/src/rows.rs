@@ -62,6 +62,13 @@ pub fn find_rows(rows: &[u32], picked: &[u32], focus: Option<u32>) -> (Vec<usize
 /// The most rows that are selected one by one again after a refresh.
 pub const MOST_KEPT: usize = 10_000;
 
+/// The rows that are not selected, if all others of `total` are, and `count` is how many that is. `later` are those that came after everything
+/// was selected. The user may have selected some of them since, or all, and those no longer count.
+pub fn left_out(later: &[usize], count: usize, total: usize, selected: impl Fn(usize) -> bool) -> Option<Vec<usize>> {
+    let left: Vec<usize> = later.iter().copied().filter(|&i| !selected(i)).collect();
+    (count > 0 && count + left.len() == total).then_some(left)
+}
+
 /// The places in `rows` of those that were not in the list before, for when all of that was selected: nobody has chosen the new ones.
 /// Nothing if there are more than `most`.
 pub fn new_rows(rows: &[u32], before: impl Iterator<Item = u32>, most: usize) -> Option<Vec<usize>> {

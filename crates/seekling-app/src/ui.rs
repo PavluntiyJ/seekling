@@ -5,7 +5,7 @@
 
 use crate::files::{keep_focus, open_selected};
 use crate::names::{elsewhere, ext_of, shown, split_path};
-use crate::rows::{MOST_KEPT, clicked, find_rows, keep_kind, new_rows, pieces, time_text};
+use crate::rows::{MOST_KEPT, clicked, find_rows, keep_kind, left_out, new_rows, pieces, time_text};
 use crate::settings::{Settings, Theme};
 use crate::shared::*;
 use crate::start::Start;
@@ -478,9 +478,9 @@ pub fn focus_row(list: Hwnd, i: usize) {
 /// Takes the search thread's answer. A refresh keeps the selection and scroll position.
 fn show_found(l: &Look) {
     let count = list_selected_count(l.list);
-    let (total, left_out) = data(|d| (d.found.rows.len(), d.left_out.clone())).unwrap_or_default();
-    // Everything but the rows that came later. The user may have changed that since.
-    let but_new = count > 0 && count + left_out.len() == total && !left_out.iter().any(|&i| list_is_selected(l.list, i));
+    let (total, later) = data(|d| (d.found.rows.len(), d.left_out.clone())).unwrap_or_default();
+    // Everything but the rows that came later.
+    let but_new = left_out(&later, count, total, |i| list_is_selected(l.list, i));
     // All or none: with a part of them kept, the next command would leave files out without a word.
     let picked = if count <= MOST_KEPT { list_selected(l.list, count) } else { vec![] };
     let was = list_next(l.list, None, FOCUSED);
@@ -495,12 +495,10 @@ fn show_found(l: &Look) {
             let (v, r) = locate(&d.found.bases, id);
             Some((f.bases.get(v)? + r) as u32)
         };
-        let all = if again && but_new && total == d.found.rows.len() {
-            let chosen = d.found.rows.iter().enumerate().filter(|(i, _)| left_out.binary_search(i).is_err());
+        let all = but_new.filter(|_| again && total == d.found.rows.len()).and_then(|left| {
+            let chosen = d.found.rows.iter().enumerate().filter(|(i, _)| left.binary_search(i).is_err());
             new_rows(&f.rows, chosen.filter_map(|(_, &id)| now(id)), MOST_KEPT)
-        } else {
-            None
-        };
+        });
         let (mut keep, mut focus) = (vec![], None);
         if again && (!picked.is_empty() || was.is_some()) {
             let same = |i: usize| now(*d.found.rows.get(i)?);

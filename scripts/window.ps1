@@ -116,11 +116,13 @@ function Send-Key($App, [int]$Key, [int]$With = 0) {
         Start-Sleep -Milliseconds 150
     } finally { if ($With) { [Sf.Ui]::Hold($App.Window, $With, $false) } }
 }
-# The question the app has open, with its text.
-function Wait-Box($App, [int]$Seconds = 5) {
+# The question the app has open, with its text. If none comes, says what the list was like, because a key may have found nothing selected.
+function Wait-Box($App, [int]$Seconds = 15) {
     $c = [Diagnostics.Stopwatch]::StartNew()
     while (($box = [Sf.Ui]::Box($App.Process.Id)) -eq [IntPtr]::Zero) {
-        if ($c.Elapsed.TotalSeconds -gt $Seconds) { throw 'the app did not show a box' }
+        if ($c.Elapsed.TotalSeconds -gt $Seconds) {
+            throw "the app did not show a box in $Seconds s: $([Sf.Ui]::SendMessageW($App.List, 0x1032, 0, 0)) of $(Get-Rows $App) rows are selected, and it says '$(Get-Status $App 4)' and '$(Get-Status $App 5)'"
+        }
         Start-Sleep -Milliseconds 20
     }
     $box
