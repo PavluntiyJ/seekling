@@ -3,6 +3,8 @@
 
 use super::{Dc, Hwnd, Rect};
 use crate::ui;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
@@ -207,6 +209,9 @@ unsafe fn notify<'a>(list: Hwnd, l: LPARAM) -> Notify<'a> {
                 let icon = (v.mask & LVIF_IMAGE != 0).then_some(&mut v.iImage);
                 Notify::Cell { item: v.iItem.max(0) as usize, col: v.iSubItem, text, icon }
             }
+            // With the mouse on a row the list also asks outside of painting, to measure the name for its tip. What is drawn then lands on top of
+            // what the window shows.
+            NM_CUSTOMDRAW if !PAINTING.get() => Notify::Other,
             NM_CUSTOMDRAW => {
                 let d = &mut *(l as *mut NMLVCUSTOMDRAW);
                 Notify::Draw {
@@ -236,12 +241,60 @@ pub(super) unsafe extern "system" fn window_proc(h: HWND, m: u32, w: WPARAM, l: 
     answer.unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) })
 }
 
+/// Comes back to the list once its thread takes messages again.
+const M_BREATH: u32 = WM_APP + 0x100;
+
+/// Someone going through all rows without letting the window take a message in between.
+#[derive(Clone, Copy)]
+pub struct Walk {
+    pub since: Instant,
+    pub asked: u32,
+}
+
+impl Walk {
+    /// Far below the five seconds after which Windows says that a window doesn't respond, and more questions than anything else asks.
+    pub fn too_long(self, now: Instant) -> bool {
+        self.asked > 200 && now.duration_since(self.since) > Duration::from_secs(1)
+    }
+}
+
+thread_local! {
+    static WALK: Cell<Option<Walk>> = const { Cell::new(None) };
+    /// Whether the list is drawing itself.
+    static PAINTING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether to say that the list ends here. A program that asks Windows for all rows at once, as some that read the screen or operate it do,
+/// makes Windows go through them on the thread of the window, a few thousand a second, also when nobody waits for them any more. Two million took
+/// minutes in which the window stood still. Windows asks how many rows there are before each, and that is where it can be stopped. Going
+/// from row to row, as a screen reader does, lets messages through, and has no end.
+fn walked_too_long(list: Hwnd) -> bool {
+    let walk = WALK.get().unwrap_or_else(|| {
+        super::post(list, M_BREATH, 0, 0);
+        Walk { since: Instant::now(), asked: 0 }
+    });
+    let walk = Walk { asked: walk.asked.saturating_add(1), ..walk };
+    WALK.set(Some(walk));
+    walk.too_long(Instant::now())
+}
+
 pub(super) unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _id: usize, _main: usize) -> LRESULT {
     let _end = EndOnPanic;
     // SAFETY: as above; a WM_NOTIFY points to a record that says who sent it, and for the header its code says what comes after it.
     let answer = unsafe {
         match m {
             WM_CTLCOLOREDIT => ui::name_box_colors(Dc(w as HDC)),
+            LVM_GETITEMCOUNT if walked_too_long(Hwnd::new(h)) => Some(0),
+            WM_PAINT | WM_PRINTCLIENT => {
+                let before = PAINTING.replace(true);
+                let answer = DefSubclassProc(h, m, w, l);
+                PAINTING.set(before);
+                Some(answer)
+            }
+            M_BREATH => {
+                WALK.set(None);
+                Some(0)
+            }
             WM_NOTIFY if l != 0 => {
                 let head = &*(l as *const NMHDR);
                 match head.code {
@@ -270,4 +323,17 @@ pub(super) unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LP
 pub fn is_ours(m: u32) -> bool {
     // SAFETY: with zeros there is nothing to point to.
     unsafe { decode(Hwnd::default(), m, 0, 0) }.is_some()
+}
+
+/// Whether the program draws when the list asks for it, while the list paints or not.
+#[cfg(test)]
+pub fn draws(painting: bool) -> bool {
+    let list = Hwnd(1);
+    let mut d = NMLVCUSTOMDRAW::default();
+    (d.nmcd.hdr.hwndFrom, d.nmcd.hdr.code) = (list.raw(), NM_CUSTOMDRAW);
+    let before = PAINTING.replace(painting);
+    // SAFETY: the record is whole and says what it is.
+    let draws = matches!(unsafe { notify(list, (&raw mut d) as isize) }, Notify::Draw { .. });
+    PAINTING.set(before);
+    draws
 }

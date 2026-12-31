@@ -7,6 +7,23 @@ use seekling_engine::{RELEASE_HOST, RELEASE_PATH, digest, newer_release};
 use std::io::Write;
 
 #[test]
+fn rows_are_drawn_only_while_the_list_paints() {
+    assert!(draws(true));
+    // The list measures a name for its tip.
+    assert!(!draws(false));
+}
+
+#[test]
+fn only_a_long_walk_through_the_rows_is_cut_short() {
+    let since = std::time::Instant::now();
+    let after = |ms| since + std::time::Duration::from_millis(ms);
+    assert!(Walk { since, asked: 4000 }.too_long(after(1100)));
+    assert!(!Walk { since, asked: 4000 }.too_long(after(900)));
+    // The window was busy with something else, and somebody asks once how many rows there are.
+    assert!(!Walk { since, asked: 1 }.too_long(after(9000)));
+}
+
+#[test]
 fn starting_with_windows_is_one_value_that_can_be_taken_back() {
     // Keys of its own, never the ones Windows reads.
     let top = format!(r"Software\Seekling-test-{:016x}", digest(Temp::new().path().as_bytes(), 0));
